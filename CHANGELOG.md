@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 - Larger on-screen text. Panel switches ignore a closed fist and a hand that has just let go of a control.
 
 ### Fixed
+- Flaps, ailerons, elevator and rudder were drawn moving the wrong way.
 - Dashboard trim poking through the side walls, wing showing inside the cabin, wing shadow cut off.
 
 ## [0.3.0]

@@ -235,6 +235,50 @@ try {
   s = await state();
   assert.ok(s.brakeL === s.brakeR && s.brakeL > 0.9 && s.rud === 0, 'brakes symmetric, no rudder');
   console.log('ok two hands, brakes');
+
+  // visible control surfaces: trailing-edge movement in the aircraft frame (x right, y up)
+  const move = await page.evaluate(() => {
+    const { ac, flight: f, S, camera } = window.__sim,
+      V = camera.position,
+      pose = { yokeRoll: 0, yokePitch: 0, flapLever: 0, lights: false };
+    S.frozen = true;
+    const local = (m, i) => {
+      ac.root.updateMatrixWorld(true);
+      return V.clone()
+        .fromBufferAttribute(m.geometry.attributes.position, i)
+        .applyMatrix4(m.matrixWorld)
+        .applyMatrix4(ac.root.matrixWorld.clone().invert());
+    };
+    const set = (o) => {
+      Object.assign(f.ctl, { ail: 0, elev: 0, rud: 0, trim: 0, ...o });
+      f.flapDeg = o.flap ?? 0;
+      ac.animate(f, pose, 0, 0.001);
+    };
+    const delta = (part, o) => {
+      set({});
+      let best = null;
+      ac.parts[part].traverse((m) => {
+        for (let i = 0; m.isMesh && i < m.geometry.attributes.position.count; i++) {
+          const p = local(m, i);
+          if (!best || p.z > best.p.z) best = { p, m, i };
+        }
+      });
+      set(o);
+      const d = local(best.m, best.i).sub(best.p);
+      return { x: d.x, y: d.y };
+    };
+    return {
+      flapL: delta('flapL', { flap: 30 }).y,
+      flapR: delta('flapR', { flap: 30 }).y,
+      ailL: delta('ailL', { ail: 1 }).y,
+      ailR: delta('ailR', { ail: 1 }).y,
+      elevator: delta('elevator', { elev: 1 }).y,
+      rudder: delta('rudder', { rud: 1 }).x,
+    };
+  });
+  const dir = Object.fromEntries(Object.entries(move).map(([k, v]) => [k, Math.abs(v) < 0.03 ? 0 : Math.sign(v)]));
+  assert.deepEqual(dir, { flapL: -1, flapR: -1, ailL: -1, ailR: 1, elevator: 1, rudder: 1 });
+  console.log('ok control surfaces');
   assert.deepEqual(errors, []);
   console.log('XR interaction test passed');
 } catch (e) {

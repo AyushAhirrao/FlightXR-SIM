@@ -72,14 +72,14 @@ export async function buildAircraft() {
       1 - f.tel.hdg / 360 - 0.095;
 
     // exterior
-    const de = c.elev + c.trim;
-    parts.elevator.rotation.x = de > 0 ? de * 0.49 : de * 0.4;
-    parts.rudder.rotation.x = 0;
-    parts.rudder.rotation.set(-c.rud * 0.28, 0, 0);
-    parts.ailR.rotation.x = c.ail * 0.32;
-    parts.ailL.rotation.x = c.ail * 0.32;
-    parts.flapL.rotation.x = (f.flapDeg * Math.PI) / 180;
-    parts.flapR.rotation.x = -(f.flapDeg * Math.PI) / 180;
+    // trailing edges: flaps down, elevator up for nose up, right aileron up for right roll, rudder towards the turn
+    const de = THREE.MathUtils.clamp(c.elev + c.trim, -1, 1);
+    parts.elevator.rotation.x = de > 0 ? -de * 0.49 : -de * 0.4;
+    parts.rudder.rotation.x = c.rud * 0.28;
+    parts.ailR.rotation.x = -c.ail * 0.32;
+    parts.ailL.rotation.x = -c.ail * 0.32;
+    parts.flapL.rotation.x = -(f.flapDeg * Math.PI) / 180;
+    parts.flapR.rotation.x = (f.flapDeg * Math.PI) / 180;
     const fast = THREE.MathUtils.clamp((f.rpm - 500) / 600, 0, 1);
     parts.blades.children.forEach((b, i) => (b.visible = i === 0 || fast < 0.9));
     parts.blades.rotation.z -= Math.min((f.rpm / 60) * Math.PI * 2 * dt, 1.3);
