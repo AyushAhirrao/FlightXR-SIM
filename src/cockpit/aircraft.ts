@@ -1,6 +1,7 @@
 // Procedural single-engine light aircraft (Cessna-172 class): exterior + cockpit + animated controls + hands.
 // Aircraft-local axes: x right, y up, z back (nose = -z). Origin = centre of gravity.
 import * as THREE from 'three';
+import { createCockpitMaterials, type CockpitMaterials } from './materials';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 export const EYE = new THREE.Vector3(-0.35, 0.42, -0.1);
@@ -38,7 +39,12 @@ export function flapsGrip(notch, out = new THREE.Vector3()) {
   return out.set(0, FLAPS.len * Math.cos(th), FLAPS.len * Math.sin(th)).add(FLAPS.pivot);
 }
 
-const M = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
+let MAT: CockpitMaterials;
+const M = (c, o: any = {}) => {
+  const m = MAT.plastic(c);
+  Object.assign(m, o);
+  return m;
+};
 const box = (w, h, d, mat, x = 0, y = 0, z = 0, parent) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   m.position.set(x, y, z);
@@ -66,6 +72,7 @@ function taperedWing(span, chord, thick, tip) {
 }
 
 export function buildAircraft() {
+  MAT = createCockpitMaterials();
   const root = new THREE.Group();
   const ext = new THREE.Group(),
     cockpit = new THREE.Group(),
@@ -214,11 +221,11 @@ export function buildAircraft() {
   // ================= COCKPIT =================
   const trim = M(0x4a4e56),
     trimL = M(0x5d626b),
-    seatM = M(0x3a3836),
+    seatM = MAT.leather,
     liner = M(0x8a8f98),
-    carpet = M(0x2e3238),
-    chrome = new THREE.MeshLambertMaterial({ color: 0xb8bcc4 }),
-    black = M(0x111214),
+    carpet = MAT.carpet,
+    chrome = MAT.chrome,
+    black = MAT.plastic(0x111214, 0.5),
     redM = M(0xe02020);
   const rbox = (w, h, d, r, mat, x, y, z, parent = cockpit) => {
     const m = new THREE.Mesh(
@@ -253,9 +260,9 @@ export function buildAircraft() {
   // floor, walls, roof
   box(1.34, 0.04, 2.5, carpet, 0, -0.745, 0.0, cockpit);
   for (const s of [-1, 1]) {
-    rbox(0.05, 0.76, 1.8, 0.02, liner, s * 0.675, -0.37, 0.2); // door panel
+    rbox(0.05, 0.76, 1.8, 0.02, liner, s * 0.675, -0.37, 0.2).userData.noShadow = true; // door panel
     rbox(0.07, 0.07, 1.8, 0.03, trimL, s * 0.67, 0.0, 0.2); // window sill
-    rbox(0.06, 0.12, 1.8, 0.03, liner, s * 0.675, 0.74, 0.2); // upper rail
+    rbox(0.06, 0.12, 1.8, 0.03, liner, s * 0.675, 0.74, 0.2).userData.noShadow = true; // upper rail
     rbox(0.09, 0.2, 0.5, 0.04, trim, s * 0.64, -0.12, 0.45); // armrest
     const ap = rbox(0.06, 0.82, 0.07, 0.025, liner, s * 0.655, 0.37, -0.72);
     ap.rotation.x = 0.28; // raked A-pillar
@@ -265,9 +272,9 @@ export function buildAircraft() {
     hd.position.set(s * 0.64, -0.2, 0.0);
     cockpit.add(hd); // door handle
   }
-  rbox(1.38, 0.05, 1.9, 0.02, liner, 0, 0.785, 0.3); // headliner
-  rbox(1.38, 0.8, 0.05, 0.02, liner, 0, 0.0, 1.2); // rear bulkhead
-  rbox(1.36, 0.05, 0.06, 0.02, liner, 0, 0.745, -0.78); // windshield top bar
+  rbox(1.38, 0.05, 1.9, 0.02, MAT.headliner, 0, 0.785, 0.3).userData.noShadow = true; // headliner
+  rbox(1.38, 0.8, 0.05, 0.02, liner, 0, 0.0, 1.2).userData.noShadow = true; // rear bulkhead
+  rbox(1.36, 0.05, 0.06, 0.02, liner, 0, 0.745, -0.78).userData.noShadow = true; // windshield top bar
   // seats (pilot + co-pilot): cushion, back, headrest, seat-belt strap
   for (const x of [-0.38, 0.47]) {
     rbox(0.4, 0.1, 0.46, 0.04, seatM, x, -0.55, 0.45);
@@ -298,8 +305,8 @@ export function buildAircraft() {
   const wheel = new THREE.Group();
   yoke.add(wheel);
   parts.yokeWheel = wheel;
-  const yokeM = M(0x1b1c1f),
-    gripM = new THREE.MeshLambertMaterial({ color: 0x0c0d0e });
+  const yokeM = MAT.yokeLeather,
+    gripM = MAT.yokeLeather;
   rbox(0.1, 0.075, 0.07, 0.025, yokeM, 0, 0, 0, wheel); // hub
   {
     const e = cyl(0.026, 0.026, 0.006, chrome, wheel, 20);
@@ -455,6 +462,96 @@ export function buildAircraft() {
     cockpit.add(sw);
   }
   rbox(1.3, 0.085, 0.012, 0.005, black, 0, 0.055, -0.787); // recessed button strip
+  // ================= REALISM DETAILS =================
+  // glass: windshield + side windows (reflect the sky through scene.environment)
+  {
+    const ws = new THREE.Mesh(new THREE.PlaneGeometry(1.34, 0.43), MAT.glass);
+    ws.position.set(0, 0.6, -0.72);
+    ws.rotation.x = 0.559;
+    ws.renderOrder = 5;
+    cockpit.add(ws);
+    for (const sd of [-1, 1]) {
+      const w = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.7), MAT.glass);
+      w.rotation.y = (sd * Math.PI) / 2;
+      w.position.set(sd * 0.69, 0.4, 0.15);
+      w.renderOrder = 5;
+      cockpit.add(w);
+      // window seal + latch
+      rbox(0.02, 0.025, 1.7, 0.01, MAT.rubber, sd * 0.688, 0.045, 0.15);
+      rbox(0.04, 0.03, 0.08, 0.01, chrome, sd * 0.66, 0.06, 0.0);
+      // air vent
+      const v = cyl(0.035, 0.035, 0.014, black, cockpit, 24);
+      v.rotation.z = Math.PI / 2;
+      v.position.set(sd * 0.652, -0.02, -0.62);
+      const vg = cyl(0.026, 0.026, 0.004, MAT.steel, cockpit, 24);
+      vg.rotation.z = Math.PI / 2;
+      vg.position.set(sd * 0.646, -0.02, -0.62);
+    }
+    // glareshield rubber pad + sun-visor rails
+    rbox(1.3, 0.012, 0.09, 0.005, MAT.rubber, 0, 0.42, -0.82);
+  }
+  // overhead console with a row of switches and breakers
+  {
+    rbox(0.6, 0.05, 0.3, 0.02, trim, 0.0, 0.745, -0.45);
+    for (let i = 0; i < 8; i++) {
+      const x = -0.24 + i * 0.07;
+      const sw = rbox(0.016, 0.016, 0.03, 0.006, chrome, x, 0.712, -0.5);
+      sw.rotation.x = i % 3 === 0 ? 0.5 : -0.5;
+      rbox(0.04, 0.004, 0.012, 0.002, black, x, 0.717, -0.465);
+    }
+    const lamp = cyl(0.02, 0.025, 0.02, MAT.steel, cockpit, 20);
+    lamp.position.set(0.0, 0.715, -0.38);
+  }
+  // avionics stack (COM / NAV / transponder) with lit displays
+  {
+    const unit = (label, val, y) => {
+      rbox(0.3, 0.068, 0.03, 0.006, MAT.plastic(0x15171a, 0.4), 0.4, y, -0.795);
+      const cv = document.createElement('canvas');
+      cv.width = 300;
+      cv.height = 68;
+      const g = cv.getContext('2d')!;
+      g.fillStyle = '#060a06';
+      g.fillRect(0, 0, 300, 68);
+      g.fillStyle = '#7dff9a';
+      g.font = 'bold 30px ui-monospace, monospace';
+      g.fillText(val, 14, 36);
+      g.fillStyle = '#9aa';
+      g.font = 'bold 13px system-ui, sans-serif';
+      g.fillText(label, 14, 58);
+      g.fillStyle = '#ffb347';
+      g.fillText('STBY 121.50', 180, 58);
+      const t = new THREE.CanvasTexture(cv);
+      t.colorSpace = THREE.SRGBColorSpace;
+      const d = new THREE.Mesh(new THREE.PlaneGeometry(0.19, 0.043), new THREE.MeshBasicMaterial({ map: t }));
+      d.position.set(0.36, y, -0.778);
+      cockpit.add(d);
+      for (const kx of [0.51, 0.545]) {
+        const k = cyl(0.011, 0.011, 0.016, chrome, cockpit, 14);
+        k.rotation.x = Math.PI / 2;
+        k.position.set(kx - 0.02, y, -0.775);
+      }
+    };
+    unit('COM1', '118.300', -0.085);
+    unit('NAV1', '110.300', -0.16);
+    unit('XPDR', '  1200  ', -0.235);
+  }
+  // circuit-breaker strip + magneto key
+  {
+    for (let i = 0; i < 14; i++) {
+      const b = cyl(0.008, 0.008, 0.014, i % 5 === 0 ? redM : MAT.plastic(0xdddddd, 0.4), cockpit, 10);
+      b.rotation.x = Math.PI / 2;
+      b.position.set(-0.62 + i * 0.026, -0.27, -0.783);
+    }
+    const key = rbox(0.03, 0.03, 0.02, 0.008, chrome, -0.6, -0.2, -0.78);
+    key.rotation.z = 0.5;
+  }
+  // instrument glass (reflection overlay across the gauge area)
+  {
+    const gl = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.38), MAT.instrumentGlass);
+    gl.position.set(-0.02, 0.24, PANEL_Z + 0.03);
+    gl.renderOrder = 6;
+    cockpit.add(gl);
+  }
   // panel group for instruments (filled by instruments.js)
   const panel = new THREE.Group();
   panel.position.z = PANEL_Z;
@@ -550,5 +647,13 @@ export function buildAircraft() {
     parts.landing.intensity = ctl.lights ? 600 : 0;
     parts.extPilot.visible = view === 'chase';
   }
+  // shadows: everything in the cockpit casts / receives; the cabin shell and trim panels only receive
+  root.traverse((o: any) => {
+    if (!o.isMesh || o.material.transparent || o.material.blending === THREE.AdditiveBlending) return;
+    o.receiveShadow = true;
+    o.castShadow = !o.userData.noShadow;
+  });
+  ext.children[0].castShadow = false; // cabin shell must not shade its own interior
+
   return { root, ext, cockpit, rig, parts, panel, hands, animate };
 }
