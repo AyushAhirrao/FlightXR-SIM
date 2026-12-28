@@ -13,6 +13,7 @@
 - [ ] Hand-tracking support (pinch to grab)
 
 ## Next
+- [x] Second aircraft (F-22)
 - [ ] Aircraft as data files; add a twin and a jet trainer
 - [ ] Optional JSBSim backend (WASM) for higher-fidelity dynamics
 - [ ] Engine management: magnetos, carb heat, failures (mixture is done)

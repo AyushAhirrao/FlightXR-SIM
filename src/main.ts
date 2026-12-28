@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { Sound } from './audio/sound';
 import { buildAircraft } from './cockpit/aircraft';
-import { buildInstruments } from './cockpit/instruments';
+import { buildInstruments, type PanelState } from './cockpit/instruments';
+import { buildJet } from './cockpit/jet';
+import { EYE, JET_EYE } from './cockpit/layout';
 import { Menu } from './cockpit/menu';
 import { mergeStatic, staticCopy } from './cockpit/merge';
-import { Input } from './input/input';
-import { Flight } from './sim/flight';
+import { Input, type Plane } from './input/input';
+import { Jet } from './sim/f22';
+import { Flight, type Telemetry } from './sim/flight';
 import { onProgress } from './world/assets';
 import { buildWorld, heightAt, isPaved } from './world/world';
 
@@ -79,6 +82,30 @@ function banner(text: string, color = '#fff', secs = 4) {
   msgT = secs;
 }
 
+type PlaneId = 'c172' | 'f22';
+function saved() {
+  try {
+    return localStorage.getItem('plane');
+  } catch {
+    return null;
+  }
+}
+
+// the aircraft can be chosen while everything is still loading
+const pick = [...document.querySelectorAll<HTMLButtonElement>('[data-plane]')];
+let choice: PlaneId = (new URLSearchParams(location.search).get('plane') ?? saved()) === 'f22' ? 'f22' : 'c172';
+let onChoice = (_id: PlaneId) => {};
+function showChoice(id: PlaneId) {
+  choice = id;
+  for (const b of pick) b.setAttribute('aria-pressed', String(b.dataset.plane === id));
+}
+for (const b of pick)
+  b.onclick = () => {
+    showChoice(b.dataset.plane as PlaneId);
+    onChoice(choice);
+  };
+showChoice(choice);
+
 async function boot() {
   const progress = (f: number, text: string) => {
     bar.style.transform = `scaleX(${f})`;
@@ -97,15 +124,13 @@ async function boot() {
   );
   const [world, ac] = await Promise.all([buildWorld(scene, renderer), buildAircraft()]);
   await step(0.9, 'Building cockpit');
-  scene.add(ac.root);
-  ac.rig.add(camera);
+  const jet = buildJet(ac.materials, ac.hands);
+  scene.add(ac.root, jet.root);
   // material.envMapIntensity only applies to a material's own envMap, not to scene.environment
   scene.traverse((o) => {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
     if (m?.isMeshStandardMaterial) m.envMap = scene.environment;
   });
-  const flight = new Flight(heightAt, isPaved);
-  flight.turbulence = 1;
   const instruments = buildInstruments(ac.cabin.root, ac.materials, ac.cabin.targets);
   const useCabinLight = (o: THREE.Object3D) => {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
@@ -116,18 +141,64 @@ async function boot() {
   const parked = parkAircraft(ac.ext);
   mergeStatic(ac.ext);
   mergeStatic(ac.cabin.root);
-  const menu = new Menu(ac.cabin.root);
+  mergeStatic(jet.ext);
+  mergeStatic(jet.cabin.root);
+  const menu = new Menu();
+
+  interface Craft extends Plane {
+    name: string;
+    model: { root: THREE.Object3D; cabin: { root: THREE.Object3D } } & Pick<typeof ac, 'animate'>;
+    panel: { update(t: Telemetry, s: PanelState, dt: number): void };
+    ranges: number[];
+    /** shadow map fit: cabin centre, half size and centre of the whole aircraft */
+    shade: [THREE.Vector3, number, THREE.Vector3];
+    chaseSpan: number;
+  }
+  const planes: Record<PlaneId, Craft> = {
+    c172: {
+      name: 'Cessna 172',
+      jet: false,
+      ac,
+      model: ac,
+      flight: new Flight(heightAt, isPaved),
+      targets: instruments.targets,
+      panel: instruments,
+      eye: EYE,
+      chase: [2.2, 12],
+      chaseSpan: 12,
+      controls: ['yoke', 'throttle', 'mixture', 'flaps', 'trim'],
+      ranges: [4, 8, 20],
+      shade: [new THREE.Vector3(0, 0.05, -0.2), 7.2, new THREE.Vector3(0, 0, 1.4)],
+    },
+    f22: {
+      name: 'F-22 Raptor',
+      jet: true,
+      ac: jet,
+      model: jet,
+      flight: new Jet(heightAt, isPaved),
+      targets: jet.cabin.targets,
+      panel: jet.cabin,
+      eye: JET_EYE,
+      chase: [3.6, 25],
+      chaseSpan: 25,
+      controls: ['yoke', 'throttle', 'gear'],
+      ranges: [10, 20, 40],
+      shade: [new THREE.Vector3(0, 0.35, -6.5), 10.8, new THREE.Vector3(0, 0, -0.6)],
+    },
+  };
+  for (const p of Object.values(planes)) p.flight.turbulence = 1;
+  let frame = 0,
+    plane = planes.c172,
+    flight = plane.flight;
   await step(0.95, 'Preparing graphics');
   const sound = new Sound();
   const S = { view: 'cockpit', radarRange: 8, time: 0, recenterIn: 0, yaw: 0, pitch: -0.12, frozen: false };
 
   const last: Record<string, number> = {};
   const input = new Input({
+    ...plane,
     renderer,
     camera,
-    ac,
-    flight,
-    targets: instruments.targets,
     menu,
     onAction: (id) => {
       const now = performance.now();
@@ -146,7 +217,14 @@ async function boot() {
       else if (id === 'start') flight.start();
       else if (id === 'park') flight.ctl.park = !flight.ctl.park;
       else if (id === 'lights') input.lights = !input.lights;
-      else if (id === 'range') S.radarRange = { 4: 8, 8: 20, 20: 4 }[S.radarRange];
+      else if (id === 'range') {
+        const k = plane.ranges;
+        S.radarRange = k[(k.indexOf(S.radarRange) + 1) % k.length];
+      } else if (id === 'gear' && plane.jet) {
+        if (flight.onGround) return;
+        flight.ctl.gearDown = !flight.ctl.gearDown;
+        banner(flight.ctl.gearDown ? 'GEAR DOWN' : 'GEAR UP', '#cfe3ff', 1.5);
+      } else if (id === 'plane') fly(plane === planes.f22 ? 'c172' : 'f22');
     },
   });
   function applyView() {
@@ -154,7 +232,29 @@ async function boot() {
     else if (renderer.xr.isPresenting) input.recenter();
     else input.setCockpitDesktop();
   }
-  applyView();
+  /** Change aircraft: starts on the runway, ready to go. */
+  function fly(id: PlaneId) {
+    plane = planes[id];
+    flight = plane.flight;
+    flight.reset('runway');
+    for (const p of Object.values(planes)) p.model.root.visible = p === plane;
+    plane.ac.rig.add(camera);
+    plane.model.cabin.root.add(ac.hands.left, ac.hands.right);
+    S.radarRange = plane.ranges[1];
+    S.view = 'cockpit';
+    input.lights = false;
+    input.use(plane);
+    menu.place(plane.model.cabin.root, plane.eye, plane.jet);
+    world.fitShadows(...plane.shade);
+    applyView();
+    if (frame > 5) showChoice(id);
+    try {
+      if (frame >= 5) localStorage.setItem('plane', id);
+    } catch {
+      /* private browsing */
+    }
+    if (ui.style.display === 'none') banner(plane.name, '#cfe3ff', 2.5);
+  }
 
   let drag = false;
   const caster = new THREE.Raycaster(),
@@ -164,7 +264,7 @@ async function boot() {
       new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2),
       camera,
     );
-    toCabin.copy(ac.cabin.root.matrixWorld).invert();
+    toCabin.copy(plane.model.cabin.root.matrixWorld).invert();
     const r = menu.ray(
       'mouse',
       caster.ray.origin.applyMatrix4(toCabin),
@@ -223,8 +323,7 @@ async function boot() {
 
   const clock = new THREE.Timer(),
     hud = $('hud');
-  let dbgT = 0,
-    frame = 0;
+  let dbgT = 0;
   let sticky = '';
   renderer.setAnimationLoop((now) => {
     clock.update(now);
@@ -243,13 +342,13 @@ async function boot() {
       }
     }
     input.update(dt);
-    ac.root.position.copy(flight.pos);
-    ac.root.quaternion.copy(flight.q);
-    ac.animate(flight, input, S.time, dt);
+    plane.model.root.position.copy(flight.pos);
+    plane.model.root.quaternion.copy(flight.q);
+    plane.model.animate(flight, input, S.time, dt);
     world.update(flight, S.time);
     for (const p of parked) p.visible = p.position.distanceToSquared(flight.pos) < 1.4e6;
     menu.update({ t, running: flight.running, park: flight.ctl.park, lights: input.lights }, dt);
-    instruments.update(
+    plane.panel.update(
       t,
       {
         time: S.time,
@@ -262,7 +361,7 @@ async function boot() {
       },
       dt,
     );
-    sound.update(t, flight.running, S.time);
+    sound.update(t, flight.running, S.time, plane.jet);
 
     if (xr) {
       if (S.recenterIn > 0 && --S.recenterIn === 0) input.recenter();
@@ -272,9 +371,11 @@ async function boot() {
       }
     } else {
       camera.rotation.set(S.view === 'cockpit' ? S.pitch : S.pitch * 0.6, S.yaw, 0, 'YXZ');
-      if (S.view === 'chase') camera.position.set(Math.sin(S.yaw) * 12, 0, (Math.cos(S.yaw) - 1) * 12);
-      else camera.position.set(0, 0, 0);
-      hud.textContent = `${t.ias.toFixed(0)} kt   ${t.altFt.toFixed(0)} ft   ${t.vsFpm.toFixed(0)} fpm   ${(t.power * 100).toFixed(0)}%   flaps ${t.flapDeg.toFixed(0)}°${flight.ctl.park ? '   PARK BRAKE (P)' : ''}`;
+      if (S.view === 'chase') {
+        const d = plane.chaseSpan;
+        camera.position.set(Math.sin(S.yaw) * d, 0, (Math.cos(S.yaw) - 1) * d);
+      } else camera.position.set(0, 0, 0);
+      hud.textContent = `${t.ias.toFixed(0)} kt   ${t.altFt.toFixed(0)} ft   ${t.vsFpm.toFixed(0)} fpm   ${(t.power * 100).toFixed(0)}%${plane.jet ? `${t.ab > 0.03 ? ' AB' : ''}   M ${t.mach.toFixed(2)}   ${t.g.toFixed(1)} g   gear ${t.gear > 0.5 ? 'down' : 'up'}` : `   flaps ${t.flapDeg.toFixed(0)}°`}${flight.ctl.park ? '   PARK BRAKE (P)' : ''}`;
     }
     // messages that stay until the situation is resolved
     const want = flight.crashed
@@ -285,7 +386,9 @@ async function boot() {
           ? flight.fuel > 0
             ? `ENGINE OFF  ·  ${xr ? 'X, then START ENGINE' : 'press I'}`
             : 'OUT OF FUEL'
-          : '';
+          : Math.max(Math.abs(flight.pos.x), Math.abs(flight.pos.z)) > 36000
+            ? 'EDGE OF THE MAP  ·  turn back'
+            : '';
     if (msgT > 0) msgT -= dt;
     if (msgT <= 0 && (want !== sticky || msgT > -1)) {
       msgT = -1;
@@ -296,10 +399,33 @@ async function boot() {
         headMsg('');
       }
     }
+    // draw both aircraft once behind the loading card, so switching later does not stall
+    if (frame === 1) fly('f22');
+    if (frame === 5) {
+      fly(choice);
+      onChoice = fly;
+    }
     renderer.render(scene, camera);
-    if (frame < 4 && ++frame === 4) ready();
+    if (frame < 8 && ++frame === 8) ready();
   });
-  (window as any).__sim = { S, flight, input, instruments, ac, scene, camera, renderer, world, menu };
+  (window as any).__sim = {
+    S,
+    input,
+    instruments,
+    scene,
+    camera,
+    renderer,
+    world,
+    menu,
+    planes,
+    fly,
+    get flight() {
+      return flight;
+    },
+    get ac() {
+      return plane.model;
+    },
+  };
 }
 
 /** A few parked aircraft on the ramp, reusing the exterior model. */

@@ -6,7 +6,19 @@ import type { PokeTarget } from '../cockpit/cabin';
 import type { ControlId } from '../cockpit/layout';
 import type { Hand } from '../cockpit/hands';
 import type { Menu } from '../cockpit/menu';
-import { EYE, flapsGrip, mixtureGrip, throttleGrip, trimGrip, YOKE, yokeGrip } from '../cockpit/layout';
+import {
+  flapsGrip,
+  gearGrip,
+  JET,
+  jetThrottleGrip,
+  mixtureGrip,
+  stickGrip,
+  throttleGrip,
+  trimGrip,
+  YOKE,
+  yokeGrip,
+} from '../cockpit/layout';
+import { F22 } from '../sim/f22';
 import type { Flight } from '../sim/flight';
 
 type Side = 'left' | 'right';
@@ -42,7 +54,18 @@ class HandState {
   onMenu = false;
   pointing = false;
   sinceHeld = 1;
-  start = { pos: new THREE.Vector3(), ang: 0, roll: 0, pitch: 0, thr: 0, mix: 0, flap: 0, trim: 0 };
+  start = {
+    pos: new THREE.Vector3(),
+    quat: new THREE.Quaternion(),
+    gear: 1,
+    ang: 0,
+    roll: 0,
+    pitch: 0,
+    thr: 0,
+    mix: 0,
+    flap: 0,
+    trim: 0,
+  };
   btn: boolean[] = [];
   gripDown = false;
   trigDown = false;
@@ -55,6 +78,7 @@ class HandState {
 const _m = new THREE.Matrix4(),
   _p = new THREE.Vector3(),
   _q = new THREE.Quaternion(),
+  _q2 = new THREE.Quaternion(),
   _s = new THREE.Vector3(),
   _e = new THREE.Euler();
 // fist around an upright yoke horn: grip-space x -> x, y -> aft, z -> down
@@ -62,13 +86,22 @@ const HORN_POSE = new THREE.Quaternion().setFromRotationMatrix(
   new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)),
 );
 
-export type Action = 'rwy' | 'final' | 'view' | 'center' | 'start' | 'park' | 'lights' | 'range' | 'menu';
-interface Options {
-  renderer: THREE.WebGLRenderer;
-  camera: THREE.Camera;
-  ac: Aircraft;
+export type Action =
+  'rwy' | 'final' | 'view' | 'center' | 'start' | 'park' | 'lights' | 'range' | 'menu' | 'gear' | 'plane';
+/** Everything the input code needs from the aircraft being flown. */
+export interface Plane {
+  jet: boolean;
+  ac: Pick<Aircraft, 'rig' | 'hands'>;
   flight: Flight;
   targets: PokeTarget[];
+  eye: THREE.Vector3;
+  /** chase camera: height and distance */
+  chase: [number, number];
+  controls: ControlId[];
+}
+interface Options extends Plane {
+  renderer: THREE.WebGLRenderer;
+  camera: THREE.Camera;
   menu: Menu;
   onAction: (id: string) => void;
 }
@@ -77,17 +110,28 @@ export class Input {
   yokeRoll = 0;
   yokePitch = 0;
   flapLever = 0;
+  gearLever = 1;
   lights = false;
   debugText = '';
   hands: Record<Side, HandState> = { left: new HandState('left'), right: new HandState('right') };
   private rudder = 0;
   private keys = new Set<string>();
   private kb = { roll: 0, pitch: 0, rud: 0 };
+  /** the throttle stops at the afterburner step until it is let go and pushed again */
+  private pastGate = false;
 
   constructor(private o: Options) {
     addEventListener('keydown', (e) => this.key(e, true));
     addEventListener('keyup', (e) => this.key(e, false));
     addEventListener('blur', () => this.keys.clear());
+  }
+
+  /** Take over another aircraft. */
+  use(p: Plane) {
+    for (const s of SIDES) this.hands[s].held = null;
+    Object.assign(this.o, p);
+    this.yokeRoll = this.yokePitch = this.flapLever = 0;
+    this.gearLever = p.flight.ctl.gearDown ? 1 : 0;
   }
 
   // ---------- haptics ----------
@@ -119,19 +163,19 @@ export class Input {
     _e.setFromQuaternion(_q, 'YXZ');
     rig.rotation.set(0, -_e.y, 0);
     _p.applyEuler(rig.rotation);
-    rig.position.copy(EYE).sub(_p);
+    rig.position.copy(this.o.eye).sub(_p);
     rig.updateMatrix();
   }
   setChase() {
     const r = this.o.ac.rig;
     r.rotation.set(0, 0, 0);
-    r.position.set(0, 2.2, 12);
+    r.position.set(0, ...this.o.chase);
     r.updateMatrix();
   }
   setCockpitDesktop() {
     const r = this.o.ac.rig;
     r.rotation.set(0, 0, 0);
-    r.position.copy(EYE);
+    r.position.copy(this.o.eye);
     r.updateMatrix();
   }
 
@@ -158,6 +202,7 @@ export class Input {
       i: 'start',
       m: 'range',
       x: 'menu',
+      g: 'gear',
     };
     if (act[k]) this.o.onAction(act[k]);
     if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
@@ -166,6 +211,11 @@ export class Input {
   // ---------- grabbing ----------
   private gripPoint(id: ControlId, out: THREE.Vector3, side: Side) {
     const c = this.o.flight.ctl;
+    if (this.o.jet) {
+      if (id === 'yoke') return stickGrip(this.yokeRoll, this.yokePitch, out);
+      if (id === 'throttle') return jetThrottleGrip(c.thr, out);
+    }
+    if (id === 'gear') return gearGrip(this.gearLever, out);
     if (id === 'yoke') return yokeGrip(side, this.yokeRoll, this.yokePitch, out);
     if (id === 'throttle') return throttleGrip(c.thr, out);
     if (id === 'mixture') return mixtureGrip(c.mix, out);
@@ -178,10 +228,10 @@ export class Input {
     const other = this.hands[h.side === 'left' ? 'right' : 'left'];
     let best: ControlId | null = null,
       bd = REACH;
-    for (const id of ['yoke', 'throttle', 'mixture', 'flaps', 'trim'] as ControlId[]) {
-      if (id !== 'yoke' && other.held === id) continue;
+    for (const id of this.o.controls) {
+      if ((id !== 'yoke' || this.o.jet) && other.held === id) continue;
       const d = this.gripPoint(id, _p, h.side).distanceTo(h.pos);
-      if (id === 'mixture' && d > MIXTURE_REACH) continue;
+      if ((id === 'mixture' || id === 'gear') && d > MIXTURE_REACH) continue;
       if (d < bd) {
         bd = d;
         best = id;
@@ -198,6 +248,7 @@ export class Input {
     const c = this.o.flight.ctl,
       s = h.start;
     s.pos.copy(h.pos);
+    s.quat.copy(h.quat);
     s.ang = Math.atan2(h.pos.y - YOKE.cy, h.pos.x - YOKE.cx);
     Object.assign(s, {
       roll: this.yokeRoll,
@@ -206,13 +257,16 @@ export class Input {
       mix: c.mix,
       flap: this.flapLever,
       trim: c.trim,
+      gear: this.gearLever,
     });
+    this.pastGate = c.thr >= F22.gate;
   }
   private release(h: HandState) {
     const was = h.held;
     h.held = null;
     if (was === 'yoke') this.onYoke().forEach((x) => this.rebase(x));
     if (was === 'flaps') this.flapLever = Math.round(this.flapLever);
+    if (was === 'gear') this.gearLever = this.o.flight.ctl.gearDown ? 1 : 0;
   }
 
   // ---------- per frame ----------
@@ -243,7 +297,8 @@ export class Input {
   update(dt: number) {
     const { flight: f, ac, targets } = this.o,
       c = f.ctl;
-    let thumbRud = 0,
+    let push = 0, // rate demand on the throttle from thumbstick and keys
+      thumbRud = 0,
       brake = 0;
     this.readSources();
     this.o.menu.beginFrame();
@@ -285,12 +340,13 @@ export class Input {
       if (lower && f.crashed) this.o.onAction('rwy');
       else if (side === 'right') {
         if (lower) {
-          this.o.onAction('park');
+          // in the jet the same button works the landing gear once airborne
+          this.o.onAction(this.o.jet && !f.onGround ? 'gear' : 'park');
           this.pulse(h, 0.4, 30);
         }
         if (upper) this.o.onAction('view');
         if (stickClick) this.o.onAction('start');
-        if (sy && h.held !== 'trim') this.setTrim(h, c.trim - sy * 0.25 * dt);
+        if (sy && h.held !== 'trim' && !this.o.jet) this.setTrim(h, c.trim - sy * 0.25 * dt);
       } else {
         if (lower) {
           this.o.onAction('menu');
@@ -298,7 +354,7 @@ export class Input {
         }
         if (upper) this.o.onAction('center');
         thumbRud = sx;
-        if (sy && h.held !== 'throttle') c.thr = clamp(c.thr - sy * 0.35 * dt, 0, 1);
+        if (h.held !== 'throttle') push -= sy;
       }
       if (h.held) this.hold(h, dt, trig > 0.5);
       this.pokeTest(h, targets, grip);
@@ -316,17 +372,19 @@ export class Input {
     kb.roll = ramp(kb.roll, key('ArrowRight', 'ArrowLeft'), 2.2, 5);
     kb.pitch = ramp(kb.pitch, key('ArrowDown', 'ArrowUp'), 1.4, 5);
     kb.rud = ramp(kb.rud, key('d', 'a'), 3, 6);
-    c.thr = clamp(c.thr + key('w', 's') * 0.35 * dt, 0, 1);
-    c.trim = clamp(c.trim + key(']', '[') * 0.2 * dt, -1, 1);
-    if (K.has("'")) c.mix = clamp(c.mix + 0.4 * dt, 0, 1);
-    if (K.has(':')) c.mix = clamp(c.mix - 0.4 * dt, 0, 1);
+    push += key('w', 's');
+    this.pushThrottle(push, dt);
+    if (!this.o.jet) c.trim = clamp(c.trim + key(']', '[') * 0.2 * dt, -1, 1);
+    if (!this.o.jet && K.has("'")) c.mix = clamp(c.mix + 0.4 * dt, 0, 1);
+    if (this.o.jet) c.mix = 1;
+    else if (K.has(':')) c.mix = clamp(c.mix - 0.4 * dt, 0, 1);
     else if (K.has(';')) c.mix = Math.min(c.mix, Math.max(MIXTURE_GATE, c.mix - 0.4 * dt));
     if (K.has('b')) brake = 1;
 
     if (!this.onYoke().length) {
       if (Math.abs(kb.roll) + Math.abs(kb.pitch) > 0.001) {
         this.yokeRoll = kb.roll;
-        this.yokePitch = kb.pitch * 0.7;
+        this.yokePitch = kb.pitch * (this.o.jet && K.has('Shift') ? 1 : this.o.jet ? 0.88 : 0.7);
       } else {
         const k = Math.exp(-9 * dt); // air loads centre a released yoke
         this.yokeRoll = Math.abs(this.yokeRoll) < 0.002 ? 0 : this.yokeRoll * k;
@@ -335,13 +393,15 @@ export class Input {
     }
     if (!SIDES.some((s) => this.hands[s].held === 'flaps'))
       this.flapLever += (c.flaps - this.flapLever) * Math.min(1, dt * 12);
+    if (!SIDES.some((s) => this.hands[s].held === 'gear'))
+      this.gearLever += ((c.gearDown ? 1 : 0) - this.gearLever) * Math.min(1, dt * 10);
     this.rudder += ((Math.abs(kb.rud) > 0.001 ? kb.rud : thumbRud) - this.rudder) * Math.min(1, dt * 10);
 
     c.ail = expo(this.yokeRoll);
     c.elev = expo(this.yokePitch);
     c.rud = expo(this.rudder, 0.02);
     c.brakeL = c.brakeR = brake;
-    if (brake > 0.6) c.park = false;
+    if (brake > 0.6 && (!this.o.jet || f.onGround)) c.park = false;
 
     this.debugText = SIDES.map((s) => {
       const h = this.hands[s];
@@ -367,6 +427,52 @@ export class Input {
     }
   }
 
+  private pushThrottle(rate: number, dt: number) {
+    const c = this.o.flight.ctl;
+    if (!rate) {
+      this.pastGate = c.thr >= F22.gate - 1e-3;
+      return;
+    }
+    const was = c.thr;
+    c.thr = clamp(c.thr + rate * 0.35 * dt, 0, 1);
+    if (this.o.jet && !this.pastGate && was <= F22.gate && c.thr > F22.gate) c.thr = F22.gate;
+  }
+
+  /** Side stick: wrist angle and a little hand travel both count, as when pivoting a real grip. */
+  private holdStick(h: HandState) {
+    const s = h.start;
+    _q.copy(h.quat).multiply(_q2.copy(s.quat).invert());
+    if (_q.w < 0) _q.set(-_q.x, -_q.y, -_q.z, -_q.w);
+    const a = 2 * Math.asin(clamp(Math.hypot(_q.x, _q.y, _q.z), 0, 1)),
+      n = Math.max(1e-6, Math.hypot(_q.x, _q.y, _q.z)),
+      rx = (_q.x / n) * a,
+      rz = (_q.z / n) * a;
+    const p = clamp(s.pitch + rx / 0.42 + (h.pos.z - s.pos.z) / 0.14, -1, 1),
+      r = clamp(s.roll - rz / 0.5 + (h.pos.x - s.pos.x) / 0.14, -1, 1);
+    const stop = (now: number, was: number) => Math.abs(now) >= 1 && Math.abs(was) < 1,
+      centre = (now: number, was: number) => Math.sign(now) !== Math.sign(was) && Math.abs(now) < 0.06;
+    if (stop(p, this.yokePitch) || stop(r, this.yokeRoll)) this.pulse(h, 0.6, 35);
+    else if (centre(p, this.yokePitch) || centre(r, this.yokeRoll)) this.pulse(h, 0.14, 12);
+    this.yokePitch = p;
+    this.yokeRoll = r;
+  }
+
+  /** Throttle with a step at military power: push on through it for afterburner. */
+  private jetThrottle(h: HandState) {
+    const g = F22.gate,
+      step = 0.14,
+      travel = 0.2;
+    const raw0 = h.start.thr > g ? h.start.thr + step : h.start.thr,
+      raw = clamp(raw0 - (h.pos.z - h.start.pos.z) / travel, 0, 1 + step),
+      v = raw <= g ? raw : raw < g + step ? g : raw - step;
+    const n = v > g ? 20 : v === g ? 10 : Math.floor(v * 10);
+    if (n !== h.tick) {
+      if (!Number.isNaN(h.tick)) this.pulse(h, n === 20 ? 1 : n === 10 ? 0.8 : 0.2, n >= 10 ? 60 : 16);
+      h.tick = n;
+    }
+    return v;
+  }
+
   private hold(h: HandState, dt: number, unlock: boolean) {
     const f = this.o.flight,
       c = f.ctl,
@@ -382,7 +488,15 @@ export class Input {
       }
       return v;
     };
-    if (h.held === 'yoke') {
+    if (h.held === 'yoke' && this.o.jet) this.holdStick(h);
+    else if (h.held === 'gear') {
+      this.gearLever = clamp(s.gear - dy / 0.055, 0, 1);
+      const down = this.gearLever > 0.5;
+      if (down !== c.gearDown && !(f.onGround && !down)) {
+        c.gearDown = down;
+        this.pulse(h, 0.9, 60);
+      }
+    } else if (h.held === 'yoke') {
       const hs = this.onYoke();
       if (hs[0] === h) {
         // both hands average into one yoke position
@@ -402,7 +516,7 @@ export class Input {
         this.yokeRoll = r;
         this.yokePitch = p;
       }
-    } else if (h.held === 'throttle') c.thr = plunger(s.thr);
+    } else if (h.held === 'throttle') c.thr = this.o.jet ? this.jetThrottle(h) : plunger(s.thr);
     else if (h.held === 'mixture') {
       const was = c.mix,
         v = plunger(s.mix);
@@ -423,10 +537,10 @@ export class Input {
     if (h.buzz > 0.085) {
       h.buzz = 0;
       const t = f.tel;
-      let v = (t.rpm / 2700) * 0.07;
+      let v = this.o.jet ? 0.02 + t.ab * 0.16 + clamp((Math.abs(t.g) - 5) / 4, 0, 1) * 0.12 : (t.rpm / 2700) * 0.07;
       if (t.onGround) v += Math.min(1, t.gs / 50) * 0.22 * (0.6 + Math.random() * 0.4);
       v += f.shake * (0.35 + Math.random() * 0.4);
-      if (h.held === 'yoke')
+      if (h.held === 'yoke' && !this.o.jet)
         v +=
           Math.max(0, Math.max(Math.abs(this.yokeRoll), Math.abs(this.yokePitch)) - 0.5) *
           0.3 *
@@ -446,8 +560,14 @@ export class Input {
     }
     this.gripPoint(h.held, mesh.position, h.side);
     if (h.held === 'yoke') {
-      mesh.quaternion.setFromAxisAngle(_s.set(0, 0, 1), -this.yokeRoll * YOKE.rollMax).multiply(HORN_POSE);
-      mesh.quaternion.slerp(h.quat, 0.15);
+      if (this.o.jet)
+        mesh.quaternion
+          .setFromEuler(_e.set(this.yokePitch * JET.stickTilt, 0, -this.yokeRoll * JET.stickTilt, 'XYZ'))
+          .multiply(HORN_POSE);
+      else {
+        mesh.quaternion.setFromAxisAngle(_s.set(0, 0, 1), -this.yokeRoll * YOKE.rollMax).multiply(HORN_POSE);
+        mesh.quaternion.slerp(h.quat, 0.15);
+      }
       mesh.curl(1, 0.9);
     } else {
       mesh.quaternion.copy(h.quat);

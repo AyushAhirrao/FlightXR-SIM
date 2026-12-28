@@ -31,6 +31,16 @@ Gear are spring-dampers with a tyre friction circle. `tests/performance.test.ts`
 Deliberate departures from reality: propeller left-turning tendency is reduced, and a ground steering assist holds
 heading while the rudder is released (`steeringAssist`). Moments of inertia and CG do not change with loading.
 
+### F-22 (`sim/f22.ts`)
+
+`Jet` extends `Flight` and replaces the aerodynamics, engines and controls; ground contact, ILS and integration are shared
+(`finish()`). Lift is Polhamus leading-edge-suction theory fading into flat-plate flow, drag a parabolic polar with a
+transonic rise. The stick commands rates; each axis is limited by what the tails and the vectoring nozzles can produce.
+`tests/f22.test.ts` checks thrust-to-weight, top speed, supercruise, g limits, roll rate, turn rate and post-stall control.
+
+Each aircraft is a `Craft` entry in `main.ts` (flight model, meshes, displays, eye point, grabbable controls). The HUD
+(`cockpit/jetpit.ts`) turns every pixel of the glass into a viewing direction, so symbols sit at infinity.
+
 ## World
 
 Three nested height grids (4 / 16 / 82 km) with matching aerial photos, plus 0.5 m imagery over the airfield and 1 m

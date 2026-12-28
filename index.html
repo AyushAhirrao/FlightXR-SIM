@@ -104,6 +104,26 @@
         font-variant-numeric: tabular-nums;
         opacity: 0.85;
       }
+      .pick {
+        display: flex;
+        margin: 0 0 18px;
+        padding: 4px;
+        border-radius: 12px;
+        background: #0b1122;
+      }
+      .pick button {
+        flex: 1;
+        padding: 10px 8px;
+        border: 0;
+        border-radius: 9px;
+        background: none;
+        font-size: 16px;
+        opacity: 0.65;
+      }
+      .pick button[aria-pressed='true'] {
+        background: #2c4278;
+        opacity: 1;
+      }
       .btns[hidden] {
         display: none;
       }
@@ -149,10 +169,14 @@
     <div id="ui">
       <div id="card">
         <h1>SKYFORGE XR</h1>
-        <p class="sub">Santa Barbara · Cessna 172</p>
+        <p class="sub">Santa Barbara</p>
         <div id="load">
           <div id="track"><i id="bar"></i></div>
           <div id="stage" role="status">Loading</div>
+        </div>
+        <div class="pick" id="pick">
+          <button data-plane="c172" aria-pressed="true">Cessna 172</button
+          ><button data-plane="f22" aria-pressed="false">F-22 Raptor</button>
         </div>
         <div class="btns" id="btns" hidden>
           <button id="btnVR" disabled>Enter VR</button><button id="btnDesktop" disabled>Desktop</button>

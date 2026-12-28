@@ -94,6 +94,7 @@ async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 export interface World {
   /** environment map for everything inside the cabin */
   cabinEnv: THREE.Texture;
+  fitShadows(cabin: THREE.Vector3, size: number, centre: THREE.Vector3): void;
   update(f: Flight, t: number): void;
 }
 
@@ -106,8 +107,9 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
   const sock = buildWindsock(scene, WIND);
   return {
     cabinEnv,
+    fitShadows: sun.fit,
     update(f, t) {
-      sun(f.pos, f.q);
+      sun.update(f.pos, f.q);
       terrain.update(t);
       runway.update(f.pos);
       sock(t);

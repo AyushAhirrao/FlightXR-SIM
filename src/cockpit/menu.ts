@@ -1,9 +1,8 @@
 // Pop-up panel to the pilot's right. Works by fingertip, by pointing with the trigger, or with the mouse.
 import * as THREE from 'three';
 import type { Telemetry } from '../sim/flight';
-import { EYE } from './layout';
 
-const BUTTONS: [id: string, label: string][] = [
+const buttons = (jet: boolean): [id: string, label: string][] => [
   ['rwy', 'RESTART'],
   ['final', 'ILS FINAL'],
   ['start', 'START ENGINE'],
@@ -11,15 +10,17 @@ const BUTTONS: [id: string, label: string][] = [
   ['lights', 'LIGHTS'],
   ['view', 'VIEW'],
   ['center', 'RE-CENTER'],
+  jet ? ['gear', 'GEAR'] : ['range', 'MAP RANGE'],
+  ['plane', jet ? 'FLY CESSNA' : 'FLY F-22'],
   ['menu', 'CLOSE'],
 ];
 const W = 832,
-  H = 768,
+  H = 900,
   PW = 0.27,
   PH = (PW * H) / W,
   TOP = 238, // buttons start here, canvas px
   BW = W / 2,
-  BH = (H - TOP) / 4;
+  BH = (H - TOP) / 5;
 
 export interface MenuState {
   t: Telemetry;
@@ -38,6 +39,7 @@ export interface Touch {
 
 export class Menu {
   readonly root = new THREE.Group();
+  private buttons = buttons(false);
   private g: CanvasRenderingContext2D;
   private tex: THREE.CanvasTexture;
   private hover: Record<Side, number> = { left: -1, right: -1, mouse: -1 };
@@ -50,7 +52,7 @@ export class Menu {
   private b = new THREE.Vector3();
   private dot: THREE.Mesh;
 
-  constructor(parent: THREE.Object3D) {
+  constructor() {
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
@@ -70,12 +72,21 @@ export class Menu {
     this.dot.position.z = 0.001;
     this.dot.renderOrder = 21;
     this.root.add(face, this.dot);
-    this.root.position.set(0.09, 0.2, -0.47);
-    this.root.lookAt(EYE);
+    this.root.visible = false;
+  }
+
+  /** Hang the panel in a cockpit, on the pilot's right and facing them. */
+  place(parent: THREE.Object3D, eye: THREE.Vector3, jet: boolean) {
+    this.buttons = buttons(jet);
+    parent.add(this.root);
+    // orientation is worked out in the aircraft frame, so it does not depend on how the aircraft is flying
+    this.root.position.set(jet ? 0.3 : 0.325, jet ? -0.1 : -0.17, jet ? -0.44 : -0.42).add(eye);
+    this.a.copy(eye).sub(this.root.position).normalize();
+    const m = new THREE.Matrix4().lookAt(this.a, new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
+    this.root.quaternion.setFromRotationMatrix(m);
     this.root.updateMatrix();
     this.inv.copy(this.root.matrix).invert();
-    this.root.visible = false;
-    parent.add(this.root);
+    this.toggle(false);
   }
 
   get open() {
@@ -100,7 +111,7 @@ export class Menu {
     this.flash = i;
     this.flashT = 0.25;
     this.acc = 1;
-    return BUTTONS[i][0];
+    return this.buttons[i][0];
   }
   private setHover(side: Side, i: number) {
     const changed = i !== this.hover[side];
@@ -195,7 +206,7 @@ export class Menu {
       font(54);
       g.fillText(b, x, y + 62);
     });
-    BUTTONS.forEach(([id, label], i) => {
+    this.buttons.forEach(([id, label], i) => {
       const x = (i % 2) * BW,
         y = TOP + Math.floor(i / 2) * BH,
         on = (id === 'park' && s.park) || (id === 'lights' && s.lights),

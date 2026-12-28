@@ -44,7 +44,7 @@ export const RWY = {
 /** Height of the CG above level ground at rest. */
 export const REST_H = 1.3;
 
-interface Contact {
+export interface Contact {
   p: THREE.Vector3;
   k: number;
   d: number;
@@ -65,6 +65,26 @@ const HARD: { p: THREE.Vector3; why: string }[] = [
   { p: new THREE.Vector3(0, -0.85, 0.3), why: 'Belly landing' },
 ];
 
+/** What the shared ground-contact and landing code needs to know about an aircraft. */
+export interface Undercarriage {
+  gear: Contact[];
+  hard: { p: THREE.Vector3; why: string }[];
+  /** height of the CG above level ground at rest */
+  restH: number;
+  maxLoad: number;
+  /** compression at which a leg gives way, m, and hardest survivable touchdown, m/s */
+  maxStroke: number;
+  maxSink: number;
+}
+const C172_GEAR: Undercarriage = {
+  gear: GEAR,
+  hard: HARD,
+  restH: REST_H,
+  maxLoad: 60000,
+  maxStroke: 0.4,
+  maxSink: 5.5,
+};
+
 export interface Controls {
   ail: number;
   elev: number;
@@ -76,6 +96,7 @@ export interface Controls {
   brakeL: number;
   brakeR: number;
   park: boolean;
+  gearDown: boolean;
 }
 export interface FlightEvent {
   type: 'touchdown' | 'crash';
@@ -108,16 +129,19 @@ export type Telemetry = Record<
   | 'gsDeg'
   | 'oilT'
   | 'egt'
-  | 'power',
+  | 'power'
+  | 'mach'
+  | 'ab'
+  | 'gear',
   number
 > & { stall: boolean; stallWarn: boolean; onGround: boolean; ilsValid: boolean; crashed: boolean };
 
 type HeightFn = (x: number, z: number) => number;
 type PavedFn = (x: number, z: number) => boolean;
 
-const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+export const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const v3 = () => new THREE.Vector3();
-const T = {
+export const T = {
   qi: new THREE.Quaternion(),
   dq: new THREE.Quaternion(),
   vAir: v3(),
@@ -165,6 +189,7 @@ export class Flight {
     brakeL: 0,
     brakeR: 0,
     park: true,
+    gearDown: true,
   };
   tel = {} as Telemetry;
   events: FlightEvent[] = [];
@@ -174,7 +199,7 @@ export class Flight {
   turbulence = 0;
   /** Holds the heading on the ground while the rudder is released (stands in for the pilot's feet on the pedals). */
   steeringAssist = true;
-  private heldHeading: number | null = null;
+  protected heldHeading: number | null = null;
   wind = WIND.clone();
   crashed = false;
   crashReason = '';
@@ -185,26 +210,30 @@ export class Flight {
   flapDeg = 0;
   onGround = true;
   shake = 0;
-  private t = 0;
-  private stalled = 0;
-  private alphaPrev = 0;
-  private alphaDot = 0;
-  private gust = v3();
-  private lastN = 1;
-  private slipAcc = 0;
-  private airborneFor = 0;
-  private fuelFlow = 0;
-  private power = 0;
-  private oilT = 75;
-  private aero = { alpha: 0, V: 0, rho: 1.225, stall: 0 };
+  protected t = 0;
+  protected stalled = 0;
+  protected alphaPrev = 0;
+  protected alphaDot = 0;
+  protected gust = v3();
+  protected lastN = 1;
+  protected slipAcc = 0;
+  protected airborneFor = 0;
+  protected fuelFlow = 0;
+  protected power = 0;
+  protected oilT = 75;
+  protected aero = { alpha: 0, V: 0, rho: 1.225, stall: 0 };
 
   constructor(
-    private heightAt: HeightFn,
-    private isPaved: PavedFn,
+    protected heightAt: HeightFn,
+    protected isPaved: PavedFn,
   ) {
     this.reset('runway');
   }
 
+  /** Fixed data, as a method so it is available while the constructor runs in a subclass. */
+  protected under(): Undercarriage {
+    return C172_GEAR;
+  }
   mass() {
     return A.emptyMass + this.payload + this.fuel * 0.72;
   }
@@ -224,6 +253,7 @@ export class Flight {
     c.ail = c.elev = c.rud = c.brakeL = c.brakeR = 0;
     c.mix = 1;
     this.running = true;
+    c.gearDown = true;
     if (mode === 'final') {
       const spd = 35,
         gam = THREE.MathUtils.degToRad(-RWY.gsAngle),
@@ -252,7 +282,7 @@ export class Flight {
   }
 
   /** Solve attitude, trim and throttle for steady flight at airspeed V on flight-path angle gam. */
-  private trimFor(V: number, gam: number) {
+  protected trimFor(V: number, gam: number) {
     const rho = airDensity(this.pos.y),
       qS = 0.5 * rho * V * V * A.S,
       W = this.mass() * G;
@@ -295,14 +325,14 @@ export class Flight {
     this.update();
   }
 
-  private propThrust(V: number, rho: number) {
+  protected propThrust(V: number, rho: number) {
     const n = Math.max(this.rpm, 1) / 60,
       J = V / (n * A.propD);
     return lookup(PROP_CT, J) * rho * n * n * Math.pow(A.propD, 4);
   }
 
   /** Piston engine driving a fixed-pitch propeller: shaft speed follows from the torque balance. */
-  private engine(h: number, V: number, rho: number) {
+  protected engine(h: number, V: number, rho: number) {
     const c = this.ctl;
     // in flight the airstream keeps the propeller turning: fuel alone brings the engine back
     if (!this.running && this.fuel > 0 && c.mix > 0.2 && V > 15 && this.rpm > 400) {
@@ -352,7 +382,7 @@ export class Flight {
   }
 
   /** Rudder / nose-wheel demand including the ground steering assist. */
-  private rudder() {
+  protected rudder() {
     const rud = clamp(this.ctl.rud, -1, 1);
     if (!this.steeringAssist || !this.onGround || Math.abs(rud) > 0.04 || this.vel.length() < 1.5) {
       this.heldHeading = null;
@@ -365,7 +395,7 @@ export class Flight {
     return clamp(e * 9 + this.om.y * 1.6, -0.7, 0.7);
   }
 
-  private sub(h: number) {
+  protected sub(h: number) {
     const c = this.ctl,
       q = this.q,
       om = this.om,
@@ -471,13 +501,31 @@ export class Flight {
       0.2 * left * thrust * (0.02 + 0.25 * clamp(alpha, 0, 0.3) * moving) * leftV;
     this.shake = Math.max(post, this.stalled) * Math.min(1, V / 25) * (this.onGround ? 0 : 1);
     this.aero = { alpha, V, rho, stall: Math.max(post, this.stalled) };
+    this.finish(h, m, M, N, L, A.Iyy, A.Izz, A.Ixx, rud);
+    this.oilT += ((this.running ? 70 + 25 * Math.max(0, this.power / A.maxPower) : 20) - this.oilT) * h * 0.02;
+  }
+
+  /** Shared second half of a step: gravity, wheels, crash points and integration. T.F holds the aerodynamic force. */
+  protected finish(
+    h: number,
+    m: number,
+    M: number,
+    N: number,
+    L: number,
+    Iyy: number,
+    Izz: number,
+    Ixx: number,
+    rud: number,
+  ) {
+    const { q, om, ctl: c } = this,
+      U = this.under();
     T.spec.copy(T.F);
     T.F.y -= m * G;
     T.tq.set(0, 0, 0);
 
     // ground contact
     let contact = false;
-    for (const g of GEAR) {
+    for (const g of c.gearDown ? U.gear : []) {
       T.r.copy(g.p).applyQuaternion(q);
       T.pw.copy(T.r).add(this.pos);
       const comp = this.heightAt(T.pw.x, T.pw.z) - T.pw.y;
@@ -485,8 +533,8 @@ export class Flight {
       contact = true;
       T.w.copy(om).applyQuaternion(q);
       T.vc.crossVectors(T.w, T.r).add(this.vel);
-      if (comp > 0.4) return this.crash('Landing gear collapsed');
-      const Nf = clamp(g.k * comp - g.d * T.vc.y * Math.min(1, comp / 0.02), 0, 60000);
+      if (comp > U.maxStroke) return this.crash('Landing gear collapsed');
+      const Nf = clamp(g.k * comp - g.d * T.vc.y * Math.min(1, comp / 0.02), 0, U.maxLoad);
       T.f.set(0, 0, -1).applyQuaternion(q);
       T.f.y = 0;
       if (T.f.lengthSq() < 1e-4) T.f.set(0, 0, -1);
@@ -515,12 +563,12 @@ export class Flight {
       if (this.airborneFor > 0.7) {
         const vs = this.vel.y;
         this.events.push({ type: 'touchdown', vs });
-        if (vs < -5.5) return this.crash(`Hard landing (${Math.round(-vs * 196.85)} fpm)`);
+        if (vs < -U.maxSink) return this.crash(`Hard landing (${Math.round(-vs * 196.85)} fpm)`);
       }
       this.airborneFor = 0;
     } else this.airborneFor += h;
     this.onGround = contact;
-    for (const s of HARD) {
+    for (const s of U.hard) {
       T.pw.copy(s.p).applyQuaternion(q).add(this.pos);
       if (T.pw.y < this.heightAt(T.pw.x, T.pw.z) - 0.02) return this.crash(s.why);
     }
@@ -530,20 +578,19 @@ export class Flight {
     this.pos.addScaledVector(this.vel, h);
     T.tq.applyQuaternion(T.qi);
     T.tb.set(M, -N, -L).add(T.tq);
-    T.Iw.set(A.Iyy * om.x, A.Izz * om.y, A.Ixx * om.z);
+    T.Iw.set(Iyy * om.x, Izz * om.y, Ixx * om.z);
     T.gy.crossVectors(om, T.Iw);
-    om.x += ((T.tb.x - T.gy.x) / A.Iyy) * h;
-    om.y += ((T.tb.y - T.gy.y) / A.Izz) * h;
-    om.z += ((T.tb.z - T.gy.z) / A.Ixx) * h;
+    om.x += ((T.tb.x - T.gy.x) / Iyy) * h;
+    om.y += ((T.tb.y - T.gy.y) / Izz) * h;
+    om.z += ((T.tb.z - T.gy.z) / Ixx) * h;
     const wl = om.length();
     if (wl > 1e-6) q.multiply(T.dq.setFromAxisAngle(T.ax.copy(om).divideScalar(wl), wl * h)).normalize();
     const k = Math.min(1, h * 12);
     this.lastN += (T.spec.dot(T.bodyUp.set(0, 1, 0).applyQuaternion(q)) / (m * G) - this.lastN) * k;
     this.slipAcc += (T.spec.dot(T.right) / (m * G) - this.slipAcc) * k;
-    this.oilT += ((this.running ? 70 + 25 * Math.max(0, this.power / A.maxPower) : 20) - this.oilT) * h * 0.02;
   }
 
-  private crash(reason: string) {
+  protected crash(reason: string) {
     this.crashed = true;
     this.crashReason = reason;
     this.events.push({ type: 'crash', reason });
@@ -552,7 +599,8 @@ export class Flight {
   }
 
   update() {
-    const t = this.tel,
+    const { restH } = this.under(),
+      t = this.tel,
       q = this.q,
       a = this.aero,
       deg = THREE.MathUtils.radToDeg;
@@ -561,7 +609,7 @@ export class Flight {
     t.ias =
       T.vAir.copy(this.vel).sub(this.wind).sub(this.gust).length() * Math.sqrt(airDensity(this.pos.y) / 1.225) * KT;
     t.gs = Math.hypot(this.vel.x, this.vel.z) * KT;
-    t.altFt = (this.pos.y - REST_H) * FT;
+    t.altFt = (this.pos.y - restH) * FT;
     t.vsFpm = this.vel.y * FT * 60;
     t.pitch = deg(e.x);
     t.bank = deg(-e.z);
@@ -569,7 +617,7 @@ export class Flight {
     t.g = this.lastN;
     t.slip = this.slipAcc;
     t.turnRate = deg(-T.w.copy(this.om).applyQuaternion(q).y);
-    t.agl = this.pos.y - REST_H - this.heightAt(this.pos.x, this.pos.z);
+    t.agl = this.pos.y - restH - this.heightAt(this.pos.x, this.pos.z);
     t.rpm = this.rpm;
     t.fuel = this.fuel;
     t.fuelFlow = this.fuelFlow;
@@ -583,11 +631,14 @@ export class Flight {
     t.stall = a.stall > 0.4 && !this.onGround;
     t.stallWarn = a.alpha > 0.21 && a.V > 12 && !this.onGround;
     t.crashed = this.crashed;
+    t.mach = a.V / 340;
+    t.ab = 0;
+    t.gear = 1;
     // ILS: localizer antenna past the far end, glideslope at the touchdown zone
     const dz = this.pos.z - RWY.locZ,
       dg = this.pos.z - RWY.tdzZ;
     t.locDeg = deg(Math.atan2(this.pos.x, Math.max(1, dz)));
-    t.gsDeg = deg(Math.atan2(this.pos.y - REST_H - RWY.elev, Math.max(1, dg)));
+    t.gsDeg = deg(Math.atan2(this.pos.y - restH - RWY.elev, Math.max(1, dg)));
     t.ilsValid = dg > 30 && dz < 37000 && Math.abs(t.locDeg) < 25 && t.gsDeg > 0 && t.gsDeg < 12;
     t.loc = clamp(-t.locDeg / 2.5, -1.2, 1.2);
     t.gs_dev = clamp(-(t.gsDeg - RWY.gsAngle) / 0.7, -1.2, 1.2);
