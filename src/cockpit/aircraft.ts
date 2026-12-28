@@ -6,6 +6,7 @@ import { buildCabin } from './cabin';
 import { loadHands } from './hands';
 import { FLAPS, mixtureGrip, SUB_Z, throttleGrip, TRIM, YOKE } from './layout';
 import { loadMaterials } from './materials';
+import { casts } from './merge';
 
 export interface Pose {
   yokeRoll: number;
@@ -31,7 +32,7 @@ export async function buildAircraft() {
     if (!m.isMesh) return;
     const mat = m.material as THREE.Material;
     m.receiveShadow = !mat.transparent;
-    m.castShadow ||= !mat.transparent;
+    m.castShadow ||= !mat.transparent && casts(m);
   });
   // the outer skin (with its window cut-outs) shades the cabin; the liner would only double it
   parts.liner.castShadow = false;

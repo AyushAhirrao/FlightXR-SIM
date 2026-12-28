@@ -87,7 +87,7 @@ const HORN_POSE = new THREE.Quaternion().setFromRotationMatrix(
 );
 
 export type Action =
-  'rwy' | 'final' | 'view' | 'center' | 'start' | 'park' | 'lights' | 'range' | 'menu' | 'gear' | 'plane';
+  'rwy' | 'final' | 'view' | 'center' | 'start' | 'park' | 'lights' | 'range' | 'menu' | 'gear' | 'plane' | 'side';
 /** Everything the input code needs from the aircraft being flown. */
 export interface Plane {
   jet: boolean;
@@ -124,6 +124,12 @@ export class Input {
     addEventListener('keydown', (e) => this.key(e, true));
     addEventListener('keyup', (e) => this.key(e, false));
     addEventListener('blur', () => this.keys.clear());
+  }
+
+  /** Let go of everything, e.g. before the controls change sides. */
+  letGo() {
+    for (const s of SIDES) if (this.hands[s].held) this.release(this.hands[s]);
+    this.yokeRoll = this.yokePitch = 0;
   }
 
   /** Take over another aircraft. */
@@ -203,6 +209,7 @@ export class Input {
       m: 'range',
       x: 'menu',
       g: 'gear',
+      z: 'side',
     };
     if (act[k]) this.o.onAction(act[k]);
     if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
@@ -346,15 +353,19 @@ export class Input {
         }
         if (upper) this.o.onAction('view');
         if (stickClick) this.o.onAction('start');
-        if (sy && h.held !== 'trim' && !this.o.jet) this.setTrim(h, c.trim - sy * 0.25 * dt);
+        if (this.o.jet) {
+          // no trim in the jet: both thumbsticks work throttle and rudder, whichever hand flies
+          push -= sy;
+          thumbRud += sx;
+        } else if (sy && h.held !== 'trim') this.setTrim(h, c.trim - sy * 0.25 * dt);
       } else {
         if (lower) {
           this.o.onAction('menu');
           this.pulse(h, 0.4, 30);
         }
         if (upper) this.o.onAction('center');
-        thumbRud = sx;
-        if (h.held !== 'throttle') push -= sy;
+        thumbRud += sx;
+        push -= sy;
       }
       if (h.held) this.hold(h, dt, trig > 0.5);
       this.pokeTest(h, targets, grip);
@@ -373,7 +384,7 @@ export class Input {
     kb.pitch = ramp(kb.pitch, key('ArrowDown', 'ArrowUp'), 1.4, 5);
     kb.rud = ramp(kb.rud, key('d', 'a'), 3, 6);
     push += key('w', 's');
-    this.pushThrottle(push, dt);
+    if (!SIDES.some((s) => this.hands[s].held === 'throttle')) this.pushThrottle(clamp(push, -1, 1), dt);
     if (!this.o.jet) c.trim = clamp(c.trim + key(']', '[') * 0.2 * dt, -1, 1);
     if (!this.o.jet && K.has("'")) c.mix = clamp(c.mix + 0.4 * dt, 0, 1);
     if (this.o.jet) c.mix = 1;
@@ -399,7 +410,7 @@ export class Input {
 
     c.ail = expo(this.yokeRoll);
     c.elev = expo(this.yokePitch);
-    c.rud = expo(this.rudder, 0.02);
+    c.rud = expo(clamp(this.rudder, -1, 1), 0.02);
     c.brakeL = c.brakeR = brake;
     if (brake > 0.6 && (!this.o.jet || f.onGround)) c.park = false;
 

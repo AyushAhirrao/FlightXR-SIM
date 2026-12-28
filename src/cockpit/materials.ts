@@ -30,6 +30,12 @@ function grain(seed: number, size = 256) {
   return t;
 }
 
+/** Rounded-edge segments by part size: a 5 mm switch does not need the edge of a seat cushion. */
+export const detail = (w: number, h: number, d: number) => {
+  const m = Math.max(w, h, d);
+  return m > 0.25 ? 3 : m > 0.05 ? 2 : 1;
+};
+
 /** World-size box projection for UVs, so textures keep their real scale on every part. */
 export function boxUV(g: THREE.BufferGeometry, scale: number) {
   if (!g.attributes.normal) g.computeVertexNormals();

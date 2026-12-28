@@ -3,13 +3,14 @@ import { Sound } from './audio/sound';
 import { buildAircraft } from './cockpit/aircraft';
 import { buildInstruments, type PanelState } from './cockpit/instruments';
 import { buildJet } from './cockpit/jet';
-import { EYE, JET_EYE } from './cockpit/layout';
+import { EYE, JET, JET_EYE, setSeat } from './cockpit/layout';
 import { Menu } from './cockpit/menu';
 import { mergeStatic, staticCopy } from './cockpit/merge';
 import { Input, type Plane } from './input/input';
 import { Jet } from './sim/f22';
 import { Flight, type Telemetry } from './sim/flight';
 import { onProgress } from './world/assets';
+import { CAST_CABIN, CAST_GROUND } from './world/shadows';
 import { buildWorld, heightAt, isPaved } from './world/world';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -83,17 +84,27 @@ function banner(text: string, color = '#fff', secs = 4) {
 }
 
 type PlaneId = 'c172' | 'f22';
-function saved() {
+// settings survive a reload; private browsing falls back to memory
+const memory: Record<string, string> = {};
+function stored(key: string) {
   try {
-    return localStorage.getItem('plane');
+    return localStorage.getItem(key) ?? memory[key];
   } catch {
-    return null;
+    return memory[key];
+  }
+}
+function store(key: string, value: string) {
+  memory[key] = value;
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* private browsing */
   }
 }
 
 // the aircraft can be chosen while everything is still loading
 const pick = [...document.querySelectorAll<HTMLButtonElement>('[data-plane]')];
-let choice: PlaneId = (new URLSearchParams(location.search).get('plane') ?? saved()) === 'f22' ? 'f22' : 'c172';
+let choice: PlaneId = (new URLSearchParams(location.search).get('plane') ?? stored('plane')) === 'f22' ? 'f22' : 'c172';
 let onChoice = (_id: PlaneId) => {};
 function showChoice(id: PlaneId) {
   choice = id;
@@ -143,6 +154,18 @@ async function boot() {
   mergeStatic(ac.cabin.root);
   mergeStatic(jet.ext);
   mergeStatic(jet.cabin.root);
+  // who casts a shadow: outside parts on the ground, larger cockpit parts and the hands inside the cabin
+  const tag = (o: THREE.Object3D, ground: boolean) =>
+    o.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh || !m.castShadow) return;
+      m.layers.enable(CAST_CABIN);
+      if (ground) m.layers.enable(CAST_GROUND);
+    });
+  for (const p of [ac, jet]) {
+    tag(p.ext, true);
+    tag(p.cabin.root, false);
+  }
   const menu = new Menu();
 
   interface Craft extends Plane {
@@ -163,7 +186,7 @@ async function boot() {
       flight: new Flight(heightAt, isPaved),
       targets: instruments.targets,
       panel: instruments,
-      eye: EYE,
+      eye: EYE.clone(),
       chase: [2.2, 12],
       chaseSpan: 12,
       controls: ['yoke', 'throttle', 'mixture', 'flaps', 'trim'],
@@ -224,13 +247,26 @@ async function boot() {
         if (flight.onGround) return;
         flight.ctl.gearDown = !flight.ctl.gearDown;
         banner(flight.ctl.gearDown ? 'GEAR DOWN' : 'GEAR UP', '#cfe3ff', 1.5);
-      } else if (id === 'plane') fly(plane === planes.f22 ? 'c172' : 'f22');
+      } else if (id === 'side') swapSides(!swapped());
+      else if (id === 'plane') fly(plane === planes.f22 ? 'c172' : 'f22');
     },
   });
   function applyView() {
     if (S.view === 'chase') input.setChase();
     else if (renderer.xr.isPresenting) input.recenter();
     else input.setCockpitDesktop();
+  }
+  const swapped = () => stored(plane.jet ? 'stick-left' : 'right-seat') === '1';
+  /** Jet: exchange stick and throttles. Cessna: move to the other seat. Remembered per aircraft. */
+  function swapSides(on: boolean) {
+    store(plane.jet ? 'stick-left' : 'right-seat', on ? '1' : '0');
+    input.letGo();
+    const wasOpen = menu.open;
+    if (plane.jet) JET.side = on ? -1 : 1;
+    else setSeat(on, plane.eye);
+    menu.place(plane.model.cabin.root, plane.eye, plane.jet, on);
+    menu.toggle(wasOpen);
+    applyView();
   }
   /** Change aircraft: starts on the runway, ready to go. */
   function fly(id: PlaneId) {
@@ -244,15 +280,11 @@ async function boot() {
     S.view = 'cockpit';
     input.lights = false;
     input.use(plane);
-    menu.place(plane.model.cabin.root, plane.eye, plane.jet);
+    swapSides(swapped());
     world.fitShadows(...plane.shade);
     applyView();
     if (frame > 5) showChoice(id);
-    try {
-      if (frame >= 5) localStorage.setItem('plane', id);
-    } catch {
-      /* private browsing */
-    }
+    if (frame >= 5) store('plane', id);
     if (ui.style.display === 'none') banner(plane.name, '#cfe3ff', 2.5);
   }
 

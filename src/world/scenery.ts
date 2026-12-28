@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RWY } from '../sim/flight';
-import { buffer, json, texture } from './assets';
+import { buffer, json, LOW_MEMORY, texture } from './assets';
 import { heightAt } from './terrain';
 
 const DIR = 'scenery/ksba/';
@@ -23,7 +23,7 @@ const rand = (i: number) => {
   return s - Math.floor(s);
 };
 
-export async function buildBuildings(scene: THREE.Scene, aerial: THREE.Texture) {
+export async function buildBuildings(scene: THREE.Scene, aerial: THREE.Texture[]) {
   const list = await json<number[][]>(DIR + 'buildings.json');
   const facade = canvas(256, 256, (g) => {
     g.fillStyle = '#e9e4da';
@@ -53,7 +53,7 @@ export async function buildBuildings(scene: THREE.Scene, aerial: THREE.Texture) 
     roughness: 0.9,
     envMapIntensity: 0.5,
   });
-  const roofMat = new THREE.MeshStandardMaterial({ map: aerial, roughness: 0.95, envMapIntensity: 0.5 });
+  const roofMats = aerial.map((map) => new THREE.MeshStandardMaterial({ map, roughness: 0.95, envMapIntensity: 0.5 }));
   const tones = [0xffffff, 0xf3e6cf, 0xe6d6c0, 0xd9d9d6, 0xf7f0e4, 0xcdb9a4].map((c) => new THREE.Color(c));
   const cells = new Map<string, { P: number[]; N: number[]; U: number[]; C: number[]; RP: number[]; RU: number[] }>();
   list.forEach((b, bi) => {
@@ -99,10 +99,10 @@ export async function buildBuildings(scene: THREE.Scene, aerial: THREE.Texture) 
     for (const t of THREE.ShapeUtils.triangulateShape(pts, []))
       for (const i of [t[0], t[2], t[1]]) {
         c.RP.push(pts[i].x, hi, pts[i].y);
-        c.RU.push(pts[i].x / 4096 + 0.5, pts[i].y / 4096 + 0.5);
+        c.RU.push((pts[i].x + (cx < 0 ? 2048 : 0)) / 2048, pts[i].y / 4096 + 0.5);
       }
   });
-  for (const c of cells.values()) {
+  for (const [key, c] of cells) {
     const w = new THREE.BufferGeometry();
     w.setAttribute('position', new THREE.Float32BufferAttribute(c.P, 3));
     w.setAttribute('normal', new THREE.Float32BufferAttribute(c.N, 3));
@@ -112,7 +112,7 @@ export async function buildBuildings(scene: THREE.Scene, aerial: THREE.Texture) 
     r.setAttribute('position', new THREE.Float32BufferAttribute(c.RP, 3));
     r.setAttribute('uv', new THREE.Float32BufferAttribute(c.RU, 2));
     r.computeVertexNormals();
-    scene.add(new THREE.Mesh(w, wallMat), new THREE.Mesh(r, roofMat));
+    scene.add(new THREE.Mesh(w, wallMat), new THREE.Mesh(r, roofMats[key.startsWith('-') ? 0 : 1]));
   }
 }
 
@@ -159,6 +159,7 @@ export async function buildTrees(scene: THREE.Scene) {
     if (v) v.push(i);
     else cells.set(k, [i]);
   }
+  const stands: { im: THREE.InstancedMesh; all: number; c: THREE.Vector3 }[] = [];
   const M = new THREE.Matrix4(),
     Q = new THREE.Quaternion(),
     up = new THREE.Vector3(0, 1, 0),
@@ -188,7 +189,18 @@ export async function buildTrees(scene: THREE.Scene) {
     });
     im.computeBoundingSphere();
     scene.add(im);
+    stands.push({ im, all: ids.length, c: im.boundingSphere.center });
   }
+  // distant stands draw fewer trees (the list is in random order), and none once they are only a pixel or two tall
+  const near = LOW_MEMORY ? 900 : 1600,
+    far = LOW_MEMORY ? 3800 : 6000;
+  return (p: THREE.Vector3) => {
+    for (const s of stands) {
+      const k = 1 - THREE.MathUtils.smoothstep(s.c.distanceTo(p) - 700, near, far);
+      s.im.count = Math.ceil(s.all * k);
+      s.im.visible = k > 0.02;
+    }
+  };
 }
 
 /** Runway 07/25: scanned asphalt, FAA precision markings, tyre rubber, lights and PAPI. */

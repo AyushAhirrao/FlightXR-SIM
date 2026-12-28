@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { FLAPS, MIXTURE, PANEL_Z, px, PX, py, SUB_Z, THROTTLE, TRIM, YOKE } from './layout';
-import { boxUV, type CabinMaterials } from './materials';
+import { boxUV, detail, type CabinMaterials } from './materials';
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z);
 
@@ -142,7 +142,11 @@ export function buildCabin(M: CabinMaterials) {
     p: THREE.Object3D = root,
     uv = 9,
   ) => {
-    const o = mesh(boxUV(new RoundedBoxGeometry(w, h, d, 4, Math.min(r, w / 2.01, h / 2.01, d / 2.01)), uv), m, p);
+    const o = mesh(
+      boxUV(new RoundedBoxGeometry(w, h, d, detail(w, h, d), Math.min(r, w / 2.01, h / 2.01, d / 2.01)), uv),
+      m,
+      p,
+    );
     o.position.set(x, y, z);
     return o;
   };

@@ -4,6 +4,17 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.6.0]
+### Added
+- Swap sides: F-22 stick on the left and throttles on the right, or the right-hand seat in the Cessna. Remembered.
+- Outer terrain in 139 streamed tiles: 5 m aerial photos and a 64 m elevation grid over 82 km (was 20 m and 320 m).
+- In the F-22 both thumbsticks work throttle and rudder.
+
+### Changed
+- Ground photos are GPU-compressed (KTX2). They stay compressed in memory.
+- Fewer triangles: simpler small cockpit parts, distance-based terrain and trees, small parts cast no shadow, and no
+  ground shadow pass above 260 m.
+
 ## [0.5.0]
 ### Added
 - F-22 Raptor, chosen on the start card or from the panel: side stick, throttles with an afterburner step, landing-gear

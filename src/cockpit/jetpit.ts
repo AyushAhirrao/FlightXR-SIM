@@ -10,7 +10,7 @@ import type { Ctx, PanelState } from './instruments';
 import { drawMap } from './instruments';
 import { JET, JET_EYE } from './layout';
 import type { CabinMaterials } from './materials';
-import { boxUV } from './materials';
+import { boxUV, detail } from './materials';
 
 const D2R = Math.PI / 180;
 const GREEN = '#46f08a',
@@ -41,7 +41,11 @@ export function buildJetpit(M: CabinMaterials) {
     z: number,
     p: THREE.Object3D = pit,
   ) => {
-    const o = mesh(boxUV(new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.01, h / 2.01, d / 2.01)), 9), m, p);
+    const o = mesh(
+      boxUV(new RoundedBoxGeometry(w, h, d, detail(w, h, d), Math.min(r, w / 2.01, h / 2.01, d / 2.01)), 9),
+      m,
+      p,
+    );
     o.position.set(x, y, z);
     return o;
   };
@@ -349,11 +353,13 @@ export function buildJetpit(M: CabinMaterials) {
       k.position.set(s * (0.13 + i * 0.03), -0.12, 0.01);
     }
 
-  // ---------- side stick ----------
+  // ---------- side stick and throttles: one group, mirrored when the pilot swaps sides ----------
+  const sides = new THREE.Group();
+  pit.add(sides);
   const stick = new THREE.Group();
   stick.position.copy(JET.stick);
-  pit.add(stick);
-  box(0.09, 0.03, 0.11, 0.012, M.black, JET.stick.x, JET.stick.y + 0.002, JET.stick.z);
+  sides.add(stick);
+  box(0.09, 0.03, 0.11, 0.012, M.black, JET.stick.x, JET.stick.y + 0.002, JET.stick.z, sides);
   {
     const boot = cyl(0.018, 0.034, 0.035, M.blackMatt, stick);
     boot.position.y = 0.022;
@@ -386,11 +392,11 @@ export function buildJetpit(M: CabinMaterials) {
     box(0.011, 0.006, 0.011, 0.002, M.red, 0.011, 0.162, 0.012, stick);
     box(0.009, 0.03, 0.012, 0.004, M.gloss, 0, 0.13, -0.026, stick); // trigger
   }
-  box(0.085, 0.035, 0.24, 0.016, M.pad, 0.365, -0.485, -0.1); // arm rest
+  box(0.085, 0.035, 0.24, 0.016, M.pad, 0.365, -0.485, -0.1, sides); // arm rest
 
   // ---------- throttles ----------
   const throttle = new THREE.Group();
-  pit.add(throttle);
+  sides.add(throttle);
   {
     const x = JET.throttle.x,
       len = Math.abs(JET.throttle.zFull - JET.throttle.zIdle) + 0.05;
@@ -403,6 +409,7 @@ export function buildJetpit(M: CabinMaterials) {
       x,
       JET.throttle.y - 0.085,
       (JET.throttle.zIdle + JET.throttle.zFull) / 2,
+      sides,
     );
     for (const s of [-1, 1]) {
       box(0.005, 0.07, 0.022, 0.002, M.steel, s * 0.017, -0.045, 0, throttle);
@@ -411,7 +418,7 @@ export function buildJetpit(M: CabinMaterials) {
     }
     // painted marks: afterburner range
     const z = THREE.MathUtils.lerp(JET.throttle.zIdle, JET.throttle.zFull, F22.gate);
-    box(0.006, 0.004, 0.003, 0.001, M.white, x + 0.041, JET.throttle.y - 0.07, z);
+    box(0.006, 0.004, 0.003, 0.001, M.white, x + 0.041, JET.throttle.y - 0.07, z, sides);
     box(
       0.006,
       0.004,
@@ -421,6 +428,7 @@ export function buildJetpit(M: CabinMaterials) {
       x + 0.041,
       JET.throttle.y - 0.07,
       (z + JET.throttle.zFull) / 2,
+      sides,
     );
   }
 
@@ -480,10 +488,11 @@ export function buildJetpit(M: CabinMaterials) {
   for (const s of [-1, 1]) box(0.006, 0.12, 0.03, 0.002, M.black, s * 0.117, -0.1, -0.55).rotation.x = -0.3;
   const hud = buildHud(pit);
 
-  for (const o of [stick, throttle, gear]) o.userData.dyn = true;
+  for (const o of [sides, stick, throttle, gear]) o.userData.dyn = true;
   return {
     root,
     targets,
+    sides,
     stick,
     throttle,
     gear,

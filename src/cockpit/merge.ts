@@ -8,6 +8,12 @@ const plain = (o: THREE.Object3D): o is THREE.Mesh => {
   return m.isMesh && !m.isInstancedMesh && !m.isSkinnedMesh && !Array.isArray(m.material);
 };
 
+/** Parts under 5 cm cast no shadow: nobody misses the shadow of a screw, and it is drawn twice a frame. */
+export function casts(m: THREE.Mesh) {
+  m.geometry.computeBoundingSphere();
+  return m.geometry.boundingSphere.radius * Math.max(m.scale.x, m.scale.y, m.scale.z) > 0.026;
+}
+
 function bake(m: THREE.Mesh, inv: THREE.Matrix4) {
   let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
   const keep = new THREE.BufferGeometry(),

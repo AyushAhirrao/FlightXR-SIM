@@ -51,6 +51,10 @@ function patchShaders() {
 `;
 }
 
+/** Object layers read by the shadow cameras. Only tagged meshes cast, so small cockpit parts cost nothing here. */
+export const CAST_CABIN = 1,
+  CAST_GROUND = 2;
+
 interface Layer {
   light: THREE.DirectionalLight;
   centre: THREE.Vector3;
@@ -90,6 +94,8 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
   };
   const cabin = layer(3.4, 1.15, LOW_MEMORY ? 1024 : 2048, 5, 8, [0, 0.05, -0.2], LOW_MEMORY ? 2 : 1),
     ground = layer(0, 7.2, LOW_MEMORY ? 1024 : 2048, 12, 420, [0, 0, 1.4], LOW_MEMORY ? 4 : 1);
+  cabin.light.shadow.camera.layers.set(CAST_CABIN);
+  ground.light.shadow.camera.layers.set(CAST_GROUND);
   cabin.light.shadow.bias = -0.0005;
   cabin.light.shadow.normalBias = 0.004;
   ground.light.shadow.bias = -0.00008;
@@ -108,13 +114,18 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
     resize(ground, size, centre);
     frame = 0;
   };
-  const update = (pos: THREE.Vector3, q: THREE.Quaternion) => {
+  /** `high`: far above the ground, where the aircraft's shadow on it cannot be seen. */
+  const update = (pos: THREE.Vector3, q: THREE.Quaternion, high: boolean) => {
     now.compose(pos, q, one);
     for (const l of [cabin, ground]) {
       const s = l.light.shadow;
       if (l.fresh) {
         l.drawn.copy(s.matrix);
         l.fresh = false;
+      }
+      if (frame > 0 && l === ground && high) {
+        s.matrix.copy(now).invert().premultiply(l.body).premultiply(l.drawn);
+        continue;
       }
       if (frame === 0 || frame % l.every === (l === cabin ? 0 : 1 % l.every)) {
         l.light.target.position.copy(l.centre).applyMatrix4(now);

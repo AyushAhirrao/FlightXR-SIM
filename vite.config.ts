@@ -2,10 +2,11 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
-/** Total download size, for the loading bar. */
+/** Total download size, for the loading bar. Terrain tiles are fetched while flying and do not count. */
 const bytes = (dir: string): number =>
   readdirSync(dir, { withFileTypes: true }).reduce(
-    (n, e) => n + (e.isDirectory() ? bytes(join(dir, e.name)) : statSync(join(dir, e.name)).size),
+    (n, e) =>
+      n + (e.isDirectory() ? (e.name === 'tiles' ? 0 : bytes(join(dir, e.name))) : statSync(join(dir, e.name)).size),
     0,
   );
 

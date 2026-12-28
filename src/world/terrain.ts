@@ -1,11 +1,12 @@
 // Real terrain in three nested levels (4 km / 16 km / 82 km) draped with aerial photography.
 // Water is part of the same mesh: a mask switches the material to a rippled reflective surface.
 import * as THREE from 'three';
-import { buffer, LOW_MEMORY, texture } from './assets';
+import { buffer, compressed, json, texture } from './assets';
+import { decodeHeights, OuterTerrain, type TileIndex } from './outer';
 
 const DIR = 'scenery/ksba/';
 type LevelName = 'near' | 'mid' | 'far';
-interface Level {
+export interface Level {
   size: number;
   n: number;
   h: Float32Array;
@@ -151,19 +152,47 @@ const shared = {
   uGrass: { value: null as THREE.Texture },
 };
 
-function terrainMaterial(map: THREE.Texture, water: THREE.Texture | null, detail: number, texel = new THREE.Vector2()) {
+export interface TileUniforms {
+  uTile: { value: THREE.Texture | null };
+  /** tile corner x, z and size, metres */
+  uRect: { value: THREE.Vector3 };
+  uFade: { value: number };
+}
+/**
+ * `detail` adds close-up grain. With `tile`, a sharper photo of one square fades in over the base map, and texture
+ * coordinates come from the position instead of a vertex attribute.
+ */
+export function terrainMaterial(
+  map: THREE.Texture,
+  water: { map: THREE.Texture; span: number } | null,
+  detail: number,
+  texel = new THREE.Vector2(),
+  outer = 0,
+  tile: TileUniforms | null = null,
+) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, envMapIntensity: 0.55 });
-  m.customProgramCacheKey = () => `terrain${water ? 1 : 0}${detail ? 1 : 0}`;
+  m.customProgramCacheKey = () => `terrain${water ? 1 : 0}${detail ? 1 : 0}${outer ? 1 : 0}${tile ? 1 : 0}`;
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, shared, { uWater: { value: water }, uTexel: { value: texel } });
+    Object.assign(
+      s.uniforms,
+      shared,
+      { uWater: { value: water?.map }, uSpan: { value: water?.span }, uTexel: { value: texel } },
+      tile ?? {},
+    );
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    if (outer)
+      s.vertexShader = s.vertexShader.replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>\nvMapUv = position.xz / ${outer.toFixed(1)} + 0.5;`,
+      );
     let f = s.fragmentShader.replace(
       '#include <common>',
       `#include <common>
       varying vec3 vW; uniform float uTime; uniform vec2 uTexel; uniform sampler2D uRipple, uGrass, uNoise;
-      ${water ? 'uniform sampler2D uWater;' : ''} float wet = 0.0;`,
+      ${water ? 'uniform sampler2D uWater; uniform float uSpan;' : ''} float wet = 0.0;
+      ${tile ? 'uniform sampler2D uTile; uniform vec3 uRect; uniform float uFade;' : ''}`,
     );
     f = f.replace(
       '#include <map_fragment>',
@@ -176,8 +205,13 @@ function terrainMaterial(map: THREE.Texture, water: THREE.Texture | null, detail
       vec4 sampledDiffuseColor = texture2D(map, vMapUv + (nA.rg - 0.5) * uTexel * near1);`
           : 'vec4 sampledDiffuseColor = texture2D(map, vMapUv);'
       }
+      ${
+        tile
+          ? 'sampledDiffuseColor = mix(sampledDiffuseColor, texture2D(uTile, (vW.xz - uRect.xy + (nA.rg - 0.5) * 18.0 * near1) / uRect.z), uFade);'
+          : ''
+      }
       diffuseColor *= sampledDiffuseColor;
-      ${water ? 'wet = smoothstep(0.35, 0.65, texture2D(uWater, vMapUv).r);' : ''}
+      ${water ? 'wet = smoothstep(0.35, 0.65, texture2D(uWater, vW.xz / uSpan + 0.5).r);' : ''}
       ${
         detail
           ? `{
@@ -279,21 +313,54 @@ function meshLevel(
   return g;
 }
 
-export async function buildTerrain(scene: THREE.Scene) {
+/** Curtain hanging from the outer edge of a level, hiding cracks towards tiles drawn with a coarser grid. */
+function skirt(l: Level, mat: THREE.Material) {
+  const P: number[] = [],
+    N: number[] = [],
+    U: number[] = [],
+    I: number[] = [],
+    s = l.size / (l.n - 1),
+    e = l.n - 1;
+  for (const at of [(i: number) => [i, 0], (i: number) => [e, i], (i: number) => [i, e], (i: number) => [0, i]])
+    for (let i = 0; i < l.n; i++) {
+      const [a, b] = at(i),
+        x = a * s - l.size / 2,
+        z = b * s - l.size / 2,
+        k = P.length / 3;
+      for (const drop of [0, 90]) {
+        P.push(x, l.h[b * l.n + a] - drop, z);
+        N.push(0, 1, 0);
+        U.push(x / l.size + 0.5, z / l.size + 0.5);
+      }
+      if (i) I.push(k - 2, k - 1, k, k, k - 1, k + 1, k - 2, k, k - 1, k, k + 1, k - 1);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  g.setIndex(I);
+  const m = new THREE.Mesh(g, mat);
+  m.matrixAutoUpdate = false;
+  return m;
+}
+
+export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const names: LevelName[] = ['near', 'mid', 'far'];
-  const max = LOW_MEMORY ? 2048 : 4096;
-  const [bins, maps, masks, field, grass, approach] = await Promise.all([
-    Promise.all(names.map((k) => buffer(`${DIR}${k}_h.bin`))),
-    Promise.all(names.map((k) => texture(`${DIR}${k}.webp`, { maxSize: k === 'near' ? 4096 : max, aniso: 16 }))),
+  const [bins, maps, masks, field, grass, approach, outerH, tiles] = await Promise.all([
+    Promise.all(['near', 'mid'].map((k) => buffer(`${DIR}${k}_h.bin`))),
+    Promise.all(['near_l', 'near_r', 'mid', 'far'].map((k) => compressed(`${DIR}${k}.ktx2`, { aniso: 16 }))),
     Promise.all(names.map((k) => texture(`${DIR}${k}_water.png`, { srgb: false, aniso: 2 }))),
-    texture(`${DIR}field.webp`, { maxSize: LOW_MEMORY ? 4096 : 0, aniso: 16 }),
+    compressed(`${DIR}field.ktx2`, { aniso: 16 }),
     texture('textures/grass_d.webp', { repeat: true }),
-    texture(`${DIR}approach.webp`, { aniso: 16 }),
+    compressed(`${DIR}approach.ktx2`, { aniso: 16 }),
+    buffer(`${DIR}outer_h.z`),
+    json<TileIndex>(`${DIR}tiles.json`),
   ]);
-  const sizes = { near: [4096, 129], mid: [16384, 257], far: [81920, 257] } as const;
-  names.forEach((k, i) => {
+  const sizes = { near: [4096, 129], mid: [16384, 257] } as const;
+  (['near', 'mid'] as const).forEach((k, i) => {
     LEVELS[k] = { size: sizes[k][0], n: sizes[k][1], h: Float32Array.from(new Int16Array(bins[i]), (v) => v / 10) };
   });
+  LEVELS.far = { size: tiles.n * tiles.size, n: tiles.grid, h: await decodeHeights(outerH, tiles.grid) };
   // stitch the edge of each level to the next coarser one
   const { near, mid, far } = LEVELS;
   for (const [fine, coarse] of [
@@ -323,12 +390,24 @@ export async function buildTerrain(scene: THREE.Scene) {
     (hx: number, hz = hx) =>
     (x: number, z: number) =>
       Math.abs(x) < hx && Math.abs(z) < hz;
+  const [nearL, nearR, midMap, farMap] = maps,
+    nearMaps = [nearL, nearR],
+    midMat = terrainMaterial(midMap, { map: masks[1], span: 16384 }, 1, tx(3072, 3072));
   const g = new THREE.Group();
   const inField = inBox(512, 1536);
   const inApproach = (x: number, z: number) => Math.abs(x) < 1024 && z > 2048 && z < 6144;
   g.add(
     meshLevel(near, terrainMaterial(field, null, 1, tx(2048, 6144)), uvFor(1024, 3072), (x, z) => !inField(x, z), 4),
-    meshLevel(near, terrainMaterial(maps[0], masks[0], 1, tx(4096, 4096)), uvFor(4096), inField, 4),
+    // the sharpest photo comes in a left and a right half
+    ...[0, 1].map((k) =>
+      meshLevel(
+        near,
+        terrainMaterial(nearMaps[k], { map: masks[0], span: 4096 }, 1, tx(2048, 4096)),
+        (x, z) => [(x + (k ? 0 : 2048)) / 2048, z / 4096 + 0.5],
+        (x, z) => inField(x, z) || x < 0 === !!k,
+        4,
+      ),
+    ),
     // extra sharp strip under the final approach, inside the middle level
     meshLevel(
       mid,
@@ -337,21 +416,18 @@ export async function buildTerrain(scene: THREE.Scene) {
       (x, z) => !inApproach(x, z),
       8,
     ),
-    meshLevel(
-      mid,
-      terrainMaterial(maps[1], masks[1], 1, tx(4096, 4096)),
-      uvFor(16384),
-      (x, z) => inBox(2048)(x, z) || inApproach(x, z),
-      8,
-    ),
+    meshLevel(mid, midMat, uvFor(16384), (x, z) => inBox(2048)(x, z) || inApproach(x, z), 8),
+    skirt(mid, midMat),
   );
-  // the far grid does not line up with the mid one: tuck its inner rim underneath
-  const farH = far.h.slice();
-  const fs = far.size / (far.n - 1);
-  for (let j = 0; j < far.n; j++)
-    for (let i = 0; i < far.n; i++)
-      if (inBox(8190)(i * fs - far.size / 2, j * fs - far.size / 2)) farH[j * far.n + i] -= 25;
-  g.add(meshLevel({ ...far, h: farH }, terrainMaterial(maps[2], masks[2], 0), uvFor(81920), inBox(7680), 8));
   scene.add(g);
-  return { group: g, nearMap: maps[0], update: (t: number) => (shared.uTime.value = t % 10000) };
+  const outer = new OuterTerrain(scene, renderer, far, tiles, farMap, masks[2], mid.size / 2);
+  return {
+    group: g,
+    nearMaps,
+    outer,
+    update(t: number, pos: THREE.Vector3, vel: THREE.Vector3) {
+      shared.uTime.value = t % 10000;
+      outer.update(pos, vel);
+    },
+  };
 }

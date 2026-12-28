@@ -7,6 +7,7 @@
 | Building footprints | © OpenStreetMap contributors | [ODbL](https://www.openstreetmap.org/copyright) |
 | Runway data | [OurAirports](https://ourairports.com/data/) | Public domain |
 | Sky, asphalt, leather, vinyl, carpet, grass textures, tree scans | [Poly Haven](https://polyhaven.com) | CC0 |
+| Texture transcoder | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | Apache 2.0 |
 | Hand models | [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) | MIT |
 | Aerodynamic tables | [JSBSim](https://github.com/JSBSim-Team/jsbsim) `c172p`, `prop_75in2f` | LGPL 2.1 |
 | Performance targets | Cessna 172S Information Manual; USAF F-22 fact sheet | figures only |
