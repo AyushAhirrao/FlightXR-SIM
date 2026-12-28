@@ -66,7 +66,7 @@ function arc(g: Ctx, a: number, b: number, r: number, w: number, col: string) {
 
 const R0 = 39 * PX; // 3-1/8 in instrument
 
-export function buildInstruments(root: THREE.Group, M: CabinMaterials, tablet: THREE.Group, targets: PokeTarget[]) {
+export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: PokeTarget[]) {
   const updaters: ((t: Telemetry, s: PanelState, dt: number) => void)[] = [];
   const needleMat = new THREE.MeshStandardMaterial({
     color: 0xf2f0e8,
@@ -833,70 +833,6 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, tablet: T
     });
   }
 
-  // ---------- tablet: telemetry and simulator functions ----------
-  const buttons = [
-    ['rwy', 'RUNWAY'],
-    ['final', 'ILS FINAL'],
-    ['view', 'VIEW'],
-    ['center', 'RE-CENTER'],
-  ];
-  const TW = 0.13,
-    TH = 0.184,
-    W = 416,
-    H = 589;
-  const rect = (i: number) => [14 + (i % 2) * 198, 432 + Math.floor(i / 2) * 74, 190, 66];
-  const own: PokeTarget[] = [];
-  screen(tablet, 0, 0, 0.0005, TW, TH, W, H, 6, (g, t) => {
-    g.fillStyle = '#0b1016';
-    g.fillRect(0, 0, W, H);
-    seg(g, 'FLIGHT DATA', 16, 26, 24, '#7fb4ff');
-    seg(g, 'KSBA 07', W - 16, 26, 20, '#8a96a5', 'right');
-    const rows: [string, string, string][] = [
-      ['IAS', t.ias.toFixed(0), 'kt'],
-      ['GROUND SPD', t.gs.toFixed(0), 'kt'],
-      ['ALTITUDE', t.altFt.toFixed(0), 'ft'],
-      ['HEIGHT', Math.max(0, t.agl * 3.281).toFixed(0), 'ft'],
-      ['VERT SPD', t.vsFpm.toFixed(0), 'fpm'],
-      ['PITCH', t.pitch.toFixed(1), '°'],
-      ['BANK', t.bank.toFixed(1), '°'],
-      ['AOA', t.alpha.toFixed(1), '°'],
-      ['LOAD', t.g.toFixed(2), 'g'],
-      ['POWER', (t.power * 100).toFixed(0), '%'],
-      ['TRIM', (t.trim * 100).toFixed(0), '%'],
-    ];
-    rows.forEach(([a, b, c], i) => {
-      const y = 64 + i * 33;
-      if (i % 2) {
-        g.fillStyle = '#111922';
-        g.fillRect(8, y - 16, W - 16, 32);
-      }
-      seg(g, a, 18, y, 20, '#8a96a5');
-      seg(g, b, W - 78, y, 25, '#f0f4f8', 'right');
-      seg(g, c, W - 16, y, 18, '#8a96a5', 'right');
-    });
-    buttons.forEach(([, l], i) => {
-      const [x, y, w, h] = rect(i);
-      g.fillStyle = own[i]?.hot > 0 ? '#5b93e6' : '#1c2a3a';
-      g.beginPath();
-      g.roundRect(x, y, w, h, 12);
-      g.fill();
-      seg(g, l, x + w / 2, y + h / 2, 24, '#e8eef5', 'center');
-    });
-  });
-  tablet.updateMatrix();
-  buttons.forEach(([id], i) => {
-    const [x, y, w, h] = rect(i);
-    const b: PokeTarget = {
-      id,
-      pos: new THREE.Vector3(((x + w / 2) / W - 0.5) * TW, (0.5 - (y + h / 2) / H) * TH, 0.008).applyMatrix4(
-        tablet.matrix,
-      ),
-      r: 0.022,
-      hot: 0,
-    };
-    own.push(b);
-    targets.push(b);
-  });
   void yellow;
 
   return {
@@ -994,8 +930,8 @@ function drawMap(g: Ctx, t: Telemetry, s: PanelState) {
   g.fill();
   g.textBaseline = 'middle';
   g.fillStyle = 'rgba(0,0,0,.6)';
-  g.fillRect(0, 0, W, 30);
-  g.font = 'bold 20px Arial';
+  g.fillRect(0, 0, W, 34);
+  g.font = 'bold 24px Arial';
   g.fillStyle = '#9fe8b0';
   g.textAlign = 'left';
   g.fillText('TERRAIN', 8, 16);

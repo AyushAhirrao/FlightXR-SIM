@@ -282,7 +282,9 @@ export class Flight {
   }
 
   start() {
-    if (!this.running && this.fuel > 0 && !this.crashed) this.starting = 2.2;
+    if (this.running || this.fuel <= 0 || this.crashed) return;
+    this.ctl.mix = Math.max(this.ctl.mix, 0.9);
+    this.starting = 2.2;
   }
 
   step(dt: number) {
@@ -302,6 +304,11 @@ export class Flight {
   /** Piston engine driving a fixed-pitch propeller: shaft speed follows from the torque balance. */
   private engine(h: number, V: number, rho: number) {
     const c = this.ctl;
+    // in flight the airstream keeps the propeller turning: fuel alone brings the engine back
+    if (!this.running && this.fuel > 0 && c.mix > 0.2 && V > 15 && this.rpm > 400) {
+      this.running = true;
+      this.starting = 0;
+    }
     if (this.starting > 0) {
       this.starting -= h;
       this.rpm += (240 - this.rpm) * Math.min(1, h * 4);

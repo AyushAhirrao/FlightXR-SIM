@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import type { Aircraft } from '../cockpit/aircraft';
 import type { PokeTarget } from '../cockpit/cabin';
 import type { ControlId } from '../cockpit/layout';
+import type { Hand } from '../cockpit/hands';
+import type { Menu } from '../cockpit/menu';
 import { EYE, flapsGrip, mixtureGrip, throttleGrip, trimGrip, YOKE, yokeGrip } from '../cockpit/layout';
 import type { Flight } from '../sim/flight';
 
@@ -23,6 +25,10 @@ const REACH = 0.6,
   NEAR = 0.14;
 /** Hand travel for full throttle / mixture movement: longer than the knob travel, for finer control. */
 const PLUNGER_HAND = 0.13;
+/** The mixture sits right beside the throttle, so it needs a deliberate grab. */
+const MIXTURE_REACH = 0.1;
+/** Leaning stops here unless the lock is released (trigger / Shift), like the button on the real knob. */
+export const MIXTURE_GATE = 0.5;
 
 class HandState {
   held: ControlId | null = null;
@@ -31,6 +37,11 @@ class HandState {
   pos = new THREE.Vector3();
   quat = new THREE.Quaternion();
   tip = new THREE.Vector3();
+  rayO = new THREE.Vector3();
+  rayD = new THREE.Vector3();
+  onMenu = false;
+  pointing = false;
+  sinceHeld = 1;
   start = { pos: new THREE.Vector3(), ang: 0, roll: 0, pitch: 0, thr: 0, mix: 0, flap: 0, trim: 0 };
   btn: boolean[] = [];
   gripDown = false;
@@ -51,13 +62,14 @@ const HORN_POSE = new THREE.Quaternion().setFromRotationMatrix(
   new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)),
 );
 
-export type Action = 'rwy' | 'final' | 'view' | 'center' | 'start' | 'park' | 'lights' | 'range';
+export type Action = 'rwy' | 'final' | 'view' | 'center' | 'start' | 'park' | 'lights' | 'range' | 'menu';
 interface Options {
   renderer: THREE.WebGLRenderer;
   camera: THREE.Camera;
   ac: Aircraft;
   flight: Flight;
   targets: PokeTarget[];
+  menu: Menu;
   onAction: (id: string) => void;
 }
 
@@ -123,11 +135,16 @@ export class Input {
     r.updateMatrix();
   }
 
+  act(id: string) {
+    this.o.onAction(id);
+  }
+
   private key(e: KeyboardEvent, down: boolean) {
     if (e.repeat && down) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (down) this.keys.add(k);
     else this.keys.delete(k);
+    if (!down && (k === ';' || k === ':' || k === 'Shift')) for (const x of [';', ':']) this.keys.delete(x);
     if (!down) return;
     const c = this.o.flight.ctl;
     if (k === 'f') c.flaps = Math.min(3, c.flaps + 1);
@@ -140,6 +157,7 @@ export class Input {
       c: 'view',
       i: 'start',
       m: 'range',
+      x: 'menu',
     };
     if (act[k]) this.o.onAction(act[k]);
     if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
@@ -163,6 +181,7 @@ export class Input {
     for (const id of ['yoke', 'throttle', 'mixture', 'flaps', 'trim'] as ControlId[]) {
       if (id !== 'yoke' && other.held === id) continue;
       const d = this.gripPoint(id, _p, h.side).distanceTo(h.pos);
+      if (id === 'mixture' && d > MIXTURE_REACH) continue;
       if (d < bd) {
         bd = d;
         best = id;
@@ -212,7 +231,12 @@ export class Input {
       h.seen = true; // buttons keep working during a short tracking loss
       if (!pose) continue;
       _m.fromArray(pose.transform.matrix).premultiply(this.o.ac.rig.matrix).decompose(h.pos, h.quat, _s);
-      h.tip.set(0, -0.1, -0.03).applyQuaternion(h.quat).add(h.pos); // index fingertip
+      h.tip.copy(this.o.ac.hands[h.side].tip).applyQuaternion(h.quat).add(h.pos);
+      const ray = frame.getPose(src.targetRaySpace, ref);
+      if (ray) {
+        _m.fromArray(ray.transform.matrix).premultiply(this.o.ac.rig.matrix).decompose(h.rayO, _q, _s);
+        h.rayD.set(0, 0, -1).applyQuaternion(_q);
+      }
     }
   }
 
@@ -222,6 +246,7 @@ export class Input {
     let thumbRud = 0,
       brake = 0;
     this.readSources();
+    this.o.menu.beginFrame();
 
     for (const side of SIDES) {
       const h = this.hands[side],
@@ -245,15 +270,18 @@ export class Input {
       if (grip && !h.gripDown) this.tryGrab(h);
       if (!grip && h.gripDown && h.held) this.release(h);
       h.gripDown = grip;
-      if (f.crashed && trig > 0.8 && !h.trigDown) this.o.onAction('rwy');
-      h.trigDown = trig > 0.8;
-      brake = Math.max(brake, trig > 0.08 ? trig : 0);
+      const click = trig > 0.6 && !h.trigDown;
+      h.trigDown = trig > (h.trigDown ? 0.4 : 0.6);
+      h.sinceHeld = h.held ? 0 : h.sinceHeld + dt;
+      this.useMenu(h, click);
+      if (f.crashed && click && !h.onMenu) this.o.onAction('rwy');
+      if (trig > 0.08 && !h.onMenu && h.held !== 'mixture') brake = Math.max(brake, trig);
 
       const sx = stick(ax[2]),
         sy = stick(ax[3]),
         lower = edge(4),
         upper = edge(5),
-        click = edge(3);
+        stickClick = edge(3);
       if (lower && f.crashed) this.o.onAction('rwy');
       else if (side === 'right') {
         if (lower) {
@@ -261,20 +289,20 @@ export class Input {
           this.pulse(h, 0.4, 30);
         }
         if (upper) this.o.onAction('view');
-        if (click) this.o.onAction('start');
+        if (stickClick) this.o.onAction('start');
         if (sy && h.held !== 'trim') this.setTrim(h, c.trim - sy * 0.25 * dt);
       } else {
         if (lower) {
-          this.o.onAction('lights');
-          this.pulse(h, 0.3, 30);
+          this.o.onAction('menu');
+          this.pulse(h, 0.4, 30);
         }
         if (upper) this.o.onAction('center');
         thumbRud = sx;
         if (sy && h.held !== 'throttle') c.thr = clamp(c.thr - sy * 0.35 * dt, 0, 1);
       }
-      if (h.held) this.hold(h, dt);
+      if (h.held) this.hold(h, dt, trig > 0.5);
+      this.pokeTest(h, targets, grip);
       this.poseHand(h, mesh, grip, trig);
-      this.pokeTest(h, targets);
     }
 
     // keyboard
@@ -290,7 +318,9 @@ export class Input {
     kb.rud = ramp(kb.rud, key('d', 'a'), 3, 6);
     c.thr = clamp(c.thr + key('w', 's') * 0.35 * dt, 0, 1);
     c.trim = clamp(c.trim + key(']', '[') * 0.2 * dt, -1, 1);
-    c.mix = clamp(c.mix + key("'", ';') * 0.4 * dt, 0, 1);
+    if (K.has("'")) c.mix = clamp(c.mix + 0.4 * dt, 0, 1);
+    if (K.has(':')) c.mix = clamp(c.mix - 0.4 * dt, 0, 1);
+    else if (K.has(';')) c.mix = Math.min(c.mix, Math.max(MIXTURE_GATE, c.mix - 0.4 * dt));
     if (K.has('b')) brake = 1;
 
     if (!this.onYoke().length) {
@@ -337,7 +367,7 @@ export class Input {
     }
   }
 
-  private hold(h: HandState, dt: number) {
+  private hold(h: HandState, dt: number, unlock: boolean) {
     const f = this.o.flight,
       c = f.ctl,
       s = h.start,
@@ -373,8 +403,12 @@ export class Input {
         this.yokePitch = p;
       }
     } else if (h.held === 'throttle') c.thr = plunger(s.thr);
-    else if (h.held === 'mixture') c.mix = plunger(s.mix);
-    else if (h.held === 'trim') this.setTrim(h, s.trim - dy * 3.2);
+    else if (h.held === 'mixture') {
+      const was = c.mix,
+        v = plunger(s.mix);
+      c.mix = unlock ? v : Math.max(v, Math.min(MIXTURE_GATE, was));
+      if (c.mix > v && was > c.mix) this.pulse(h, 0.9, 50); // hit the lock
+    } else if (h.held === 'trim') this.setTrim(h, s.trim - dy * 3.2);
     else if (h.held === 'flaps') {
       const v = clamp(s.flap - dy / 0.04, 0, 3),
         n = Math.round(v);
@@ -402,16 +436,12 @@ export class Input {
   }
 
   /** Hand positioner: a holding hand is locked to its control, a free hand follows the controller. */
-  private poseHand(
-    h: HandState,
-    mesh: THREE.Object3D & { curl(f: number, t?: number): void },
-    grip: boolean,
-    trig: number,
-  ) {
+  private poseHand(h: HandState, mesh: Hand, grip: boolean, trig: number) {
     if (!h.held) {
       mesh.position.copy(h.pos);
       mesh.quaternion.copy(h.quat);
-      mesh.curl(grip ? 1 : 0.2 + trig * 0.3, grip ? 0.8 : 0.1);
+      if (h.pointing && !grip) mesh.curl(0.9, 0.7, 0);
+      else mesh.curl(grip ? 1 : 0.2 + trig * 0.3, grip ? 0.8 : 0.1);
       return;
     }
     this.gripPoint(h.held, mesh.position, h.side);
@@ -425,8 +455,25 @@ export class Input {
     }
   }
 
-  private pokeTest(h: HandState, targets: PokeTarget[]) {
-    if (h.held) return;
+  private useMenu(h: HandState, click: boolean) {
+    const m = this.o.menu;
+    h.onMenu = false;
+    if (!m.open || h.held) return;
+    let r = m.finger(h.side, h.tip);
+    if (!r.over) r = m.ray(h.side, h.rayO, h.rayD, click);
+    h.onMenu = r.over;
+    if (r.tick) this.pulse(h, 0.15, 12);
+    if (r.pressed) {
+      this.pulse(h, 0.8, 40);
+      this.o.onAction(r.pressed);
+    }
+  }
+
+  /** Switches on the panel. Ignored with a closed fist, just after letting go of a control, or over the menu. */
+  private pokeTest(h: HandState, targets: PokeTarget[], grip: boolean) {
+    h.pointing = h.onMenu;
+    if (h.held || h.onMenu || grip || h.sinceHeld < 0.5) return;
+    h.pointing ||= targets.some((t) => t.pos.distanceTo(h.tip) < t.r + 0.08);
     if (h.poke) {
       if (h.poke.pos.distanceTo(h.tip) > h.poke.r * 1.5) h.poke = null;
       return;

@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { Flight } from '../sim/flight';
 import { RWY, WIND } from '../sim/flight';
-import { LOW_MEMORY, texture, url } from './assets';
+import { buffer, LOW_MEMORY, texture } from './assets';
 import { buildBuildings, buildRunway, buildTrees, buildWindsock } from './scenery';
+import { buildSun } from './shadows';
 import { buildTerrain, heightAt } from './terrain';
 
 export { heightAt };
@@ -20,7 +21,12 @@ const HORIZON = new THREE.Color(0xb4c3d6);
 async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const [map, hdr] = await Promise.all([
     texture('textures/sky.webp', { maxSize: LOW_MEMORY ? 4096 : 0 }),
-    new HDRLoader().setDataType(THREE.FloatType).loadAsync(url('textures/sky_env.hdr')),
+    buffer('textures/sky_env.hdr').then(async (b) => {
+      const u = URL.createObjectURL(new Blob([b]));
+      const t = await new HDRLoader().setDataType(THREE.FloatType).loadAsync(u);
+      URL.revokeObjectURL(u);
+      return t;
+    }),
   ]);
   map.wrapS = THREE.RepeatWrapping;
   const mat = new THREE.ShaderMaterial({
@@ -86,7 +92,6 @@ async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 }
 
 export interface World {
-  sun: THREE.DirectionalLight;
   /** environment map for everything inside the cabin */
   cabinEnv: THREE.Texture;
   update(f: Flight, t: number): void;
@@ -94,23 +99,15 @@ export interface World {
 
 export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Promise<World> {
   scene.fog = new THREE.FogExp2(HORIZON.getHex(), 0.000026);
-  const sun = new THREE.DirectionalLight(0xfff1dc, 3.4);
-  sun.castShadow = true;
-  sun.shadow.mapSize.setScalar(LOW_MEMORY ? 1024 : 2048);
-  Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 140 });
-  sun.shadow.bias = -0.0003;
-  sun.shadow.normalBias = 0.012;
-  scene.add(sun, sun.target);
+  const sun = buildSun(scene, SUN_DIR);
 
   const [terrain, cabinEnv] = await Promise.all([buildTerrain(scene), buildSky(scene, renderer)]);
   const [runway] = await Promise.all([buildRunway(scene), buildBuildings(scene, terrain.nearMap), buildTrees(scene)]);
   const sock = buildWindsock(scene, WIND);
   return {
-    sun,
     cabinEnv,
     update(f, t) {
-      sun.target.position.copy(f.pos);
-      sun.position.copy(f.pos).addScaledVector(SUN_DIR, 60);
+      sun(f.pos, f.q);
       terrain.update(t);
       runway.update(f.pos);
       sock(t);

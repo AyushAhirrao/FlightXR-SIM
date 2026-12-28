@@ -1,14 +1,16 @@
 // Rigged hands (WebXR Input Profiles generic-hand, MIT). The fist closes with the grip; the thumb is separate.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { url } from '../world/assets';
+import { buffer } from '../world/assets';
 
 export interface Hand extends THREE.Group {
-  curl(fist: number, thumb?: number): void;
+  curl(fist: number, thumb?: number, index?: number): void;
+  /** index fingertip in hand space while pointing */
+  tip: THREE.Vector3;
 }
 
 async function load(side: 'left' | 'right'): Promise<Hand> {
-  const gltf = await new GLTFLoader().loadAsync(url(`models/hand_${side}.glb`));
+  const gltf = await new GLTFLoader().parseAsync(await buffer(`models/hand_${side}.glb`), '');
   const h = new THREE.Group() as Hand,
     s = side === 'left' ? -1 : 1;
   // the model is authored in controller grip space: fingers -y, thumb -z, palm facing the other hand
@@ -27,7 +29,7 @@ async function load(side: 'left' | 'right'): Promise<Hand> {
       parent = b;
     }
   }
-  const joints: { b: THREE.Object3D; q: THREE.Quaternion; k: number; thumb: boolean }[] = [];
+  const joints: { b: THREE.Object3D; q: THREE.Quaternion; k: number; f: string }[] = [];
   model.traverse((o) => {
     const m = o as THREE.SkinnedMesh;
     if (m.isSkinnedMesh) {
@@ -44,14 +46,20 @@ async function load(side: 'left' | 'right'): Promise<Hand> {
         b: o,
         q: o.quaternion.clone(),
         k: f[1] === 'thumb' ? 0.55 : f[2] === 'proximal' ? 1.15 : f[2] === 'intermediate' ? 1.35 : 0.7,
-        thumb: f[1] === 'thumb',
+        f: f[1],
       });
   });
   const r = new THREE.Quaternion(),
     X = new THREE.Vector3(1, 0, 0);
-  h.curl = (fist, thumb = fist) => {
-    for (const j of joints) j.b.quaternion.copy(j.q).multiply(r.setFromAxisAngle(X, -(j.thumb ? thumb : fist) * j.k));
+  h.curl = (fist, thumb = fist, index = fist) => {
+    for (const j of joints)
+      j.b.quaternion
+        .copy(j.q)
+        .multiply(r.setFromAxisAngle(X, -(j.f === 'thumb' ? thumb : j.f === 'index-finger' ? index : fist) * j.k));
   };
+  h.curl(0.9, 0.7, 0);
+  h.updateMatrixWorld(true);
+  h.tip = new THREE.Vector3().setFromMatrixPosition(bone('index-finger-tip').matrixWorld);
   h.curl(0.3);
   h.visible = false;
   return h;

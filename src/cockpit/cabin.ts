@@ -259,7 +259,7 @@ export function buildCabin(M: CabinMaterials) {
   {
     const pts = archShape(0.018)
       .getSpacedPoints(120)
-      .filter((p) => p.y > py(330));
+      .filter((p) => p.y > py(240)); // both ends stay buried in the side walls
     pts.sort((a, b) => Math.atan2(a.x, a.y + 0.6) - Math.atan2(b.x, b.y + 0.6));
     const curve = new THREE.CatmullRomCurve3(pts.map((p) => V(p.x, p.y, PANEL_Z + 0.035)));
     const lip = mesh(new THREE.TubeGeometry(curve, 110, 0.021, 14), M.pad);
@@ -687,16 +687,6 @@ export function buildCabin(M: CabinMaterials) {
     cyl(0.017, 0.012, 0.01, M.blackMatt).position.set(s * 0.396, 0.585, -0.384);
   }
 
-  // ---------- pilot's tablet (simulator functions), clamped to the door post ----------
-  const tablet = new THREE.Group();
-  tablet.position.set(-0.462, -0.005, -0.4);
-  tablet.rotation.set(-0.35, 1.0, 0, 'YXZ');
-  root.add(tablet);
-  rbox(0.142, 0.196, 0.008, 0.008, M.gloss, 0, 0, -0.005, tablet);
-  const arm = cyl(0.006, 0.006, 0.09, M.black);
-  arm.position.set(-0.49, 0.0, -0.42);
-  arm.rotation.z = 1.3;
-
   for (const o of [
     throttle,
     mixture,
@@ -726,7 +716,6 @@ export function buildCabin(M: CabinMaterials) {
     park,
     rockers,
     pedals,
-    tablet,
     compass,
   };
 }

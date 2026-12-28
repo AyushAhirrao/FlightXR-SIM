@@ -192,3 +192,34 @@ describe('handling', () => {
     expect(Math.abs(f.om.x)).toBeLessThan(0.05);
   });
 });
+
+describe('engine management', () => {
+  const run = (f: Flight, secs: number) => {
+    for (let i = 0; i < secs * 60; i++) f.step(DT);
+  };
+  it('mixture cut-off stops the engine; in flight, rich mixture alone brings it back', () => {
+    const f = make();
+    airborne(f, 80, 900);
+    run(f, 1);
+    f.ctl.mix = 0;
+    run(f, 2);
+    expect(f.running).toBe(false);
+    f.ctl.mix = 1;
+    run(f, 1);
+    expect(f.running).toBe(true);
+    expect(f.tel.rpm).toBeGreaterThan(700);
+  });
+  it('on the ground the starter is needed, and START enriches the mixture', () => {
+    const f = make();
+    f.ctl.mix = 0;
+    run(f, 10);
+    f.ctl.mix = 1;
+    run(f, 2);
+    expect(f.running).toBe(false);
+    f.ctl.mix = 0;
+    f.start();
+    run(f, 6);
+    expect(f.running).toBe(true);
+    expect(f.tel.rpm).toBeGreaterThan(500);
+  });
+});

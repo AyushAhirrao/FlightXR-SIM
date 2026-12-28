@@ -4,6 +4,19 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.4.0]
+### Added
+- Loading bar with percentage; the start buttons appear once the first frames are drawn.
+- Pop-up panel on the pilot's right (X): fingertip, point-and-trigger or mouse. Replaces the door tablet.
+- Mixture lock, "engine off" prompt, and in-flight restart by enriching the mixture.
+
+### Changed
+- Sun shadows: separate cabin and ground maps fixed to the aircraft, smooth filtering instead of noise.
+- Larger on-screen text. Panel switches ignore a closed fist and a hand that has just let go of a control.
+
+### Fixed
+- Dashboard trim poking through the side walls, wing showing inside the cabin, wing shadow cut off.
+
 ## [0.3.0]
 ### Added
 - Real Santa Barbara (KSBA): USGS aerial imagery and elevation, 3,700 OpenStreetMap buildings, 14,000 trees placed from

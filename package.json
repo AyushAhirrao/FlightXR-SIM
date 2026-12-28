@@ -1,8 +1,8 @@
 {
   "name": "skyforge-xr",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "SkyForge XR \u2014 a realistic WebXR flight simulator with physical cockpit controls and haptics.",
+  "description": "SkyForge XR — a realistic WebXR flight simulator with physical cockpit controls and haptics.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^20.19.43",
     "@types/three": "^0.188.0",
     "eslint": "^10.17.0",
     "globals": "^17.15.1",
