@@ -4,6 +4,17 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.5.0]
+### Added
+- F-22 Raptor, chosen on the start card or from the panel: side stick, throttles with an afterburner step, landing-gear
+  handle, four displays and a collimated head-up display that lines up with the outside world in each eye.
+- Jet flight model: fly-by-wire with +9 / -3 g and angle-of-attack limits, thrust vectoring, post-stall flight,
+  supercruise, afterburner, fuel burn. Tested against public figures.
+- Map-edge warning.
+
+### Changed
+- `Flight` is split into aircraft-specific aerodynamics and shared ground contact, landing and integration code.
+
 ## [0.4.0]
 ### Added
 - Loading bar with percentage; the start buttons appear once the first frames are drawn.

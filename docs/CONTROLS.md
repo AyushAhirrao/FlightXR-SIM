@@ -43,6 +43,31 @@ On the ground the nose holds its heading while you leave the rudder alone.
 | R / T | Runway / ILS final |
 | Mouse drag | Look |
 
+## F-22 Raptor
+
+| VR | Action |
+| --- | --- |
+| Side stick (right console) | Hold it and tilt your wrist: back / forward = pitch, left / right = roll. |
+| Throttles (left console) | Push = more power. Stops at full dry power; push on through for afterburner. |
+| Gear handle (left of the displays) | Hold and move up / down. Or A in flight. |
+| Triggers | Wheel brakes on the ground, air brake in flight. |
+| Left thumbstick | X = rudder, Y = throttle (release and push again for afterburner). |
+
+| Keyboard | Action |
+| --- | --- |
+| Arrows | Stick. Hold Shift while pulling for post-stall manoeuvres. |
+| W / S | Throttle (release W and press again for afterburner) |
+| G / B | Landing gear / brakes and air brake |
+
+There is no trim and there are no flaps to set: the flight computer does both. Pulling to about 85 % stays in the efficient
+range; the last bit of travel lets the nose go up to 60° from the flight path, which costs a lot of speed.
+
+**Takeoff:** brake off, full afterburner, pull at 135 kt, gear up. **Landing:** gear down, 145 kt, keep the round
+flight-path marker on the runway threshold.
+
+**Loop:** 350 kt, afterburner, pull steadily. **Roll:** stick to one side. **Tight turn:** bank 80°, pull.
+**Cobra:** 200 kt, stick fully back for two seconds, then push forward.
+
 ## First flight
 
 Parking brake off, flaps 10°, full throttle. Pull gently at 55 kt, climb at 74 kt, flaps up.

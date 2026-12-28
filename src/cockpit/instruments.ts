@@ -10,7 +10,7 @@ import type { CabinMaterials } from './materials';
 
 const D2R = Math.PI / 180;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
-type Ctx = CanvasRenderingContext2D;
+export type Ctx = CanvasRenderingContext2D;
 
 export interface PanelState {
   time: number;
@@ -855,10 +855,8 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
 }
 
 /** Heading-up terrain map with runway, localizer course and height colouring relative to the aircraft. */
-function drawMap(g: Ctx, t: Telemetry, s: PanelState) {
-  const W = 512,
-    H = 352,
-    { flight, heightAt } = s,
+export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
+  const { flight, heightAt } = s,
     P = flight.pos;
   const range = s.radarRange * 1000,
     cx = W / 2,

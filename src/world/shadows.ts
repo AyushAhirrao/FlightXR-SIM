@@ -97,7 +97,18 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
   const now = new THREE.Matrix4(),
     one = new THREE.Vector3(1, 1, 1);
   let frame = 0;
-  return (pos: THREE.Vector3, q: THREE.Quaternion) => {
+  const resize = (l: Layer, half: number, centre: THREE.Vector3) => {
+    Object.assign(l.light.shadow.camera, { left: -half, right: half, top: half, bottom: -half });
+    l.light.shadow.camera.updateProjectionMatrix();
+    l.centre.copy(centre);
+  };
+  /** Fit both maps to an aircraft: where its cabin is, and how large it is. */
+  const fit = (cabinCentre: THREE.Vector3, size: number, centre: THREE.Vector3) => {
+    resize(cabin, 1.15, cabinCentre);
+    resize(ground, size, centre);
+    frame = 0;
+  };
+  const update = (pos: THREE.Vector3, q: THREE.Quaternion) => {
     now.compose(pos, q, one);
     for (const l of [cabin, ground]) {
       const s = l.light.shadow;
@@ -114,4 +125,5 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
     }
     frame++;
   };
+  return { fit, update };
 }

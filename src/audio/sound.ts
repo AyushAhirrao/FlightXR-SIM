@@ -60,6 +60,10 @@ export class Sound {
     this.prop = noise('bandpass', 250, 0.8);
     this.wind = noise('bandpass', 900, 0.5);
     this.roll = noise('lowpass', 160, 0.5);
+    // jet: low roar, compressor whine, afterburner rumble
+    this.roar = noise('lowpass', 420, 0.4);
+    this.burn = noise('lowpass', 95, 0.9);
+    this.whine = noise('bandpass', 2600, 9);
     // stall horn
     this.horn = ctx.createOscillator();
     this.horn.type = 'square';
@@ -70,11 +74,17 @@ export class Sound {
     this.hornG.connect(master);
     this.horn.start();
   }
-  update(tel, running, time) {
+  update(tel, running, time, jet = false) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime,
       set = (p, v) => p.setTargetAtTime(v, t, 0.06);
-    const rpm = tel.rpm,
+    const n = jet ? tel.power : 0;
+    set(this.roar.g.gain, jet ? 0.05 + 0.4 * n : 0);
+    set(this.roar.f.frequency, 180 + 520 * n);
+    set(this.burn.g.gain, jet ? 0.95 * tel.ab : 0);
+    set(this.whine.g.gain, jet ? 0.1 + 0.16 * n : 0);
+    set(this.whine.f.frequency, 900 + 3300 * n);
+    const rpm = jet ? 0 : tel.rpm,
       hz = Math.max(8, (rpm / 60) * 2);
     set(this.o1.frequency, hz);
     set(this.o2.frequency, hz * 1.007);
@@ -83,9 +93,9 @@ export class Sound {
     set(this.eng.gain, rpm > 150 ? 0.16 + 0.34 * tel.thr * (running ? 1 : 0.3) : 0);
     set(this.prop.g.gain, rpm > 300 ? 0.05 + 0.18 * tel.thr : 0);
     set(this.prop.f.frequency, 150 + rpm * 0.2);
-    const v = tel.ias / 100;
+    const v = tel.ias / (jet ? 330 : 100);
     set(this.wind.g.gain, Math.min(0.45, v * v * 0.25));
-    set(this.wind.f.frequency, 500 + tel.ias * 14);
+    set(this.wind.f.frequency, 500 + (jet ? tel.ias * 3 : tel.ias * 14));
     set(this.roll.g.gain, tel.onGround ? Math.min(0.45, (tel.gs / 70) * 0.45) : 0);
     set(this.hornG.gain, tel.stallWarn && Math.floor(time * 6) % 3 !== 0 ? 0.12 : 0);
   }

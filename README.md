@@ -4,7 +4,7 @@ A realistic flight simulator for WebXR (Meta Quest and other VR headsets) built 
 a two-handed yoke, throttle quadrant and flap lever that you grab with the controllers, with haptic feedback on every
 detent, stop and vibration.
 
-> Status: early development (`v0.3`). A Cessna 172S at the real Santa Barbara airport (KSBA), with a flight model checked
+> Status: early development (`v0.5`). A Cessna 172S and an F-22 Raptor at the real Santa Barbara airport (KSBA), with a flight model checked
 > against the handbook. See the [roadmap](docs/ROADMAP.md).
 
 ## Quick start

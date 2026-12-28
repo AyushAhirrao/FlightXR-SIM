@@ -33,7 +33,7 @@ try {
     d.installRuntime({ forceInstall: true });
     window.xr = d;
   });
-  await page.goto('http://localhost:4199/');
+  await page.goto('http://localhost:4199/?plane=c172');
   await page
     .waitForFunction(() => window.__sim && !document.getElementById('btnVR').disabled, null, { timeout: 60000 })
     .catch(async (e) => {
@@ -178,7 +178,7 @@ try {
     );
     await wait(150);
   };
-  const row = (i) => 0.27 * (768 / 832) * (0.5 - (238 + 132.5 * (i + 0.5)) / 768);
+  const row = (i) => 0.27 * (900 / 832) * (0.5 - (238 + 132.4 * (i + 0.5)) / 900);
   await finger(-0.067, row(1), 0.05);
   await finger(-0.067, row(1), -0.01);
   await wait(3500);
@@ -279,6 +279,160 @@ try {
   const dir = Object.fromEntries(Object.entries(move).map(([k, v]) => [k, Math.abs(v) < 0.03 ? 0 : Math.sign(v)]));
   assert.deepEqual(dir, { flapL: -1, flapR: -1, ailL: -1, ailR: 1, elevator: 1, rudder: 1 });
   console.log('ok control surfaces');
+
+  // ---------- F-22 ----------
+  await page.evaluate(() => {
+    const s = window.__sim;
+    s.S.frozen = false;
+    for (const c of ['left', 'right']) {
+      window.xr.controllers[c].quaternion.set(0, 0, 0, 1);
+      window.xr.controllers[c].updateButtonValue('squeeze', 0);
+    }
+    s.fly('f22');
+    // high and fast, so letting go of everything is safe
+    s.input.act('final');
+    s.flight.ctl.gearDown = false;
+    s.flight.pos.y = 4000;
+    s.flight.q.identity();
+    s.flight.vel.set(0, 0, -230);
+  });
+  await wait(600);
+  const E = [0, 0.9, -6.28],
+    rel = (x, y, z) => [E[0] + x, E[1] + y, E[2] + z];
+  const tilt = (side, x, z) =>
+    page.evaluate(
+      ([s, x, z]) => window.xr.controllers[s].quaternion.set(x, 0, z, Math.sqrt(1 - x * x - z * z)),
+      [side, x, z],
+    );
+  const jet = () =>
+    page.evaluate(() => {
+      const { flight: f, input: i } = window.__sim;
+      return {
+        L: i.hands.left.held,
+        R: i.hands.right.held,
+        pitch: i.yokePitch,
+        roll: i.yokeRoll,
+        thr: f.ctl.thr,
+        down: f.ctl.gearDown,
+        g: f.tel.g,
+        p: -f.om.z,
+        ab: f.tel.ab,
+        crashed: f.crashed,
+      };
+    });
+  // side stick with the right hand: tilting the wrist back pulls, tilting right rolls right
+  await place('right', rel(0.315, -0.425, -0.31));
+  await wait();
+  await press('right', 'squeeze', 1);
+  await wait();
+  let j = await jet();
+  assert.equal(j.R, 'yoke', 'right hand holds the side stick');
+  await tilt('right', 0.12, 0);
+  await wait(1200);
+  j = await jet();
+  assert.ok(j.pitch > 0.4 && Math.abs(j.roll) < 0.1 && j.g > 2, `wrist back pulls: ${JSON.stringify(j)}`);
+  await tilt('right', 0, -0.12);
+  await wait(400);
+  j = await jet();
+  assert.ok(j.roll > 0.35 && Math.abs(j.pitch) < 0.1 && j.p > 0.5, `wrist right rolls right: ${JSON.stringify(j)}`);
+  await tilt('right', 0, 0);
+  await press('right', 'squeeze', 0);
+  await wait(500);
+  assert.ok(Math.abs((await jet()).roll) < 0.05, 'released stick centres');
+  console.log('ok F-22 side stick');
+  // throttle: a push stops at military power, pushing through the step lights the afterburner
+  await page.evaluate(() => (window.__sim.flight.ctl.thr = 0.4));
+  const tz = -0.2 - 0.16 * 0.4;
+  await place('left', rel(-0.315, -0.425, tz));
+  await wait();
+  await press('left', 'squeeze', 1);
+  await wait();
+  await place('left', rel(-0.315, -0.425, tz - 0.095));
+  await wait();
+  j = await jet();
+  assert.equal(j.L, 'throttle');
+  assert.ok(Math.abs(j.thr - 0.8) < 0.001, `stops at the step, got ${j.thr}`);
+  await place('left', rel(-0.315, -0.425, tz - 0.2));
+  await wait(2500);
+  j = await jet();
+  assert.ok(j.thr > 0.98 && j.ab > 0.5, `afterburner: ${JSON.stringify(j)}`);
+  await press('left', 'squeeze', 0);
+  console.log('ok F-22 throttle and afterburner step');
+  // gear handle
+  await place('left', rel(-0.345, -0.32, -0.535));
+  await wait();
+  await press('left', 'squeeze', 1);
+  await wait();
+  assert.equal((await jet()).L, 'gear');
+  await place('left', rel(-0.345, -0.39, -0.535));
+  await wait();
+  assert.equal((await jet()).down, true, 'handle down lowers the gear');
+  await place('left', rel(-0.345, -0.31, -0.535));
+  await wait();
+  await press('left', 'squeeze', 0);
+  j = await jet();
+  assert.ok(!j.down && !j.crashed, 'handle up raises it');
+  console.log('ok F-22 gear handle');
+  // visible surfaces
+  const jm = await page.evaluate(() => {
+    const { planes, S, camera } = window.__sim,
+      ac = planes.f22.model,
+      f = planes.f22.flight,
+      V = camera.position,
+      pose = { yokeRoll: 0, yokePitch: 0, flapLever: 0, lights: false, gearLever: 1 };
+    S.frozen = true;
+    const keep = { ...f.eff };
+    const zero = { pitch: 0, roll: 0, yaw: 0, nozzle: 0, brake: 0, flap: 0 };
+    const local = (m, i) => {
+      ac.root.updateMatrixWorld(true);
+      return V.clone()
+        .fromBufferAttribute(m.geometry.attributes.position, i)
+        .applyMatrix4(m.matrixWorld)
+        .applyMatrix4(ac.root.matrixWorld.clone().invert());
+    };
+    const delta = (part, e) => {
+      Object.assign(f.eff, zero);
+      ac.animate(f, pose, 0, 0.001);
+      let best = null;
+      ac.parts[part].traverse((m) => {
+        for (let i = 0; m.isMesh && i < m.geometry.attributes.position.count; i++) {
+          const p = local(m, i);
+          if (!best || p.z > best.p.z) best = { p, m, i };
+        }
+      });
+      Object.assign(f.eff, zero, e);
+      ac.animate(f, pose, 0, 0.001);
+      return local(best.m, best.i).sub(best.p);
+    };
+    const r = {
+      stabUp: delta('stabL', { pitch: 1 }).y,
+      stabUpR: delta('stabR', { pitch: 1 }).y,
+      flapL: -delta('flapL', { flap: 1 }).y,
+      flapR: -delta('flapR', { flap: 1 }).y,
+      ailR: delta('ailR', { roll: 1 }).y,
+      ailL: -delta('ailL', { roll: 1 }).y,
+      rudL: delta('rudL', { yaw: 1 }).x,
+      rudR: delta('rudR', { yaw: 1 }).x,
+    };
+    Object.assign(f.eff, keep);
+    return r;
+  });
+  for (const [k, v] of Object.entries(jm)) assert.ok(v > 0.03, `F-22 ${k} moves the wrong way (${v})`);
+  console.log('ok F-22 control surfaces');
+  if (process.env.SHOT) {
+    await page.evaluate(() => {
+      window.__sim.S.frozen = false;
+      window.__sim.input.act('rwy');
+      window.xr.quaternion.set(-0.2, 0, 0, 0.98);
+    });
+    await place('right', rel(0.315, -0.425, -0.31));
+    await place('left', rel(-0.315, -0.425, -0.2));
+    await wait(400);
+    await press('right', 'squeeze', 1);
+    await press('left', 'squeeze', 1);
+    await wait(500);
+    await page.screenshot({ path: process.env.SHOT.replace('.', '-f22.') });
+  }
   assert.deepEqual(errors, []);
   console.log('XR interaction test passed');
 } catch (e) {

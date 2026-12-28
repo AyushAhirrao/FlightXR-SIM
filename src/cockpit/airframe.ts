@@ -173,7 +173,7 @@ const LINER = /* glsl */ `
 `;
 
 /** Wing-like surface between two chord sections, keeping only chord fractions [f0, f1] (for flaps, ailerons, tail). */
-function airfoil(
+export function airfoil(
   a: { x: number; y: number; le: number; c: number },
   b: { x: number; y: number; le: number; c: number },
   f0: number,
@@ -251,7 +251,7 @@ function airfoil(
 }
 
 /** A control surface hinged at its leading edge. */
-function hinged(geo: THREE.BufferGeometry, mat: THREE.Material, h0: THREE.Vector3, h1: THREE.Vector3) {
+export function hinged(geo: THREE.BufferGeometry, mat: THREE.Material, h0: THREE.Vector3, h1: THREE.Vector3) {
   const outer = new THREE.Group(),
     inner = new THREE.Group();
   outer.position.copy(h0);
@@ -280,7 +280,7 @@ export interface AirframeParts {
   liner: THREE.Mesh;
 }
 
-function glowSprite(color: number, size: number) {
+export function glowSprite(color: number, size: number) {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d'),
@@ -601,7 +601,7 @@ export function buildAirframe(linerMap: THREE.Texture, linerNormal: THREE.Textur
   return { ext, glass, parts: surf };
 }
 
-function mirrorX(g: THREE.BufferGeometry) {
+export function mirrorX(g: THREE.BufferGeometry) {
   const p = g.attributes.position,
     n = g.attributes.normal;
   for (let i = 0; i < p.count; i += 3)

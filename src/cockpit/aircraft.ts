@@ -12,6 +12,8 @@ export interface Pose {
   yokePitch: number;
   flapLever: number;
   lights: boolean;
+  /** 0 = up, 1 = down */
+  gearLever: number;
 }
 
 export async function buildAircraft() {

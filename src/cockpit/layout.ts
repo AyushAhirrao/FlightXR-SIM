@@ -27,7 +27,7 @@ export const MIXTURE = { x: px(583), y: py(516), zLean: -0.645, zRich: -0.725 };
 export const FLAPS = { x: px(655), y0: py(492), step: 0.021, z: -0.7 };
 export const TRIM = { x: px(465), y: -0.31, z: -0.63, r: 0.062 };
 
-export type ControlId = 'yoke' | 'throttle' | 'mixture' | 'flaps' | 'trim';
+export type ControlId = 'yoke' | 'throttle' | 'mixture' | 'flaps' | 'trim' | 'gear';
 
 export function yokeGrip(side: 'left' | 'right', roll: number, pitch: number, out = new THREE.Vector3()) {
   const x = side === 'left' ? -YOKE.gripX : YOKE.gripX,
@@ -43,3 +43,27 @@ export const mixtureGrip = (m: number, out = new THREE.Vector3()) =>
 export const flapsGrip = (notch: number, out = new THREE.Vector3()) =>
   out.set(FLAPS.x, FLAPS.y0 - notch * FLAPS.step, FLAPS.z + 0.03);
 export const trimGrip = (out = new THREE.Vector3()) => out.set(TRIM.x, TRIM.y, TRIM.z + TRIM.r);
+
+// ---------- F-22: positions relative to the pilot's eye, from published descriptions of the cockpit ----------
+/** Pilot's eye in the aircraft frame (4.42 m behind the nose). */
+export const JET_EYE = new THREE.Vector3(0, 0.9, -6.28);
+export const JET = {
+  stick: new THREE.Vector3(0.315, -0.52, -0.31), // pivot on the right console
+  stickLen: 0.095,
+  stickTilt: 0.21,
+  throttle: { x: -0.315, y: -0.425, zIdle: -0.2, zFull: -0.36 },
+  gear: { x: -0.345, yUp: -0.32, yDown: -0.375, z: -0.565 },
+};
+export function stickGrip(roll: number, pitch: number, out = new THREE.Vector3()) {
+  const l = JET.stickLen,
+    a = JET.stickTilt;
+  return out
+    .set(Math.sin(roll * a) * l, Math.cos(roll * a) * Math.cos(pitch * a) * l, Math.sin(pitch * a) * l)
+    .add(JET.stick)
+    .add(JET_EYE);
+}
+export const jetThrottleGrip = (t: number, out = new THREE.Vector3()) =>
+  out.set(JET.throttle.x, JET.throttle.y, THREE.MathUtils.lerp(JET.throttle.zIdle, JET.throttle.zFull, t)).add(JET_EYE);
+/** k: 0 = handle up, 1 = handle down */
+export const gearGrip = (k: number, out = new THREE.Vector3()) =>
+  out.set(JET.gear.x, THREE.MathUtils.lerp(JET.gear.yUp, JET.gear.yDown, k), JET.gear.z + 0.03).add(JET_EYE);
