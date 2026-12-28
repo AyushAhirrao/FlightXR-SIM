@@ -17,14 +17,22 @@ renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local');
 renderer.xr.setFoveation(1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.9;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.04, 60000);
-const world = buildWorld(scene);
+const world = buildWorld(scene, renderer);
 const ac = buildAircraft();
+// Give cockpit materials the sky environment explicitly so each one's envMapIntensity takes effect
+// (material.envMapIntensity is ignored for scene.environment).
+ac.root.traverse((o: any) => {
+  const mats = o.isMesh ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+  for (const m of mats) if (m.isMeshStandardMaterial && m.envMapIntensity !== undefined) m.envMap = scene.environment;
+});
 scene.add(ac.root);
 ac.rig.add(camera);
 const flight = new Flight(heightAt, isPaved);

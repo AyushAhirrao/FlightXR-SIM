@@ -70,7 +70,7 @@ function canvasTex(w, h, draw, repeat?) {
   return t;
 }
 
-export function buildWorld(scene) {
+export function buildWorld(scene, renderer?: THREE.WebGLRenderer) {
   const world: Record<string, any> = { updaters: [] };
 
   // ---- sky & light ----
@@ -90,10 +90,28 @@ export function buildWorld(scene) {
   u.sunPosition.value.copy(sun);
   const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x8a8a70, 1.6);
   scene.add(hemi);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.9));
-  const dir = new THREE.DirectionalLight(0xfff2dd, 2.4);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+  const dir = new THREE.DirectionalLight(0xfff2dd, 2.6);
   dir.position.copy(sun).multiplyScalar(1000);
-  scene.add(dir);
+  dir.castShadow = true;
+  dir.shadow.mapSize.set(2048, 2048);
+  Object.assign(dir.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 120 });
+  dir.shadow.bias = -0.0004;
+  dir.shadow.normalBias = 0.02;
+  scene.add(dir, dir.target);
+  world.sun = dir;
+  // image-based lighting: bake the procedural sky into an environment map for reflections and soft fill
+  if (renderer) {
+    const envScene = new THREE.Scene();
+    const envSky = new Sky();
+    envSky.scale.setScalar(450000);
+    for (const k of Object.keys(u)) envSky.material.uniforms[k].value = u[k].value;
+    envScene.add(envSky);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(envScene, 0, 1, 1e6).texture;
+    scene.environmentIntensity = 0.5;
+    pmrem.dispose();
+  }
   scene.fog = new THREE.Fog(0xbcd2e6, 6000, 32000);
   world.sunDir = sun;
 
@@ -145,6 +163,7 @@ export function buildWorld(scene) {
     true,
   );
   const terrain = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, map: grassTex }));
+  terrain.receiveShadow = true;
   scene.add(terrain);
 
   // ---- asphalt ----
@@ -413,6 +432,11 @@ export function buildWorld(scene) {
     }
   }
 
-  world.update = (flight) => world.updaters.forEach((f) => f(flight));
+  world.update = (flight) => {
+    world.updaters.forEach((f) => f(flight));
+    // keep the shadow frustum centred on the aircraft
+    world.sun.target.position.copy(flight.pos);
+    world.sun.position.copy(flight.pos).addScaledVector(world.sunDir, 60);
+  };
   return world;
 }
