@@ -1,0 +1,357 @@
+// Real terrain in three nested levels (4 km / 16 km / 82 km) draped with aerial photography.
+// Water is part of the same mesh: a mask switches the material to a rippled reflective surface.
+import * as THREE from 'three';
+import { buffer, LOW_MEMORY, texture } from './assets';
+
+const DIR = 'scenery/ksba/';
+type LevelName = 'near' | 'mid' | 'far';
+interface Level {
+  size: number;
+  n: number;
+  h: Float32Array;
+}
+const LEVELS = {} as Record<LevelName, Level>;
+
+function sample(l: Level, x: number, z: number) {
+  const s = (l.n - 1) / l.size;
+  const u = Math.min(l.n - 1.0001, Math.max(0, (x + l.size / 2) * s)),
+    v = Math.min(l.n - 1.0001, Math.max(0, (z + l.size / 2) * s));
+  const i = u | 0,
+    j = v | 0,
+    fu = u - i,
+    fv = v - j,
+    k = j * l.n + i,
+    h = l.h;
+  // same diagonal as the mesh triangles
+  const a = h[k],
+    b = h[k + 1],
+    c = h[k + l.n],
+    d = h[k + l.n + 1];
+  return fu + fv <= 1 ? a + (b - a) * fu + (c - a) * fv : d + (c - d) * (1 - fu) + (b - d) * (1 - fv);
+}
+
+/** Ground height in metres above sea level at runway-frame x, z. */
+export function heightAt(x: number, z: number): number {
+  const m = Math.max(Math.abs(x), Math.abs(z));
+  const l = LEVELS.near && m < 2048 ? LEVELS.near : LEVELS.mid && m < 8192 ? LEVELS.mid : LEVELS.far;
+  return l ? sample(l, x, z) : 0;
+}
+
+/** Tileable ripple normal map from summed periodic waves. */
+function rippleNormals(size = 256) {
+  const d = new Uint8Array(size * size * 4);
+  const waves = Array.from({ length: 28 }, (_, i) => {
+    const kx = Math.round(Math.sin(i * 12.9) * (3 + i * 0.7)),
+      ky = Math.round(Math.cos(i * 7.3) * (3 + i * 0.7));
+    return { kx, ky, a: 1 / (2.5 + Math.hypot(kx, ky)), p: i * 2.4 };
+  });
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      let dx = 0,
+        dy = 0;
+      for (const w of waves) {
+        const c = Math.cos(((w.kx * x + w.ky * y) / size) * Math.PI * 2 + w.p) * w.a;
+        dx += c * w.kx;
+        dy += c * w.ky;
+      }
+      const n = new THREE.Vector3(-dx * 0.16, -dy * 0.16, 1).normalize(),
+        k = (y * size + x) * 4;
+      d[k] = (n.x * 0.5 + 0.5) * 255;
+      d[k + 1] = (n.y * 0.5 + 0.5) * 255;
+      d[k + 2] = (n.z * 0.5 + 0.5) * 255;
+      d[k + 3] = 255;
+    }
+  const t = new THREE.DataTexture(d, size, size);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Tileable fractal noise: r, g = warp offsets, b = soil variation, a = clumpy vegetation. */
+function detailNoise(size = 512) {
+  const layer = (seed: number, oct: [number, number][], ridge = false) => {
+    const out = new Float32Array(size * size);
+    for (const [cells, amp] of oct) {
+      const g = new Float32Array(cells * cells);
+      let a = seed + cells * 977;
+      for (let i = 0; i < g.length; i++) g[i] = (a = (a * 1664525 + 1013904223) >>> 0) / 4294967296;
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++) {
+          const u = (x / size) * cells,
+            v = (y / size) * cells,
+            i = u | 0,
+            j = v | 0;
+          let fu = u - i,
+            fv = v - j;
+          fu = fu * fu * (3 - 2 * fu);
+          fv = fv * fv * (3 - 2 * fv);
+          const at = (p: number, q: number) => g[(q % cells) * cells + (p % cells)];
+          const n =
+            (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) +
+            (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
+          out[y * size + x] += (ridge ? 1 - Math.abs(n * 2 - 1) : n) * amp;
+        }
+    }
+    let lo = Infinity,
+      hi = -Infinity;
+    for (const v of out) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    return out.map((v) => ((v - lo) / (hi - lo)) * 255);
+  };
+  const L = [
+    layer(1, [
+      [24, 1],
+      [64, 0.7],
+      [160, 0.4],
+    ]),
+    layer(2, [
+      [24, 1],
+      [64, 0.7],
+      [160, 0.4],
+    ]),
+    layer(3, [
+      [8, 0.6],
+      [32, 0.8],
+      [90, 0.9],
+      [220, 0.8],
+    ]),
+    layer(
+      4,
+      [
+        [14, 0.8],
+        [36, 1],
+        [90, 0.7],
+        [200, 0.4],
+      ],
+      true,
+    ),
+  ];
+  const d = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) for (let c = 0; c < 4; c++) d[i * 4 + c] = L[c][i];
+  const t = new THREE.DataTexture(d, size, size);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 8;
+  t.needsUpdate = true;
+  return t;
+}
+
+const shared = {
+  uNoise: { value: null as THREE.Texture },
+  uTime: { value: 0 },
+  uRipple: { value: null as THREE.Texture },
+  uGrass: { value: null as THREE.Texture },
+};
+
+function terrainMaterial(map: THREE.Texture, water: THREE.Texture | null, detail: number, texel = new THREE.Vector2()) {
+  const m = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, envMapIntensity: 0.55 });
+  m.customProgramCacheKey = () => `terrain${water ? 1 : 0}${detail ? 1 : 0}`;
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, shared, { uWater: { value: water }, uTexel: { value: texel } });
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    let f = s.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+      varying vec3 vW; uniform float uTime; uniform vec2 uTexel; uniform sampler2D uRipple, uGrass, uNoise;
+      ${water ? 'uniform sampler2D uWater;' : ''} float wet = 0.0;`,
+    );
+    f = f.replace(
+      '#include <map_fragment>',
+      `float camD = distance(vW, cameraPosition);
+      ${
+        detail
+          ? `// breaking up the photo: a small random offset hides its square pixels, then multi-scale noise adds grain
+      vec4 nA = texture2D(uNoise, vW.xz / 46.0), nB = texture2D(uNoise, vW.zx / 171.0 + 0.3);
+      float near1 = 1.0 - smoothstep(250.0, 1500.0, camD);
+      vec4 sampledDiffuseColor = texture2D(map, vMapUv + (nA.rg - 0.5) * uTexel * near1);`
+          : 'vec4 sampledDiffuseColor = texture2D(map, vMapUv);'
+      }
+      diffuseColor *= sampledDiffuseColor;
+      ${water ? 'wet = smoothstep(0.35, 0.65, texture2D(uWater, vMapUv).r);' : ''}
+      ${
+        detail
+          ? `{
+        float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+        float green = smoothstep(-0.012, 0.02, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
+        float veg = max(green, 1.0 - smoothstep(0.03, 0.09, lum));
+        float soil = (nA.b - 0.5) * 0.75 + (nB.b - 0.5) * 0.45, bush = (nA.a - 0.62) * 1.7 + (nB.a - 0.62) * 0.6;
+        // roofs, roads and markings are bright or grey: leave them clean
+        float grey = 1.0 - smoothstep(0.02, 0.07, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)));
+        float amp = mix(1.0, 0.25, grey * (1.0 - veg));
+        diffuseColor.rgb *= clamp(1.0 + mix(soil, bush, veg) * near1 * (1.0 - wet) * amp, 0.35, 1.9);
+        // standing on it: scanned grass
+        float k = (1.0 - wet) * (1.0 - smoothstep(15.0, 90.0, camD));
+        vec3 g1 = texture2D(uGrass, vW.xz * 0.42).rgb;
+        diffuseColor.rgb *= mix(vec3(1.0), clamp(g1 * 6.0, 0.4, 1.8), k * amp * 0.8);
+      }`
+          : ''
+      }
+      // the photos already contain sun shading and haze; restore some contrast
+      diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 1.02);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004, 0.022, 0.034) + diffuseColor.rgb * 0.35, wet);`,
+    );
+    f = f.replace(
+      '#include <roughnessmap_fragment>',
+      'float roughnessFactor = mix(roughness, 0.16 + 0.2 * smoothstep(300.0, 9000.0, camD), wet);',
+    );
+    f = f.replace(
+      '#include <normal_fragment_maps>',
+      `if (wet > 0.01) {
+        vec2 a = texture2D(uRipple, vW.xz * 0.021 + uTime * vec2(0.008, 0.013)).xy + texture2D(uRipple, vW.zx * 0.0063 - uTime * vec2(0.004, 0.0025)).xy
+               + texture2D(uRipple, vW.xz * 0.0011 + uTime * 0.0006).xy - 1.5;
+        vec3 wn = normalize(vec3(a.x * 0.55, 1.0, a.y * 0.55));
+        normal = normalize(mix(normal, (viewMatrix * vec4(wn, 0.0)).xyz, wet));
+      }`,
+    );
+    s.fragmentShader = f;
+  };
+  return m;
+}
+
+/** Build one level as chunks so off-screen parts are culled. `skip` returns true for cells covered by a finer level. */
+function meshLevel(
+  l: Level,
+  mat: THREE.Material,
+  uv: (x: number, z: number) => [number, number],
+  skip: (x: number, z: number) => boolean,
+  chunks: number,
+) {
+  const g = new THREE.Group(),
+    { n, size, h } = l,
+    step = size / (n - 1),
+    per = Math.ceil((n - 1) / chunks);
+  const nrm = (i: number, j: number) => {
+    const at = (a: number, b: number) => h[Math.min(n - 1, Math.max(0, b)) * n + Math.min(n - 1, Math.max(0, a))];
+    return new THREE.Vector3(at(i - 1, j) - at(i + 1, j), 2 * step, at(i, j - 1) - at(i, j + 1)).normalize();
+  };
+  for (let cj = 0; cj < n - 1; cj += per)
+    for (let ci = 0; ci < n - 1; ci += per) {
+      const idx = new Map<number, number>(),
+        P: number[] = [],
+        N: number[] = [],
+        U: number[] = [],
+        I: number[] = [];
+      const vert = (i: number, j: number) => {
+        const k = j * n + i;
+        let v = idx.get(k);
+        if (v === undefined) {
+          const x = i * step - size / 2,
+            z = j * step - size / 2,
+            q = nrm(i, j);
+          v = P.length / 3;
+          idx.set(k, v);
+          P.push(x, h[k], z);
+          N.push(q.x, q.y, q.z);
+          U.push(...uv(x, z));
+        }
+        return v;
+      };
+      for (let j = cj; j < Math.min(n - 1, cj + per); j++)
+        for (let i = ci; i < Math.min(n - 1, ci + per); i++) {
+          if (skip((i + 0.5) * step - size / 2, (j + 0.5) * step - size / 2)) continue;
+          const a = vert(i, j),
+            b = vert(i + 1, j),
+            c = vert(i, j + 1),
+            d = vert(i + 1, j + 1);
+          I.push(a, c, b, b, c, d);
+        }
+      if (!I.length) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      geo.setIndex(I);
+      const m = new THREE.Mesh(geo, mat);
+      m.receiveShadow = true;
+      m.matrixAutoUpdate = false;
+      g.add(m);
+    }
+  return g;
+}
+
+export async function buildTerrain(scene: THREE.Scene) {
+  const names: LevelName[] = ['near', 'mid', 'far'];
+  const max = LOW_MEMORY ? 2048 : 4096;
+  const [bins, maps, masks, field, grass, approach] = await Promise.all([
+    Promise.all(names.map((k) => buffer(`${DIR}${k}_h.bin`))),
+    Promise.all(names.map((k) => texture(`${DIR}${k}.webp`, { maxSize: k === 'near' ? 4096 : max, aniso: 16 }))),
+    Promise.all(names.map((k) => texture(`${DIR}${k}_water.png`, { srgb: false, aniso: 2 }))),
+    texture(`${DIR}field.webp`, { maxSize: LOW_MEMORY ? 4096 : 0, aniso: 16 }),
+    texture('textures/grass_d.webp', { repeat: true }),
+    texture(`${DIR}approach.webp`, { aniso: 16 }),
+  ]);
+  const sizes = { near: [4096, 129], mid: [16384, 257], far: [81920, 257] } as const;
+  names.forEach((k, i) => {
+    LEVELS[k] = { size: sizes[k][0], n: sizes[k][1], h: Float32Array.from(new Int16Array(bins[i]), (v) => v / 10) };
+  });
+  // stitch the edge of each level to the next coarser one
+  const { near, mid, far } = LEVELS;
+  for (const [fine, coarse] of [
+    [near, mid],
+    [mid, far],
+  ])
+    for (let i = 0; i < fine.n; i++)
+      for (const [a, b] of [
+        [i, 0],
+        [i, fine.n - 1],
+        [0, i],
+        [fine.n - 1, i],
+      ]) {
+        const s = fine.size / (fine.n - 1);
+        fine.h[b * fine.n + a] = sample(coarse, a * s - fine.size / 2, b * s - fine.size / 2);
+      }
+
+  shared.uRipple.value = rippleNormals();
+  shared.uGrass.value = grass;
+  shared.uNoise.value = detailNoise();
+  // warp amplitude: about 1.8 photo pixels
+  const tx = (w: number, h: number) => new THREE.Vector2(3.6 / w, 3.6 / h);
+  const uvFor =
+    (sx: number, sz = sx) =>
+    (x: number, z: number): [number, number] => [x / sx + 0.5, z / sz + 0.5];
+  const inBox =
+    (hx: number, hz = hx) =>
+    (x: number, z: number) =>
+      Math.abs(x) < hx && Math.abs(z) < hz;
+  const g = new THREE.Group();
+  const inField = inBox(512, 1536);
+  const inApproach = (x: number, z: number) => Math.abs(x) < 1024 && z > 2048 && z < 6144;
+  g.add(
+    meshLevel(near, terrainMaterial(field, null, 1, tx(2048, 6144)), uvFor(1024, 3072), (x, z) => !inField(x, z), 4),
+    meshLevel(near, terrainMaterial(maps[0], masks[0], 1, tx(4096, 4096)), uvFor(4096), inField, 4),
+    // extra sharp strip under the final approach, inside the middle level
+    meshLevel(
+      mid,
+      terrainMaterial(approach, null, 1, tx(2048, 4096)),
+      (x, z) => [x / 2048 + 0.5, (z - 2048) / 4096],
+      (x, z) => !inApproach(x, z),
+      8,
+    ),
+    meshLevel(
+      mid,
+      terrainMaterial(maps[1], masks[1], 1, tx(4096, 4096)),
+      uvFor(16384),
+      (x, z) => inBox(2048)(x, z) || inApproach(x, z),
+      8,
+    ),
+  );
+  // the far grid does not line up with the mid one: tuck its inner rim underneath
+  const farH = far.h.slice();
+  const fs = far.size / (far.n - 1);
+  for (let j = 0; j < far.n; j++)
+    for (let i = 0; i < far.n; i++)
+      if (inBox(8190)(i * fs - far.size / 2, j * fs - far.size / 2)) farH[j * far.n + i] -= 25;
+  g.add(meshLevel({ ...far, h: farH }, terrainMaterial(maps[2], masks[2], 0), uvFor(81920), inBox(7680), 8));
+  scene.add(g);
+  return { group: g, nearMap: maps[0], update: (t: number) => (shared.uTime.value = t % 10000) };
+}

@@ -1,239 +1,87 @@
-// Procedural PBR materials for the cockpit. Everything is generated at start-up from seeded noise, so there are
-// no image downloads and the look is reproducible.
+// Cabin materials: scanned CC0 textures (Poly Haven) plus a procedural fine grain for moulded plastic.
 import * as THREE from 'three';
+import { texture } from '../world/assets';
 
-function rng(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function canvasTexture(
-  size: number,
-  draw: (g: CanvasRenderingContext2D, s: number) => void,
-  srgb: boolean,
-  repeat = 1,
-) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  draw(c.getContext('2d')!, size);
-  const t = new THREE.CanvasTexture(c);
+function grain(seed: number, size = 256) {
+  const d = new Uint8Array(size * size * 4),
+    h = new Float32Array(size * size);
+  let a = seed;
+  const rnd = () => (a = (a * 1664525 + 1013904223) >>> 0) / 4294967296;
+  for (let i = 0; i < h.length; i++) h[i] = rnd();
+  const at = (x: number, y: number) => h[((y + size) % size) * size + ((x + size) % size)];
+  const sm = (x: number, y: number) => (at(x, y) * 2 + at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1)) / 6;
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const n = new THREE.Vector3(
+          (sm(x - 1, y) - sm(x + 1, y)) * 1.1,
+          (sm(x, y - 1) - sm(x, y + 1)) * 1.1,
+          1,
+        ).normalize(),
+        k = (y * size + x) * 4;
+      d.set([n.x * 127 + 128, n.y * 127 + 128, n.z * 127 + 128, 255], k);
+    }
+  const t = new THREE.DataTexture(d, size, size);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(repeat, repeat);
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
   t.anisotropy = 4;
-  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
   return t;
 }
 
-/** Fine moulded-plastic grain (height map). */
-export function grainTexture() {
-  return canvasTexture(
-    256,
-    (g, s) => {
-      const r = rng(11);
-      g.fillStyle = '#808080';
-      g.fillRect(0, 0, s, s);
-      for (let i = 0; i < 26000; i++) {
-        const v = 90 + r() * 80;
-        g.fillStyle = `rgb(${v},${v},${v})`;
-        g.fillRect(r() * s, r() * s, 1 + r() * 1.5, 1 + r() * 1.5);
-      }
-    },
-    false,
-    10,
-  );
+/** World-size box projection for UVs, so textures keep their real scale on every part. */
+export function boxUV(g: THREE.BufferGeometry, scale: number) {
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const p = g.attributes.position,
+    n = g.attributes.normal,
+    uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)),
+      ay = Math.abs(n.getY(i)),
+      az = Math.abs(n.getZ(i));
+    const [u, v] =
+      ax > ay && ax > az ? [p.getZ(i), p.getY(i)] : ay > az ? [p.getX(i), p.getZ(i)] : [p.getX(i), p.getY(i)];
+    uv.set([u * scale, v * scale], i * 2);
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
 }
 
-/** Leather: pores plus a darker crease network. Returns colour and bump maps. */
-export function leatherTextures(base: string) {
-  const map = canvasTexture(
-    512,
-    (g, s) => {
-      const r = rng(5);
-      g.fillStyle = base;
-      g.fillRect(0, 0, s, s);
-      for (let i = 0; i < 9000; i++) {
-        g.fillStyle = `rgba(0,0,0,${0.05 + r() * 0.12})`;
-        g.beginPath();
-        g.arc(r() * s, r() * s, 0.8 + r() * 1.6, 0, 7);
-        g.fill();
-      }
-    },
-    true,
-    4,
-  );
-  const bump = canvasTexture(
-    512,
-    (g, s) => {
-      const r = rng(6);
-      g.fillStyle = '#9a9a9a';
-      g.fillRect(0, 0, s, s);
-      for (let i = 0; i < 9000; i++) {
-        g.fillStyle = `rgba(30,30,30,${0.35 + r() * 0.4})`;
-        g.beginPath();
-        g.arc(r() * s, r() * s, 1 + r() * 1.8, 0, 7);
-        g.fill();
-      }
-      g.strokeStyle = 'rgba(40,40,40,0.5)';
-      g.lineWidth = 1.5;
-      for (let i = 0; i < 60; i++) {
-        g.beginPath();
-        let x = r() * s,
-          y = r() * s;
-        g.moveTo(x, y);
-        for (let k = 0; k < 6; k++) g.lineTo((x += (r() - 0.5) * 50), (y += (r() - 0.5) * 50));
-        g.stroke();
-      }
-    },
-    false,
-    4,
-  );
-  return { map, bump };
-}
-
-/** Woven fabric (headliner, carpet). */
-export function fabricTextures(base: string, line: string) {
-  const make = (srgb: boolean) =>
-    canvasTexture(
-      256,
-      (g, s) => {
-        g.fillStyle = srgb ? base : '#888';
-        g.fillRect(0, 0, s, s);
-        g.strokeStyle = srgb ? line : '#555';
-        g.lineWidth = 1;
-        for (let i = 0; i < s; i += 3) {
-          g.globalAlpha = 0.5;
-          g.beginPath();
-          g.moveTo(i, 0);
-          g.lineTo(i, s);
-          g.stroke();
-          g.beginPath();
-          g.moveTo(0, i + 1);
-          g.lineTo(s, i + 1);
-          g.stroke();
-        }
-        g.globalAlpha = 1;
-      },
-      srgb,
-      18,
-    );
-  return { map: make(true), bump: make(false) };
-}
-
-/** Brushed metal roughness variation. */
-export function brushedTexture() {
-  return canvasTexture(
-    256,
-    (g, s) => {
-      const r = rng(3);
-      g.fillStyle = '#707070';
-      g.fillRect(0, 0, s, s);
-      for (let i = 0; i < 1400; i++) {
-        const v = 80 + r() * 110;
-        g.fillStyle = `rgba(${v},${v},${v},0.35)`;
-        g.fillRect(0, r() * s, s, 1);
-      }
-    },
-    false,
-    3,
-  );
-}
-
-export interface CockpitMaterials {
-  plastic: (color: number, rough?: number) => THREE.MeshStandardMaterial;
-  leather: THREE.MeshStandardMaterial;
-  yokeLeather: THREE.MeshStandardMaterial;
-  headliner: THREE.MeshStandardMaterial;
-  carpet: THREE.MeshStandardMaterial;
-  chrome: THREE.MeshStandardMaterial;
-  steel: THREE.MeshStandardMaterial;
-  rubber: THREE.MeshStandardMaterial;
-  glass: THREE.MeshPhysicalMaterial;
-  instrumentGlass: THREE.MeshStandardMaterial;
-}
-
-export function createCockpitMaterials(): CockpitMaterials {
-  const grain = grainTexture();
-  const brushed = brushedTexture();
-  const lea = leatherTextures('#4a3b2e');
-  const yl = leatherTextures('#17181a');
-  const hl = fabricTextures('#9aa0a8', '#7d838b');
-  const cp = fabricTextures('#34383e', '#25282d');
+export async function loadMaterials() {
+  const t = (n: string, srgb: boolean) => texture(`textures/${n}.webp`, { srgb, repeat: true });
+  const [ld, ln, lr, cn, vd, vn, vr] = await Promise.all([
+    t('leather_d', true),
+    t('leather_n', false),
+    t('leather_r', false),
+    t('carpet_n', false),
+    t('vinyl_d', true),
+    t('vinyl_n', false),
+    t('vinyl_r', false),
+  ]);
+  const g = grain(7);
+  // env intensity is low inside: the roof hides most of the sky
+  const std = (o: THREE.MeshStandardMaterialParameters) =>
+    new THREE.MeshStandardMaterial({ envMapIntensity: 0.85, ...o });
+  const plastic = (color: number, roughness = 0.6, n = 0.5) =>
+    std({ color, roughness, normalMap: g, normalScale: new THREE.Vector2(n, n) });
   return {
-    plastic: (color, rough = 0.62) =>
-      new THREE.MeshStandardMaterial({
-        color,
-        roughness: rough,
-        metalness: 0,
-        bumpMap: grain,
-        bumpScale: 0.6,
-        envMapIntensity: 0.06,
-      }),
-    leather: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: lea.map,
-      bumpMap: lea.bump,
-      bumpScale: 1.4,
-      roughness: 0.55,
-      envMapIntensity: 0.1,
-    }),
-    yokeLeather: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: yl.map,
-      bumpMap: yl.bump,
-      bumpScale: 1.6,
-      roughness: 0.5,
-      envMapIntensity: 0.1,
-    }),
-    headliner: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: hl.map,
-      bumpMap: hl.bump,
-      bumpScale: 0.8,
-      roughness: 0.95,
-      envMapIntensity: 0.06,
-    }),
-    carpet: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: cp.map,
-      bumpMap: cp.bump,
-      bumpScale: 1.2,
-      roughness: 1,
-      envMapIntensity: 0.04,
-    }),
-    chrome: new THREE.MeshStandardMaterial({ color: 0xd2d6dd, metalness: 1, roughness: 0.2, envMapIntensity: 0.9 }),
-    steel: new THREE.MeshStandardMaterial({
-      color: 0x9aa0a8,
-      metalness: 0.9,
-      roughness: 0.38,
-      roughnessMap: brushed,
-      envMapIntensity: 1,
-    }),
-    rubber: new THREE.MeshStandardMaterial({ color: 0x0e0f10, roughness: 0.85, bumpMap: grain, bumpScale: 0.8 }),
-    glass: new THREE.MeshPhysicalMaterial({
-      color: 0x9fb8c4,
-      transparent: true,
-      opacity: 0.07,
-      roughness: 0.04,
-      metalness: 0,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      envMapIntensity: 0.7,
-    }),
-    // adds only the reflection on top of the gauge faces below it
-    instrumentGlass: new THREE.MeshStandardMaterial({
-      color: 0x000000,
-      roughness: 0.03,
-      metalness: 0,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      envMapIntensity: 0.012,
-    }),
+    grain: g,
+    vinylMap: vd,
+    vinylNormal: vn,
+    plastic,
+    black: plastic(0x0d0d0e, 0.5),
+    blackMatt: plastic(0x0b0b0c, 0.85, 0.9),
+    gloss: std({ color: 0x0a0a0b, roughness: 0.22, envMapIntensity: 1 }),
+    seat: std({ map: ld, normalMap: ln, roughnessMap: lr, color: 0x77726a }),
+    seatDark: std({ map: ld, normalMap: ln, roughnessMap: lr, color: 0x35332f }),
+    pad: std({ normalMap: vn, roughnessMap: vr, color: 0x1b1b1d, normalScale: new THREE.Vector2(1.4, 1.4) }),
+    carpet: std({ normalMap: cn, color: 0x2c2d30, roughness: 1 }),
+    chrome: std({ color: 0xd8dade, metalness: 1, roughness: 0.16, envMapIntensity: 1 }),
+    steel: std({ color: 0x9b9ea3, metalness: 0.9, roughness: 0.36, envMapIntensity: 0.95 }),
+    red: std({ color: 0xb20d0a, roughness: 0.32, envMapIntensity: 0.9 }),
+    white: std({ color: 0xd9d7d0, roughness: 0.45 }),
+    fabric: std({ color: 0x23252a, roughness: 0.95, normalMap: cn }),
   };
 }
+export type CabinMaterials = Awaited<ReturnType<typeof loadMaterials>>;

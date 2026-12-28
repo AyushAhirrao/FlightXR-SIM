@@ -1,0 +1,45 @@
+// Cockpit geometry shared by the meshes, the instruments and the input code.
+// The panel layout was measured from a head-on photograph of a Cessna 172SP: a 3-1/8 in gauge spans 78 px there,
+// so one pixel is 1.02 mm. px()/py() convert photo pixels to metres in the aircraft frame.
+import * as THREE from 'three';
+
+export const PX = 0.00102;
+export const px = (x: number) => (x - 512) * PX;
+export const py = (y: number) => 0.215 - (y - 120) * PX;
+
+export const EYE = new THREE.Vector3(-0.235, 0.37, -0.05);
+export const PANEL_Z = -0.78;
+export const SUB_Z = -0.755; // black lower panel sits slightly closer
+
+/** Control wheel: turns about the column (roll) and slides along it (pitch). */
+export const YOKE = {
+  cx: px(287),
+  cy: py(408),
+  z0: -0.475,
+  travel: 0.085,
+  rollMax: 1.2,
+  gripX: 0.137,
+  gripY: 0.045,
+  columnZ: PANEL_Z,
+};
+export const THROTTLE = { x: px(525), y: py(512), zIdle: -0.635, zFull: -0.725 };
+export const MIXTURE = { x: px(583), y: py(516), zLean: -0.645, zRich: -0.725 };
+export const FLAPS = { x: px(655), y0: py(492), step: 0.021, z: -0.7 };
+export const TRIM = { x: px(465), y: -0.31, z: -0.63, r: 0.062 };
+
+export type ControlId = 'yoke' | 'throttle' | 'mixture' | 'flaps' | 'trim';
+
+export function yokeGrip(side: 'left' | 'right', roll: number, pitch: number, out = new THREE.Vector3()) {
+  const x = side === 'left' ? -YOKE.gripX : YOKE.gripX,
+    a = -roll * YOKE.rollMax,
+    c = Math.cos(a),
+    s = Math.sin(a);
+  return out.set(YOKE.cx + x * c - YOKE.gripY * s, YOKE.cy + x * s + YOKE.gripY * c, YOKE.z0 + pitch * YOKE.travel);
+}
+export const throttleGrip = (t: number, out = new THREE.Vector3()) =>
+  out.set(THROTTLE.x, THROTTLE.y, THREE.MathUtils.lerp(THROTTLE.zIdle, THROTTLE.zFull, t));
+export const mixtureGrip = (m: number, out = new THREE.Vector3()) =>
+  out.set(MIXTURE.x, MIXTURE.y, THREE.MathUtils.lerp(MIXTURE.zLean, MIXTURE.zRich, m));
+export const flapsGrip = (notch: number, out = new THREE.Vector3()) =>
+  out.set(FLAPS.x, FLAPS.y0 - notch * FLAPS.step, FLAPS.z + 0.03);
+export const trimGrip = (out = new THREE.Vector3()) => out.set(TRIM.x, TRIM.y, TRIM.z + TRIM.r);

@@ -1,0 +1,15 @@
+# Data and asset credits
+
+| What | Source | Licence |
+| --- | --- | --- |
+| Aerial photography | USGS National Map, NAIP Plus | Public domain |
+| Elevation | Terrain Tiles on AWS (Mapzen / Tilezen; USGS 3DEP, SRTM, ETOPO1) | Open data, see [attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
+| Building footprints | © OpenStreetMap contributors | [ODbL](https://www.openstreetmap.org/copyright) |
+| Runway data | [OurAirports](https://ourairports.com/data/) | Public domain |
+| Sky, asphalt, leather, vinyl, carpet, grass textures, tree scans | [Poly Haven](https://polyhaven.com) | CC0 |
+| Hand models | [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) | MIT |
+| Aerodynamic tables | [JSBSim](https://github.com/JSBSim-Team/jsbsim) `c172p`, `prop_75in2f` | LGPL 2.1 |
+| Performance targets | Cessna 172S Information Manual | figures only |
+
+The panel layout was measured from a photograph of a 172SP. No photograph of a cockpit is included in this repository.
+The project is not affiliated with Textron Aviation. Not for real-world navigation or training.

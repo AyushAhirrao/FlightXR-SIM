@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { YOKE, yokeGrip } from '../src/cockpit/aircraft';
+import { YOKE, yokeGrip } from '../src/cockpit/layout';
 
 describe('yoke geometry', () => {
   it('places the two grips symmetrically about the column at rest', () => {

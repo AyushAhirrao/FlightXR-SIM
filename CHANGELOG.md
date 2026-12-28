@@ -4,6 +4,24 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.3.0]
+### Added
+- Real Santa Barbara (KSBA): USGS aerial imagery and elevation, 3,700 OpenStreetMap buildings, 14,000 trees placed from
+  the imagery, ocean, photographic sky, runway 07 with regulation markings, lights and PAPI.
+- Cessna 172S cockpit rebuilt from a measured reference photo: 3D needles, avionics stack, twin yokes, padded glareshield.
+- Lofted airframe with airfoil wings, control surfaces and parked aircraft. Rigged hands that close around the controls.
+- Working mixture and trim wheel, pilot's tablet, terrain map, light turbulence.
+- Handbook performance tests and an emulated-Quest interaction test.
+
+### Changed
+- Flight model rewritten on JSBSim C172 tables with an engine / propeller torque balance.
+- Controllers are read from the XR session every frame.
+
+### Fixed
+- A controller that reconnected could be filed under the wrong hand and stop grabbing.
+- Re-centring placed the seat about 3 cm off the headset centre.
+- The aircraft no longer wanders off the centreline during takeoff.
+
 ## [0.2.0]
 ### Added
 - Standalone project: Vite, TypeScript, Vitest, ESLint, Prettier, CI and Pages deploy.

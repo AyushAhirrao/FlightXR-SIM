@@ -1,416 +1,450 @@
-// Input: VR controllers grab the real cockpit controls (yoke / throttle / flap lever), poke panel buttons,
-// thumbsticks for rudder + trim, triggers for toe brakes, haptics everywhere. Keyboard fallback for desktop.
+// Input. In VR both controllers are read straight from the XR session every frame (no cached connection state), hold the
+// real cockpit controls with the grip button and feel them through haptics. Keyboard fallback for desktop.
 import * as THREE from 'three';
-import { YOKE, THROTTLE, FLAPS, EYE, yokeGrip, throttleGrip, flapsGrip } from '../cockpit/aircraft';
+import type { Aircraft } from '../cockpit/aircraft';
+import type { PokeTarget } from '../cockpit/cabin';
+import type { ControlId } from '../cockpit/layout';
+import { EYE, flapsGrip, mixtureGrip, throttleGrip, trimGrip, YOKE, yokeGrip } from '../cockpit/layout';
+import type { Flight } from '../sim/flight';
 
-const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const expo = (x, dz = 0.03) => {
+type Side = 'left' | 'right';
+const SIDES: Side[] = ['left', 'right'];
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+const expo = (x: number, dz = 0.03) => {
   const a = Math.abs(x);
   if (a < dz) return 0;
   const v = (a - dz) / (1 - dz);
-  return Math.sign(x) * (0.55 * v + 0.45 * v * v * v);
+  return Math.sign(x) * (0.6 * v + 0.4 * v * v * v);
 };
-const GRAB_REACH = 0.36,
-  POKE_R = 0.05;
+const stick = (v = 0, dz = 0.18) => (Math.abs(v) < dz ? 0 : (Math.sign(v) * (Math.abs(v) - dz)) / (1 - dz));
+
+/** Controls within this distance of the hand can be grabbed; closer than NEAR feels like a direct hit. */
+const REACH = 0.6,
+  NEAR = 0.14;
+/** Hand travel for full throttle / mixture movement: longer than the knob travel, for finer control. */
+const PLUNGER_HAND = 0.13;
+
+class HandState {
+  held: ControlId | null = null;
+  seen = false;
+  gp: Gamepad | null = null;
+  pos = new THREE.Vector3();
+  quat = new THREE.Quaternion();
+  tip = new THREE.Vector3();
+  start = { pos: new THREE.Vector3(), ang: 0, roll: 0, pitch: 0, thr: 0, mix: 0, flap: 0, trim: 0 };
+  btn: boolean[] = [];
+  gripDown = false;
+  trigDown = false;
+  tick = 0;
+  buzz = 0;
+  poke: PokeTarget | null = null;
+  constructor(readonly side: Side) {}
+}
+
 const _m = new THREE.Matrix4(),
   _p = new THREE.Vector3(),
   _q = new THREE.Quaternion(),
   _s = new THREE.Vector3(),
   _e = new THREE.Euler();
+// fist around an upright yoke horn: grip-space x -> x, y -> aft, z -> down
+const HORN_POSE = new THREE.Quaternion().setFromRotationMatrix(
+  new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)),
+);
+
+export type Action = 'rwy' | 'final' | 'view' | 'center' | 'start' | 'park' | 'lights' | 'range';
+interface Options {
+  renderer: THREE.WebGLRenderer;
+  camera: THREE.Camera;
+  ac: Aircraft;
+  flight: Flight;
+  targets: PokeTarget[];
+  onAction: (id: string) => void;
+}
 
 export class Input {
-  // TODO(types): replace the index signature with explicit field declarations.
-  [key: string]: any;
-  constructor({ renderer, camera, ac, flight, instruments, onAction }) {
-    Object.assign(this, { renderer, camera, ac, flight, instruments, onAction });
-    this.st = {
-      yokeRoll: 0,
-      yokePitch: 0,
-      flapLever: 0,
-      lights: false,
-      rudder: 0,
-      held: { yoke: [], throttle: null, flaps: null },
-    };
-    this.hands = {}; // 'left' | 'right' -> hand state
-    this.keys = new Set();
-    this.kb = { roll: 0, pitch: 0, rud: 0 };
-    this.vrActive = false;
-    this.pulseT = 0;
-    for (let i = 0; i < 2; i++) {
-      const ctrl = renderer.xr.getController(i),
-        grip = renderer.xr.getControllerGrip(i);
-      ac.rig.add(ctrl, grip);
-      ctrl.addEventListener('connected', (e) => {
-        const gp = e.data.gamepad;
-        let side = e.data.handedness;
-        if (!gp) return;
-        if (side !== 'left' && side !== 'right') side = this.hands.left ? 'right' : 'left';
-        if (this.hands[side] && this.hands[side].ctrl !== ctrl) side = side === 'left' ? 'right' : 'left';
-        this.hands[side] = {
-          side,
-          ctrl,
-          grip,
-          gp,
-          src: e.data,
-          held: null,
-          gripDown: false,
-          btn: {},
-          poke: null,
-          startHand: new THREE.Vector3(),
-          start: {},
-          lastPulse: 0,
-          notch: 0,
-          thrTick: 0,
-          mesh: ac.hands[side],
-          pos: new THREE.Vector3(),
-          tip: new THREE.Vector3(),
-          quat: new THREE.Quaternion(),
-        };
-      });
-      ctrl.addEventListener('disconnected', () => {
-        for (const k of Object.keys(this.hands))
-          if (this.hands[k].ctrl === ctrl) {
-            this.release(this.hands[k]);
-            delete this.hands[k];
-          }
-      });
-    }
+  yokeRoll = 0;
+  yokePitch = 0;
+  flapLever = 0;
+  lights = false;
+  debugText = '';
+  hands: Record<Side, HandState> = { left: new HandState('left'), right: new HandState('right') };
+  private rudder = 0;
+  private keys = new Set<string>();
+  private kb = { roll: 0, pitch: 0, rud: 0 };
+
+  constructor(private o: Options) {
     addEventListener('keydown', (e) => this.key(e, true));
     addEventListener('keyup', (e) => this.key(e, false));
+    addEventListener('blur', () => this.keys.clear());
   }
 
-  // ---------- helpers ----------
-  pulse(h, intensity, ms) {
-    const gp = h?.gp;
-    if (!gp) return;
-    const a = gp.hapticActuators && gp.hapticActuators[0];
+  // ---------- haptics ----------
+  private pulse(h: HandState, strength: number, ms: number) {
+    const gp = h.gp as any;
+    const i = clamp(strength, 0, 1);
     try {
-      if (a && a.pulse) a.pulse(clamp(intensity, 0, 1), ms);
-      else if (gp.vibrationActuator)
-        gp.vibrationActuator.playEffect('dual-rumble', {
-          duration: ms,
-          strongMagnitude: clamp(intensity, 0, 1),
-          weakMagnitude: clamp(intensity, 0, 1),
-        });
-    } catch (e) {
-      /* ignore */
+      const a = gp?.hapticActuators?.[0];
+      if (a?.pulse) a.pulse(i, ms);
+      else gp?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: i, weakMagnitude: i });
+    } catch {
+      /* haptics are optional */
     }
   }
-  pulseAll(i, ms) {
-    for (const k in this.hands) this.pulse(this.hands[k], i, ms);
-  }
-  localOf(obj, out) {
-    _m.multiplyMatrices(this.ac.rig.matrix, obj.matrix);
-    _m.decompose(out, _q, _s);
-    return out;
+  private pulseAll(i: number, ms: number) {
+    for (const s of SIDES) if (this.hands[s].seen) this.pulse(this.hands[s], i, ms);
   }
 
+  // ---------- views ----------
   recenter() {
-    // put the pilot's head at the seat eye-point, facing forward
-    const cam = this.camera;
-    _e.setFromQuaternion(cam.quaternion, 'YXZ');
-    const rig = this.ac.rig;
+    // use the viewer pose: three's camera object can sit on one eye instead of between them
+    const xr = this.o.renderer.xr,
+      rig = this.o.ac.rig,
+      ref = xr.getReferenceSpace(),
+      head = xr.isPresenting && ref ? xr.getFrame()?.getViewerPose(ref) : null;
+    if (head) _m.fromArray(head.transform.matrix);
+    else _m.compose(this.o.camera.position, this.o.camera.quaternion, _s.set(1, 1, 1));
+    _m.decompose(_p, _q, _s);
+    _e.setFromQuaternion(_q, 'YXZ');
     rig.rotation.set(0, -_e.y, 0);
-    _p.copy(cam.position).applyEuler(rig.rotation);
+    _p.applyEuler(rig.rotation);
     rig.position.copy(EYE).sub(_p);
     rig.updateMatrix();
   }
   setChase() {
-    const r = this.ac.rig;
+    const r = this.o.ac.rig;
     r.rotation.set(0, 0, 0);
-    r.position.set(0, 2.4, 13);
+    r.position.set(0, 2.2, 12);
     r.updateMatrix();
   }
   setCockpitDesktop() {
-    const r = this.ac.rig;
+    const r = this.o.ac.rig;
     r.rotation.set(0, 0, 0);
     r.position.copy(EYE);
     r.updateMatrix();
   }
 
-  key(e, down) {
+  private key(e: KeyboardEvent, down: boolean) {
     if (e.repeat && down) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (down) this.keys.add(k);
     else this.keys.delete(k);
     if (!down) return;
-    const c = this.flight.ctl;
+    const c = this.o.flight.ctl;
     if (k === 'f') c.flaps = Math.min(3, c.flaps + 1);
     if (k === 'v') c.flaps = Math.max(0, c.flaps - 1);
-    if (k === 'p') c.park = !c.park;
-    if (k === 'l') this.st.lights = !this.st.lights;
-    if (k === 'r') this.onAction('rwy');
-    if (k === 't') this.onAction('final');
-    if (k === 'c') this.onAction('view');
-    if (k === 'i') this.onAction('start');
-    if (k === 'm') this.onAction('range');
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(k)) e.preventDefault();
+    const act: Record<string, Action> = {
+      p: 'park',
+      l: 'lights',
+      r: 'rwy',
+      t: 'final',
+      c: 'view',
+      i: 'start',
+      m: 'range',
+    };
+    if (act[k]) this.o.onAction(act[k]);
+    if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
   }
 
   // ---------- grabbing ----------
-  gripPoint(id, out, side: any = 'right') {
-    const s = this.st,
-      c = this.flight.ctl;
-    if (id === 'yoke') return yokeGrip(side, s.yokeRoll, s.yokePitch, out);
+  private gripPoint(id: ControlId, out: THREE.Vector3, side: Side) {
+    const c = this.o.flight.ctl;
+    if (id === 'yoke') return yokeGrip(side, this.yokeRoll, this.yokePitch, out);
     if (id === 'throttle') return throttleGrip(c.thr, out);
-    return flapsGrip(s.flapLever, out);
+    if (id === 'mixture') return mixtureGrip(c.mix, out);
+    if (id === 'trim') return trimGrip(out);
+    return flapsGrip(this.flapLever, out);
   }
-  tryGrab(h) {
-    let best = null,
-      bd = 1.2;
-    for (const id of ['yoke', 'throttle', 'flaps']) {
-      if (id === 'yoke' ? this.st.held.yoke.some((o) => o.side === h.side) : this.st.held[id]) continue;
+  private onYoke = () => SIDES.map((s) => this.hands[s]).filter((h) => h.held === 'yoke');
+
+  private tryGrab(h: HandState) {
+    const other = this.hands[h.side === 'left' ? 'right' : 'left'];
+    let best: ControlId | null = null,
+      bd = REACH;
+    for (const id of ['yoke', 'throttle', 'mixture', 'flaps', 'trim'] as ControlId[]) {
+      if (id !== 'yoke' && other.held === id) continue;
       const d = this.gripPoint(id, _p, h.side).distanceTo(h.pos);
       if (d < bd) {
         bd = d;
         best = id;
       }
     }
-    if (!best) {
-      this.pulse(h, 0.08, 20);
-      return;
-    }
-    if (bd > GRAB_REACH) this.pulse(h, 0.2, 25);
+    if (!best) return this.pulse(h, 0.1, 25);
     h.held = best;
-    if (best === 'yoke') this.st.held.yoke.push(h);
-    else this.st.held[best] = h;
-    this.rebase(h);
-    h.thrTick = Math.round(this.flight.ctl.thr * 10);
-    h.notch = Math.round(this.st.flapLever);
-    this.pulse(h, 0.6, 40);
+    h.tick = NaN;
+    for (const x of best === 'yoke' ? this.onYoke() : [h]) this.rebase(x);
+    this.pulse(h, bd < NEAR ? 0.7 : 0.4, 45);
   }
-  // Re-baseline every hand on the yoke so adding / removing the second hand never jumps the controls.
-  rebase(h) {
-    const ref = [h, ...this.st.held.yoke.filter((o) => o !== h)];
-    for (const o of ref) {
-      o.startHand.copy(o.pos);
-      o.startAng = Math.atan2(o.pos.y - YOKE.cy, o.pos.x - YOKE.cx);
-      o.start = { roll: this.st.yokeRoll, pitch: this.st.yokePitch, thr: this.flight.ctl.thr, flap: this.st.flapLever };
-    }
+  /** Take the current control position as the new reference, so changing hands never moves a control. */
+  private rebase(h: HandState) {
+    const c = this.o.flight.ctl,
+      s = h.start;
+    s.pos.copy(h.pos);
+    s.ang = Math.atan2(h.pos.y - YOKE.cy, h.pos.x - YOKE.cx);
+    Object.assign(s, {
+      roll: this.yokeRoll,
+      pitch: this.yokePitch,
+      thr: c.thr,
+      mix: c.mix,
+      flap: this.flapLever,
+      trim: c.trim,
+    });
   }
-  release(h) {
-    if (h.held) {
-      if (h.held === 'yoke') {
-        this.st.held.yoke = this.st.held.yoke.filter((o) => o !== h);
-        h.held = null;
-        for (const o of this.st.held.yoke) this.rebase(o);
-        return;
-      }
-      this.st.held[h.held] = null;
-      if (h.held === 'flaps') this.st.flapLever = Math.round(this.st.flapLever);
-      h.held = null;
-    }
+  private release(h: HandState) {
+    const was = h.held;
+    h.held = null;
+    if (was === 'yoke') this.onYoke().forEach((x) => this.rebase(x));
+    if (was === 'flaps') this.flapLever = Math.round(this.flapLever);
   }
 
   // ---------- per frame ----------
-  update(dt, t, view) {
-    const st = this.st,
-      c = this.flight.ctl,
-      f = this.flight;
-    const vr = this.renderer.xr.isPresenting;
-    this.vrActive = vr;
-    let thumbRud = 0,
-      brakeL = 0,
-      brakeR = 0;
+  private readSources() {
+    const xr = this.o.renderer.xr,
+      session = xr.getSession(),
+      frame = xr.isPresenting ? xr.getFrame() : null,
+      ref = xr.getReferenceSpace();
+    for (const s of SIDES) this.hands[s].seen = false;
+    if (!session || !frame || !ref) return;
+    for (const src of session.inputSources) {
+      if (src.handedness === 'none' || !src.gamepad || src.hand) continue;
+      const h = this.hands[src.handedness];
+      const pose = frame.getPose(src.gripSpace ?? src.targetRaySpace, ref);
+      h.gp = src.gamepad;
+      h.seen = true; // buttons keep working during a short tracking loss
+      if (!pose) continue;
+      _m.fromArray(pose.transform.matrix).premultiply(this.o.ac.rig.matrix).decompose(h.pos, h.quat, _s);
+      h.tip.set(0, -0.1, -0.03).applyQuaternion(h.quat).add(h.pos); // index fingertip
+    }
+  }
 
-    for (const side in this.hands) {
-      const h = this.hands[side];
-      const gp = (h.src && h.src.gamepad) || h.gp;
-      h.gp = gp;
-      if (!gp) continue;
-      this.localOf(h.grip, h.pos);
-      h.quat.copy(_q);
-      this.localOf(h.ctrl, h.tip);
-      const b = gp.buttons,
-        ax = gp.axes;
-      const grip = !!b[1] && (b[1].value > 0.5 || b[1].pressed),
-        trig = b[0] ? b[0].value : 0;
-      const edge = (i) => {
-        const v = !!(b[i] && b[i].pressed);
-        const r = v && !h.btn[i];
+  update(dt: number) {
+    const { flight: f, ac, targets } = this.o,
+      c = f.ctl;
+    let thumbRud = 0,
+      brake = 0;
+    this.readSources();
+
+    for (const side of SIDES) {
+      const h = this.hands[side],
+        mesh = ac.hands[side];
+      mesh.visible = h.seen;
+      if (!h.seen) {
+        if (h.held) this.release(h);
+        h.gripDown = false;
+        continue;
+      }
+      const b = h.gp.buttons,
+        ax = h.gp.axes,
+        grip = (b[1]?.value ?? 0) > (h.gripDown ? 0.3 : 0.5) || !!b[1]?.pressed,
+        trig = b[0]?.value ?? 0;
+      const edge = (i: number) => {
+        const v = !!b[i]?.pressed,
+          r = v && !h.btn[i];
         h.btn[i] = v;
         return r;
       };
       if (grip && !h.gripDown) this.tryGrab(h);
-      if (!grip && h.gripDown) this.release(h);
+      if (!grip && h.gripDown && h.held) this.release(h);
       h.gripDown = grip;
-      const dzs = (v) => (Math.abs(v) < 0.18 ? 0 : (Math.sign(v) * (Math.abs(v) - 0.18)) / 0.82);
-      const sx = dzs(ax[2] || 0),
-        sy = dzs(ax[3] || 0);
-      h.dbg = `${side[0].toUpperCase()} grip ${(b[1] ? b[1].value : -1).toFixed(2)} trg ${trig.toFixed(2)} ${h.held || '-'}`;
-      if (f.crashed && trig > 0.8 && !h.trigDown) this.onAction('rwy');
+      if (f.crashed && trig > 0.8 && !h.trigDown) this.o.onAction('rwy');
       h.trigDown = trig > 0.8;
-      // buttons
-      const a = edge(4),
-        bb = edge(5),
-        sc = edge(3);
-      if (side === 'right') {
-        if (a) {
-          if (f.crashed) this.onAction('rwy');
-          else {
-            c.park = !c.park;
-            this.pulse(h, 0.4, 30);
-          }
+      brake = Math.max(brake, trig > 0.08 ? trig : 0);
+
+      const sx = stick(ax[2]),
+        sy = stick(ax[3]),
+        lower = edge(4),
+        upper = edge(5),
+        click = edge(3);
+      if (lower && f.crashed) this.o.onAction('rwy');
+      else if (side === 'right') {
+        if (lower) {
+          this.o.onAction('park');
+          this.pulse(h, 0.4, 30);
         }
-        if (bb) this.onAction('view');
-        if (sc) this.onAction('start');
-        if (sy !== 0 && h.held !== 'yoke') {
-          c.trim = clamp(c.trim - sy * 0.3 * dt, -1, 1);
-          if (Math.floor(c.trim * 20) !== h.trimTick) {
-            h.trimTick = Math.floor(c.trim * 20);
-            this.pulse(h, 0.25, 15);
-          }
-        }
-        brakeR = trig;
+        if (upper) this.o.onAction('view');
+        if (click) this.o.onAction('start');
+        if (sy && h.held !== 'trim') this.setTrim(h, c.trim - sy * 0.25 * dt);
       } else {
-        if (a) {
-          if (f.crashed) this.onAction('rwy');
-          else {
-            st.lights = !st.lights;
-            this.pulse(h, 0.3, 30);
-          }
+        if (lower) {
+          this.o.onAction('lights');
+          this.pulse(h, 0.3, 30);
         }
-        if (bb) this.onAction('center');
+        if (upper) this.o.onAction('center');
         thumbRud = sx;
-        if (sy !== 0 && h.held !== 'throttle') c.thr = clamp(c.thr - sy * 0.35 * dt, 0, 1);
-        brakeL = trig;
+        if (sy && h.held !== 'throttle') c.thr = clamp(c.thr - sy * 0.35 * dt, 0, 1);
       }
-      // held control
-      if (h.held) {
-        const dz = h.pos.z - h.startHand.z;
-        if (h.held === 'yoke') {
-          const hs = st.held.yoke,
-            n = hs.length;
-          let dRoll = 0,
-            dPitch = 0;
-          for (const o of hs) {
-            let da = Math.atan2(o.pos.y - YOKE.cy, o.pos.x - YOKE.cx) - o.startAng;
-            da = Math.atan2(Math.sin(da), Math.cos(da));
-            dRoll += -da / YOKE.rollMax / n;
-            dPitch += (o.pos.z - o.startHand.z) / YOKE.travel / n;
-          }
-          const r = clamp(h.start.roll + dRoll, -1, 1),
-            p = clamp(h.start.pitch + dPitch, -1, 1);
-          if ((Math.abs(r) >= 1 && Math.abs(st.yokeRoll) < 1) || (Math.abs(p) >= 1 && Math.abs(st.yokePitch) < 1))
-            this.pulse(h, 0.7, 40); // hard stop
-          if (
-            (Math.sign(r) !== Math.sign(st.yokeRoll) && Math.abs(r) < 0.04) ||
-            (Math.sign(p) !== Math.sign(st.yokePitch) && Math.abs(p) < 0.04)
-          )
-            this.pulse(h, 0.18, 12); // centre detent
-          if (hs[0] === h) {
-            st.yokeRoll = r;
-            st.yokePitch = p;
-          } // one writer per frame; both hands average into it
-        } else if (h.held === 'throttle') {
-          c.thr = clamp(h.start.thr + -dz / (THROTTLE.zIdle - THROTTLE.zFull), 0, 1);
-          const k = Math.round(c.thr * 10);
-          if (k !== h.thrTick) {
-            h.thrTick = k;
-            this.pulse(h, k === 0 || k === 10 ? 0.7 : 0.22, 20);
-          }
-        } else {
-          const per = 0.075;
-          const fl = clamp(h.start.flap + -dz / per, 0, 3);
-          const n = Math.round(fl);
-          st.flapLever = n + (fl - n) * 0.35; // magnetic detents
-          if (n !== h.notch) {
-            h.notch = n;
-            c.flaps = n;
-            this.pulse(h, 0.75, 35);
-          }
-        }
-        // continuous mechanical feedback: engine vibration, ground rumble, stall buffet
-        h.lastPulse += dt;
-        if (h.lastPulse > 0.085) {
-          h.lastPulse = 0;
-          const tel = f.tel;
-          let v =
-            (tel.rpm / 2700) * 0.1 +
-            (tel.onGround ? Math.min(1, tel.gs / 50) * 0.22 * (0.6 + Math.random() * 0.4) : 0) +
-            f.shake * (0.35 + Math.random() * 0.4);
-          if (h.held === 'yoke') {
-            const m = Math.max(Math.abs(st.yokeRoll), Math.abs(st.yokePitch));
-            if (m > 0.9) v += 0.25;
-          }
-          if (v > 0.04) this.pulse(h, v, 95);
-        }
-      }
-      // visual hand: real orientation, position snapped to the control being held (hand positioner)
-      const m = h.mesh;
-      m.visible = true;
-      if (h.held) {
-        this.gripPoint(h.held, m.position, side);
-        m.userData.curl(0.95, 0.8);
-      } else {
-        m.position.copy(h.pos);
-        m.userData.curl(grip ? 0.9 : 0.15 + trig * 0.5, 0.1);
-      }
-      m.quaternion.copy(h.quat);
-      // poke buttons
-      let near = null;
-      for (const bt of this.instruments.buttons) if (bt.pos.distanceTo(h.tip) < POKE_R) near = bt;
-      if (near && h.poke !== near) {
-        h.poke = near;
-        near.hot = 0.25;
-        this.pulse(h, 0.5, 30);
-        this.onAction(near.id);
-      } else if (!near && h.poke && h.poke.pos.distanceTo(h.tip) > POKE_R * 1.6) h.poke = null;
+      if (h.held) this.hold(h, dt);
+      this.poseHand(h, mesh, grip, trig);
+      this.pokeTest(h, targets);
     }
-    for (const side of ['left', 'right']) if (!this.hands[side]) this.ac.hands[side].visible = false;
 
-    // desktop / keyboard
+    // keyboard
     const K = this.keys,
-      kb = this.kb;
-    const key = (a, b) => (K.has(a) ? 1 : 0) - (K.has(b) ? 1 : 0);
-    const tgtRoll = key('ArrowRight', 'ArrowLeft'),
-      tgtPitch = key('ArrowDown', 'ArrowUp'),
-      tgtRud = key('d', 'a');
-    const sm = (cur, tgt, r) => cur + clamp(tgt - cur, -r * dt, r * dt);
-    kb.roll = sm(kb.roll, tgtRoll, tgtRoll ? 2.2 : 5);
-    kb.pitch = sm(kb.pitch, tgtPitch, tgtPitch ? 2.0 : 5);
-    kb.rud = sm(kb.rud, tgtRud, tgtRud ? 3 : 6);
-    if (K.has('w')) c.thr = clamp(c.thr + 0.35 * dt, 0, 1);
-    if (K.has('s')) c.thr = clamp(c.thr - 0.35 * dt, 0, 1);
-    if (K.has('[')) c.trim = clamp(c.trim - 0.25 * dt, -1, 1);
-    if (K.has(']')) c.trim = clamp(c.trim + 0.25 * dt, -1, 1);
-    const kbBrake = K.has('b') ? 1 : 0;
+      kb = this.kb,
+      key = (a: string, b: string) => (K.has(a) ? 1 : 0) - (K.has(b) ? 1 : 0),
+      ramp = (cur: number, tgt: number, up: number, back: number) => {
+        const r = (tgt ? up : back) * dt;
+        return cur + clamp(tgt - cur, -r, r);
+      };
+    kb.roll = ramp(kb.roll, key('ArrowRight', 'ArrowLeft'), 2.2, 5);
+    kb.pitch = ramp(kb.pitch, key('ArrowDown', 'ArrowUp'), 1.4, 5);
+    kb.rud = ramp(kb.rud, key('d', 'a'), 3, 6);
+    c.thr = clamp(c.thr + key('w', 's') * 0.35 * dt, 0, 1);
+    c.trim = clamp(c.trim + key(']', '[') * 0.2 * dt, -1, 1);
+    c.mix = clamp(c.mix + key("'", ';') * 0.4 * dt, 0, 1);
+    if (K.has('b')) brake = 1;
 
-    if (!st.held.yoke.length) {
-      // spring-centre when no hand is on the yoke
-      const tr = Math.abs(kb.roll) > 0.001 || Math.abs(kb.pitch) > 0.001;
-      if (tr) {
-        st.yokeRoll = kb.roll;
-        st.yokePitch = kb.pitch;
+    if (!this.onYoke().length) {
+      if (Math.abs(kb.roll) + Math.abs(kb.pitch) > 0.001) {
+        this.yokeRoll = kb.roll;
+        this.yokePitch = kb.pitch * 0.7;
       } else {
-        const k = Math.exp(-9 * dt);
-        st.yokeRoll *= k;
-        st.yokePitch *= k;
-        if (Math.abs(st.yokeRoll) < 0.002) st.yokeRoll = 0;
-        if (Math.abs(st.yokePitch) < 0.002) st.yokePitch = 0;
+        const k = Math.exp(-9 * dt); // air loads centre a released yoke
+        this.yokeRoll = Math.abs(this.yokeRoll) < 0.002 ? 0 : this.yokeRoll * k;
+        this.yokePitch = Math.abs(this.yokePitch) < 0.002 ? 0 : this.yokePitch * k;
       }
     }
-    if (!st.held.flaps) st.flapLever += (c.flaps - st.flapLever) * Math.min(1, dt * 12);
-    st.rudder = Math.abs(kb.rud) > 0.001 ? kb.rud : thumbRud;
+    if (!SIDES.some((s) => this.hands[s].held === 'flaps'))
+      this.flapLever += (c.flaps - this.flapLever) * Math.min(1, dt * 12);
+    this.rudder += ((Math.abs(kb.rud) > 0.001 ? kb.rud : thumbRud) - this.rudder) * Math.min(1, dt * 10);
 
-    // apply to aircraft
-    c.ail = expo(st.yokeRoll);
-    c.elev = expo(st.yokePitch);
-    c.rud = expo(st.rudder, 0.02);
-    const bk = Math.max(brakeL, brakeR, kbBrake);
-    c.brakeL = c.brakeR = bk;
-    if (c.brakeL > 0.05 || c.brakeR > 0.05) c.park = false;
+    c.ail = expo(this.yokeRoll);
+    c.elev = expo(this.yokePitch);
+    c.rud = expo(this.rudder, 0.02);
+    c.brakeL = c.brakeR = brake;
+    if (brake > 0.6) c.park = false;
 
-    this.debugText = ['left', 'right']
-      .map((k) =>
-        this.hands[k] ? this.hands[k].dbg || k[0].toUpperCase() + ' ?' : k[0].toUpperCase() + ' not connected',
-      )
-      .join('   |   ');
-    // one-shot flight events -> haptics
+    this.debugText = SIDES.map((s) => {
+      const h = this.hands[s];
+      return h.seen
+        ? `${s[0].toUpperCase()} grip ${(h.gp.buttons[1]?.value ?? -1).toFixed(2)} trg ${(h.gp.buttons[0]?.value ?? -1).toFixed(2)} ${h.held ?? '-'}`
+        : `${s[0].toUpperCase()} not connected`;
+    }).join('   |   ');
+
     for (const e of f.events) {
-      if (e.type === 'touchdown') this.pulseAll(clamp(-e.vs / 4, 0.25, 1), 160);
-      if (e.type === 'crash') this.pulseAll(1, 700);
+      if (e.type === 'touchdown') this.pulseAll(clamp(-e.vs / 3, 0.25, 1), 160);
+      else this.pulseAll(1, 700);
     }
     f.events.length = 0;
+  }
+
+  private setTrim(h: HandState, v: number) {
+    const c = this.o.flight.ctl;
+    c.trim = clamp(v, -1, 1);
+    const n = Math.floor(c.trim * 25);
+    if (n !== h.tick) {
+      h.tick = n;
+      this.pulse(h, 0.22, 12); // knurled wheel ticking past the finger
+    }
+  }
+
+  private hold(h: HandState, dt: number) {
+    const f = this.o.flight,
+      c = f.ctl,
+      s = h.start,
+      dy = h.pos.y - s.pos.y,
+      dz = h.pos.z - s.pos.z;
+    const plunger = (v0: number) => {
+      const v = clamp(v0 - dz / PLUNGER_HAND, 0, 1),
+        n = Math.round(v * 10);
+      if (n !== h.tick) {
+        if (!Number.isNaN(h.tick)) this.pulse(h, n === 0 || n === 10 ? 0.7 : 0.2, 18);
+        h.tick = n;
+      }
+      return v;
+    };
+    if (h.held === 'yoke') {
+      const hs = this.onYoke();
+      if (hs[0] === h) {
+        // both hands average into one yoke position
+        let roll = 0,
+          pitch = 0;
+        for (const o of hs) {
+          const a = Math.atan2(o.pos.y - YOKE.cy, o.pos.x - YOKE.cx) - o.start.ang;
+          roll += (o.start.roll - Math.atan2(Math.sin(a), Math.cos(a)) / YOKE.rollMax) / hs.length;
+          pitch += (o.start.pitch + (o.pos.z - o.start.pos.z) / YOKE.travel) / hs.length;
+        }
+        const r = clamp(roll, -1, 1),
+          p = clamp(pitch, -1, 1);
+        const stop = (n: number, was: number) => Math.abs(n) >= 1 && Math.abs(was) < 1,
+          centre = (n: number, was: number) => Math.sign(n) !== Math.sign(was) && Math.abs(n) < 0.05;
+        if (stop(r, this.yokeRoll) || stop(p, this.yokePitch)) hs.forEach((o) => this.pulse(o, 0.7, 40));
+        else if (centre(r, this.yokeRoll) || centre(p, this.yokePitch)) hs.forEach((o) => this.pulse(o, 0.16, 12));
+        this.yokeRoll = r;
+        this.yokePitch = p;
+      }
+    } else if (h.held === 'throttle') c.thr = plunger(s.thr);
+    else if (h.held === 'mixture') c.mix = plunger(s.mix);
+    else if (h.held === 'trim') this.setTrim(h, s.trim - dy * 3.2);
+    else if (h.held === 'flaps') {
+      const v = clamp(s.flap - dy / 0.04, 0, 3),
+        n = Math.round(v);
+      this.flapLever = n + (v - n) * 0.35; // detents pull the lever into the notch
+      if (n !== c.flaps) {
+        c.flaps = n;
+        this.pulse(h, 0.8, 35);
+      }
+    }
+    // what the airframe transmits: engine, tyres, stall buffet, aerodynamic load on the yoke
+    h.buzz += dt;
+    if (h.buzz > 0.085) {
+      h.buzz = 0;
+      const t = f.tel;
+      let v = (t.rpm / 2700) * 0.07;
+      if (t.onGround) v += Math.min(1, t.gs / 50) * 0.22 * (0.6 + Math.random() * 0.4);
+      v += f.shake * (0.35 + Math.random() * 0.4);
+      if (h.held === 'yoke')
+        v +=
+          Math.max(0, Math.max(Math.abs(this.yokeRoll), Math.abs(this.yokePitch)) - 0.5) *
+          0.3 *
+          Math.min(1, t.ias / 90);
+      if (v > 0.03) this.pulse(h, v, 95);
+    }
+  }
+
+  /** Hand positioner: a holding hand is locked to its control, a free hand follows the controller. */
+  private poseHand(
+    h: HandState,
+    mesh: THREE.Object3D & { curl(f: number, t?: number): void },
+    grip: boolean,
+    trig: number,
+  ) {
+    if (!h.held) {
+      mesh.position.copy(h.pos);
+      mesh.quaternion.copy(h.quat);
+      mesh.curl(grip ? 1 : 0.2 + trig * 0.3, grip ? 0.8 : 0.1);
+      return;
+    }
+    this.gripPoint(h.held, mesh.position, h.side);
+    if (h.held === 'yoke') {
+      mesh.quaternion.setFromAxisAngle(_s.set(0, 0, 1), -this.yokeRoll * YOKE.rollMax).multiply(HORN_POSE);
+      mesh.quaternion.slerp(h.quat, 0.15);
+      mesh.curl(1, 0.9);
+    } else {
+      mesh.quaternion.copy(h.quat);
+      mesh.curl(0.8, 0.7);
+    }
+  }
+
+  private pokeTest(h: HandState, targets: PokeTarget[]) {
+    if (h.held) return;
+    if (h.poke) {
+      if (h.poke.pos.distanceTo(h.tip) > h.poke.r * 1.5) h.poke = null;
+      return;
+    }
+    let best: PokeTarget | null = null,
+      bd = Infinity;
+    for (const t of targets) {
+      const d = t.pos.distanceTo(h.tip);
+      if (d < t.r && d / t.r < bd) {
+        bd = d / t.r;
+        best = t;
+      }
+    }
+    if (best) {
+      h.poke = best;
+      best.hot = 0.25;
+      this.pulse(h, 0.5, 30);
+      this.o.onAction(best.id);
+    }
   }
 }
