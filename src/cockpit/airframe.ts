@@ -105,6 +105,15 @@ const WINDOW_GLSL = /* glsl */ `
     float rear = min(max(re.x, max(re.y, re.z)), 0.0) + length(max(re, 0.0)) - 0.06;
     return min(side, min(front, rear));
   }
+  // the wing carries through above the cabin; this removes the part that would hang below the headliner
+  bool insideCabin(vec3 p) {
+    if (p.z < -0.88 || p.z > 1.4) return false;
+    float top = p.z < -0.36 ? mix(0.215, 0.655, (p.z + 0.88) / 0.52) : mix(0.655, 0.695, clamp((p.z + 0.36) / 0.2, 0.0, 1.0));
+    float cy = (top - 0.765) * 0.5, s = (p.y - cy) / ((top + 0.765) * 0.5 - 0.012);
+    if (s <= 0.0 || s >= 1.0) return false;
+    float e = pow(s, 4.8);
+    return abs(p.x) < pow(1.0 - e, 1.0 / 4.8) * 0.535 * (1.0 - 0.1 * sqrt(e));
+  }
   float line1(float d, float w) { return 1.0 - smoothstep(w, w + max(fwidth(d), 0.0006), abs(d)); }
 `;
 
@@ -505,7 +514,9 @@ export function buildAirframe(linerMap: THREE.Texture, linerNormal: THREE.Textur
     const step = add(new THREE.BoxGeometry(0.12, 0.015, 0.09), dark);
     step.position.set(s * 0.72, -0.78, wheel.z - 0.03);
   }
-  add(mergeGeometries(fixed), white);
+  const wingSkin = white.clone();
+  wingSkin.side = THREE.DoubleSide; // the cut-out above the windshield looks into the wing
+  add(mergeGeometries(fixed), shellMaterial(wingSkin, 'wing', 'if (abs(vB.x) < 0.002 || insideCabin(vB)) discard;'));
   // nose gear
   const nw = new THREE.Vector3(...fromStation(-6.8, 0, -19.5)).add(new THREE.Vector3(0, 0.19, 0));
   add(new THREE.CylinderGeometry(0.03, 0.03, 0.62, 12), metal).position.set(0, nw.y + 0.36, nw.z + 0.02);

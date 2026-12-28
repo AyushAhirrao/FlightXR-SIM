@@ -50,4 +50,7 @@ window height, dark floor). `material.envMapIntensity` only works on a material'
 ## Performance
 
 Static parts merge per material (`userData.dyn` marks moving nodes). At most one display canvas uploads per frame.
-Standalone headsets get half-size distant textures, a 1024 shadow map and shadows every third frame (`LOW_MEMORY`).
+Standalone headsets get half-size distant textures, and 1024 shadow maps (`LOW_MEMORY`).
+
+Sun shadows use two maps (`world/shadows.ts`): a tight one for the cabin and a wide one for the aircraft's shadow on the
+ground. Both are fixed to the aircraft, so on frames where a headset skips redrawing them they still move with it.

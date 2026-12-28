@@ -86,6 +86,7 @@ try {
     });
   const Y = { cx: -0.2295, cy: -0.0788, z: -0.475 };
 
+  let s0;
   // each hand alone, on each control
   for (const side of ['left', 'right']) {
     const sx = side === 'left' ? -1 : 1;
@@ -135,6 +136,80 @@ try {
     assert.equal((await state()).flaps, 0);
     console.log('ok', side, 'flaps');
   }
+
+  // mixture: stops at the lock, passes it with the trigger, engine dies and START brings it back
+  const M = [0.072, 0.215 - (516 - 120) * 0.00102, -0.72];
+  await place('right', M);
+  await wait();
+  await press('right', 'squeeze', 1);
+  await wait();
+  await place('right', [M[0], M[1], M[2] + 0.2]);
+  await wait();
+  s0 = await state();
+  assert.equal(s0.R, 'mixture');
+  assert.ok(Math.abs(s0.mix - 0.5) < 0.01, `mixture lock, got ${s0.mix}`);
+  await press('right', 'trigger', 1);
+  await wait();
+  s0 = await state();
+  assert.ok(s0.mix < 0.05 && s0.brakeL === 0, 'trigger releases the lock without braking');
+  await press('right', 'trigger', 0);
+  await press('right', 'squeeze', 0);
+  await wait(3000);
+  const running = () => page.evaluate(() => window.__sim.flight.running);
+  assert.equal(await running(), false, 'idle cut-off stops the engine');
+
+  // panel: X opens it, a fingertip presses START ENGINE once
+  await press('left', 'x-button', 1);
+  await wait();
+  await press('left', 'x-button', 0);
+  assert.ok(await page.evaluate(() => window.__sim.menu.open), 'X opens the panel');
+  /** move the right fingertip to a panel point (metres from its centre, z towards the pilot) */
+  const finger = async (x, y, z) => {
+    await page.evaluate(
+      ([x, y, z]) => {
+        const s = window.__sim,
+          d = s.camera.position.clone().set(x, y, z).applyMatrix4(s.menu.root.matrix).sub(s.input.hands.right.tip),
+          k = d.length();
+        d.transformDirection(s.ac.rig.matrix.clone().invert()).multiplyScalar(k);
+        const c = window.xr.controllers.right.position;
+        c.set(c.x + d.x, c.y + d.y, c.z + d.z);
+      },
+      [x, y, z],
+    );
+    await wait(150);
+  };
+  const row = (i) => 0.27 * (768 / 832) * (0.5 - (238 + 132.5 * (i + 0.5)) / 768);
+  await finger(-0.067, row(1), 0.05);
+  await finger(-0.067, row(1), -0.01);
+  await wait(3500);
+  assert.equal(await running(), true, 'START ENGINE by fingertip');
+  assert.ok((await state()).mix > 0.85, 'START sets the mixture rich');
+  // pointing: aim the ray at PARK BRAKE and pull the trigger
+  const park0 = (await state()).park;
+  await page.evaluate((y) => {
+    const s = window.__sim,
+      V = s.camera.position,
+      o = V.clone().set(0.067, y, 0.3).applyMatrix4(s.menu.root.matrix),
+      d = V.clone().set(0, 0, -1).transformDirection(s.menu.root.matrix);
+    const q = s.camera.quaternion.clone().setFromUnitVectors(V.clone().set(0, 0, -1), d);
+    const v = o.applyMatrix4(s.ac.rig.matrix.clone().invert());
+    window.xr.controllers.right.position.set(v.x, v.y + window.__head, v.z);
+    window.xr.controllers.right.quaternion.set(q.x, q.y, q.z, q.w);
+  }, row(1));
+  await wait();
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-menu.') });
+  await press('right', 'trigger', 1);
+  await wait();
+  s0 = await state();
+  assert.equal(s0.park, !park0, 'pointing + trigger presses a button');
+  assert.equal(s0.brakeL, 0, 'and does not brake');
+  await press('right', 'trigger', 0);
+  await page.evaluate(() => {
+    window.xr.controllers.right.quaternion.set(0, 0, 0, 1);
+    window.__sim.input.act('menu');
+  });
+  await wait(600);
+  console.log('ok mixture lock, engine restart, panel by finger and pointer');
 
   // both hands on the wheel: turn right
   await place('left', [Y.cx - 0.137, Y.cy + 0.045, Y.z]);

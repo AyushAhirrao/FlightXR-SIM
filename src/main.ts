@@ -2,16 +2,19 @@ import * as THREE from 'three';
 import { Sound } from './audio/sound';
 import { buildAircraft } from './cockpit/aircraft';
 import { buildInstruments } from './cockpit/instruments';
+import { Menu } from './cockpit/menu';
 import { mergeStatic, staticCopy } from './cockpit/merge';
 import { Input } from './input/input';
 import { Flight } from './sim/flight';
-import { LOW_MEMORY, onProgress } from './world/assets';
+import { onProgress } from './world/assets';
 import { buildWorld, heightAt, isPaved } from './world/world';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const msgEl = $('msg'),
   ui = $('ui'),
   bar = $('bar'),
+  load = $('load'),
+  stage = $('stage'),
   btnVR = $<HTMLButtonElement>('btnVR'),
   btnDesktop = $<HTMLButtonElement>('btnDesktop');
 const DEBUG = new URLSearchParams(location.search).has('debug');
@@ -65,20 +68,35 @@ function headText(w: number, h: number, y: number) {
     tex.needsUpdate = true;
   };
 }
-const headMsg = headText(0.8, 0.12, -0.02),
+const headMsg = headText(0.88, 0.132, -0.02),
   headDbg = headText(0.7, 0.06, -0.3);
 let msgT = 0;
 function banner(text: string, color = '#fff', secs = 4) {
   msgEl.textContent = text;
   msgEl.style.color = color;
   msgEl.style.opacity = '1';
-  headMsg(text, color);
+  headMsg(renderer.xr.isPresenting ? text : '', color);
   msgT = secs;
 }
 
 async function boot() {
-  onProgress((f) => (bar.style.width = `${Math.round(f * 100)}%`));
+  const progress = (f: number, text: string) => {
+    bar.style.transform = `scaleX(${f})`;
+    stage.textContent = text;
+  };
+  /** let the browser paint between two blocking steps */
+  const step = (f: number, text: string) => {
+    progress(f, text);
+    return new Promise((r) => setTimeout(r, 40));
+  };
+  onProgress((n, total) =>
+    progress(
+      (0.88 * n) / total,
+      `Loading ${Math.floor((100 * n) / total)}% · ${(n / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB`,
+    ),
+  );
   const [world, ac] = await Promise.all([buildWorld(scene, renderer), buildAircraft()]);
+  await step(0.9, 'Building cockpit');
   scene.add(ac.root);
   ac.rig.add(camera);
   // material.envMapIntensity only applies to a material's own envMap, not to scene.environment
@@ -88,7 +106,7 @@ async function boot() {
   });
   const flight = new Flight(heightAt, isPaved);
   flight.turbulence = 1;
-  const instruments = buildInstruments(ac.cabin.root, ac.materials, ac.cabin.tablet, ac.cabin.targets);
+  const instruments = buildInstruments(ac.cabin.root, ac.materials, ac.cabin.targets);
   const useCabinLight = (o: THREE.Object3D) => {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
     if (m?.isMeshStandardMaterial) m.envMap = world.cabinEnv;
@@ -98,6 +116,8 @@ async function boot() {
   const parked = parkAircraft(ac.ext);
   mergeStatic(ac.ext);
   mergeStatic(ac.cabin.root);
+  const menu = new Menu(ac.cabin.root);
+  await step(0.95, 'Preparing graphics');
   const sound = new Sound();
   const S = { view: 'cockpit', radarRange: 8, time: 0, recenterIn: 0, yaw: 0, pitch: -0.12, frozen: false };
 
@@ -108,6 +128,7 @@ async function boot() {
     ac,
     flight,
     targets: instruments.targets,
+    menu,
     onAction: (id) => {
       const now = performance.now();
       if (now - (last[id] ?? -1e9) < 350) return;
@@ -115,15 +136,15 @@ async function boot() {
       if (id === 'rwy' || id === 'final') {
         flight.reset(id === 'rwy' ? 'runway' : 'final');
         input.lights = id === 'final';
+        menu.toggle(false);
         banner(id === 'rwy' ? 'Runway 07' : 'ILS 07 · 4 miles', '#cfe3ff', 2.5);
       } else if (id === 'view') {
         S.view = S.view === 'cockpit' ? 'chase' : 'cockpit';
         applyView();
       } else if (id === 'center') applyView();
-      else if (id === 'start') {
-        if (!flight.running) flight.ctl.mix = Math.max(flight.ctl.mix, 0.9);
-        flight.start();
-      } else if (id === 'park') flight.ctl.park = !flight.ctl.park;
+      else if (id === 'menu') menu.toggle();
+      else if (id === 'start') flight.start();
+      else if (id === 'park') flight.ctl.park = !flight.ctl.park;
       else if (id === 'lights') input.lights = !input.lights;
       else if (id === 'range') S.radarRange = { 4: 8, 8: 20, 20: 4 }[S.radarRange];
     },
@@ -136,10 +157,29 @@ async function boot() {
   applyView();
 
   let drag = false;
-  renderer.domElement.addEventListener('pointerdown', () => (drag = true));
+  const caster = new THREE.Raycaster(),
+    toCabin = new THREE.Matrix4();
+  const mouse = (e: PointerEvent, click: boolean) => {
+    caster.setFromCamera(
+      new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2),
+      camera,
+    );
+    toCabin.copy(ac.cabin.root.matrixWorld).invert();
+    const r = menu.ray(
+      'mouse',
+      caster.ray.origin.applyMatrix4(toCabin),
+      caster.ray.direction.transformDirection(toCabin),
+      click,
+    );
+    renderer.domElement.style.cursor = r.over ? 'pointer' : '';
+    if (r.pressed) input.act(r.pressed);
+    return r.over;
+  };
+  renderer.domElement.addEventListener('pointerdown', (e) => (drag = !mouse(e, true)));
   addEventListener('pointerup', () => (drag = false));
   addEventListener('pointermove', (e) => {
-    if (!drag || renderer.xr.isPresenting) return;
+    if (renderer.xr.isPresenting) return;
+    if (!drag) return void (menu.open && mouse(e, false));
     S.yaw -= e.movementX * 0.0035;
     S.pitch = THREE.MathUtils.clamp(S.pitch - e.movementY * 0.0035, -1.3, 1.3);
   });
@@ -149,14 +189,12 @@ async function boot() {
     renderer.setSize(innerWidth, innerHeight);
   });
 
-  btnDesktop.disabled = false;
   btnDesktop.onclick = () => {
     sound.start();
     ui.style.display = 'none';
   };
   const vr = navigator.xr && (await navigator.xr.isSessionSupported('immersive-vr').catch(() => false));
   if (vr) {
-    btnVR.disabled = false;
     btnVR.onclick = async () => {
       try {
         const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
@@ -175,13 +213,19 @@ async function boot() {
       }
     };
   } else btnVR.textContent = 'No headset';
-  bar.parentElement.style.visibility = 'hidden';
+  // buttons appear once a few frames are on screen, so entering never stalls on shader compilation
+  const ready = () => {
+    load.remove();
+    $('btns').hidden = false;
+    btnDesktop.disabled = false;
+    btnVR.disabled = !vr;
+  };
 
   const clock = new THREE.Timer(),
     hud = $('hud');
   let dbgT = 0,
     frame = 0;
-  if (LOW_MEMORY) renderer.shadowMap.autoUpdate = false;
+  let sticky = '';
   renderer.setAnimationLoop((now) => {
     clock.update(now);
     const dt = THREE.MathUtils.clamp(clock.getDelta(), 0, 0.05),
@@ -193,7 +237,10 @@ async function boot() {
       if (e.type === 'touchdown') {
         const fpm = Math.round(-e.vs * 196.85);
         banner(`${fpm} fpm`, fpm < 200 ? '#9f9' : fpm < 450 ? '#fd0' : '#f84', 3);
-      } else banner(`${e.reason}  ·  A / X / R to restart`, '#ff7b6b', 1e9);
+      } else {
+        msgT = 0;
+        menu.toggle(true);
+      }
     }
     input.update(dt);
     ac.root.position.copy(flight.pos);
@@ -201,8 +248,7 @@ async function boot() {
     ac.animate(flight, input, S.time, dt);
     world.update(flight, S.time);
     for (const p of parked) p.visible = p.position.distanceToSquared(flight.pos) < 1.4e6;
-    // standalone headsets refresh the shadow map every third frame
-    if (LOW_MEMORY) renderer.shadowMap.needsUpdate = ++frame % 3 === 0;
+    menu.update({ t, running: flight.running, park: flight.ctl.park, lights: input.lights }, dt);
     instruments.update(
       t,
       {
@@ -230,14 +276,30 @@ async function boot() {
       else camera.position.set(0, 0, 0);
       hud.textContent = `${t.ias.toFixed(0)} kt   ${t.altFt.toFixed(0)} ft   ${t.vsFpm.toFixed(0)} fpm   ${(t.power * 100).toFixed(0)}%   flaps ${t.flapDeg.toFixed(0)}°${flight.ctl.park ? '   PARK BRAKE (P)' : ''}`;
     }
-    if (msgT > 0 && (msgT -= dt) <= 0) {
-      msgEl.style.opacity = '0';
-      headMsg('');
+    // messages that stay until the situation is resolved
+    const want = flight.crashed
+      ? `${flight.crashReason}  ·  ${xr ? 'A' : 'R'} to restart`
+      : flight.starting > 0
+        ? 'Starting…'
+        : !flight.running
+          ? flight.fuel > 0
+            ? `ENGINE OFF  ·  ${xr ? 'X, then START ENGINE' : 'press I'}`
+            : 'OUT OF FUEL'
+          : '';
+    if (msgT > 0) msgT -= dt;
+    if (msgT <= 0 && (want !== sticky || msgT > -1)) {
+      msgT = -1;
+      sticky = want;
+      if (want) banner(want, flight.crashed ? '#ff7b6b' : '#ffb95e', -1);
+      else {
+        msgEl.style.opacity = '0';
+        headMsg('');
+      }
     }
-    if (msgT > 1e6 && !flight.crashed) msgT = 0.01;
     renderer.render(scene, camera);
+    if (frame < 4 && ++frame === 4) ready();
   });
-  (window as any).__sim = { S, flight, input, instruments, ac, scene, camera, renderer, world };
+  (window as any).__sim = { S, flight, input, instruments, ac, scene, camera, renderer, world, menu };
 }
 
 /** A few parked aircraft on the ramp, reusing the exterior model. */
