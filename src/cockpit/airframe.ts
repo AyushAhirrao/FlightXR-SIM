@@ -516,7 +516,7 @@ export function buildAirframe(linerMap: THREE.Texture, linerNormal: THREE.Textur
   }
   const wingSkin = white.clone();
   wingSkin.side = THREE.DoubleSide; // the cut-out above the windshield looks into the wing
-  add(mergeGeometries(fixed), shellMaterial(wingSkin, 'wing', 'if (abs(vB.x) < 0.002 || insideCabin(vB)) discard;'));
+  add(mergeGeometries(fixed), shellMaterial(wingSkin, 'wing', 'if (abs(vB.x) < 0.00005 || insideCabin(vB)) discard;'));
   // nose gear
   const nw = new THREE.Vector3(...fromStation(-6.8, 0, -19.5)).add(new THREE.Vector3(0, 0.19, 0));
   add(new THREE.CylinderGeometry(0.03, 0.03, 0.62, 12), metal).position.set(0, nw.y + 0.36, nw.z + 0.02);
