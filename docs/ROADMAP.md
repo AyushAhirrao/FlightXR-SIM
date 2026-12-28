@@ -7,7 +7,8 @@
 - [x] Real terrain, imagery and buildings for one airport (KSBA)
 - [x] Flight model validated against the 172S handbook
 - [ ] Measure and tune frame rate on Quest 2 / 3
-- [ ] Compressed (KTX2) ground textures
+- [x] Compressed (KTX2) ground textures
+- [x] Streamed terrain tiles
 - [ ] Recorded engine sound
 - [ ] Turn on TypeScript `strict`; (only `Sound` still has an index signature)
 - [ ] Hand-tracking support (pinch to grab)

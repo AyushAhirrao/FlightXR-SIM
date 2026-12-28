@@ -709,7 +709,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
   const unit = (x0: number, y0: number, x1: number, y1: number) => {
     const w = (x1 - x0) * PX,
       h = (y1 - y0) * PX,
-      m = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.012, 3, 0.002), M.black);
+      m = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.012, 1, 0.002), M.black);
     m.position.set(px((x0 + x1) / 2), py((y0 + y1) / 2), PANEL_Z + 0.005);
     m.castShadow = m.receiveShadow = true;
     root.add(m);
@@ -726,7 +726,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       root.add(m);
     }
   };
-  const keyGeo = new RoundedBoxGeometry(0.0085, 0.0042, 0.003, 2, 0.001),
+  const keyGeo = new RoundedBoxGeometry(0.0085, 0.0042, 0.003, 1, 0.001),
     keyMat = M.plastic(0x2b2c2e, 0.5);
   const keys = (xs: number[], y: number, z: number, s = 1) => {
     for (const x of xs) {

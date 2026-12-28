@@ -7,6 +7,7 @@ import { buildJetframe } from './jetframe';
 import { buildJetpit } from './jetpit';
 import { gearGrip, JET, JET_EYE, jetThrottleGrip } from './layout';
 import type { CabinMaterials } from './materials';
+import { casts } from './merge';
 
 export function buildJet(shared: CabinMaterials, hands: Aircraft['hands']) {
   // own copies: this cockpit sits under open sky and uses the outside light
@@ -34,7 +35,8 @@ export function buildJet(shared: CabinMaterials, hands: Aircraft['hands']) {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
     const mat = m.material as THREE.Material;
-    m.receiveShadow = m.castShadow = !mat.transparent;
+    m.receiveShadow = !mat.transparent;
+    m.castShadow = !mat.transparent && casts(m);
   });
   // the skin's shadow pass ignores the cockpit opening, so simple solids under the canopy line cast its shadow
   ext.getObjectByName('skin').castShadow = false;
@@ -56,8 +58,10 @@ export function buildJet(shared: CabinMaterials, hands: Aircraft['hands']) {
       c = f.ctl,
       e = f.eff;
     void dt;
-    cabin.stick.rotation.set(p.yokePitch * JET.stickTilt, 0, -p.yokeRoll * JET.stickTilt);
+    cabin.sides.scale.x = JET.side;
+    cabin.stick.rotation.set(p.yokePitch * JET.stickTilt, 0, -p.yokeRoll * JET.stickTilt * JET.side);
     cabin.throttle.position.copy(jetThrottleGrip(c.thr, v)).sub(JET_EYE);
+    cabin.throttle.position.x *= JET.side;
     cabin.gear.position.copy(gearGrip(p.gearLever, v)).sub(JET_EYE);
     cabin.gear.position.z -= 0.03;
 

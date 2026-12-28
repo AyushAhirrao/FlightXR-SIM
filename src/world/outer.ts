@@ -1,0 +1,267 @@
+// Terrain beyond the detailed 16 km square: 5 km tiles, 64 m elevation grid. Each tile draws with fewer triangles the
+// further away it is, and 5 m aerial photos are streamed in around the aircraft and dropped again behind it.
+import * as THREE from 'three';
+import { compressed, LOW_MEMORY } from './assets';
+import type { Level, TileUniforms } from './terrain';
+import { terrainMaterial } from './terrain';
+
+export interface TileIndex {
+  n: number;
+  size: number;
+  grid: number;
+  tiles: [number, number][];
+}
+
+/** Heights are stored as zigzag row differences in 0.25 m steps: all high bytes, then all low bytes, deflated. */
+export async function decodeHeights(z: ArrayBuffer, n: number) {
+  const raw = new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate')));
+  const d = new Uint8Array(await raw.arrayBuffer()),
+    h = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) {
+    let v = 0;
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i,
+        q = (d[k] << 8) | d[k + n * n];
+      v += (q >>> 1) ^ -(q & 1);
+      h[k] = v / 4;
+    }
+  }
+  return h;
+}
+
+const STEPS = [1, 2, 4, 8];
+/** distances at which a tile drops to the next coarser grid */
+const LOD = LOW_MEMORY ? [2500, 7000, 15000] : [4500, 11000, 22000];
+const RADIUS = LOW_MEMORY ? 5500 : 8000;
+const MAX_TILES = LOW_MEMORY ? 14 : 28;
+const PARALLEL = 2;
+
+interface Tile {
+  i: number;
+  j: number;
+  x: number;
+  z: number;
+  mesh: THREE.Mesh;
+  lods: THREE.BufferAttribute[];
+  photo: boolean;
+  slot: Slot | null;
+  dist: number;
+}
+interface Slot {
+  mat: THREE.Material;
+  u: TileUniforms;
+  tile: Tile | null;
+  loading: boolean;
+}
+
+export class OuterTerrain {
+  private tiles: Tile[] = [];
+  private slots: Slot[] = [];
+  private base: THREE.Material;
+  private busy = 0;
+  private failed = new Set<Tile>();
+  private frame = 0;
+  private last = performance.now();
+
+  constructor(
+    scene: THREE.Scene,
+    private renderer: THREE.WebGLRenderer,
+    level: Level,
+    private index: TileIndex,
+    map: THREE.Texture,
+    water: THREE.Texture,
+    /** half size of the square covered by the detailed terrain */
+    private hole: number,
+  ) {
+    const span = index.n * index.size;
+    const sea = { map: water, span };
+    this.base = terrainMaterial(map, sea, 0, undefined, span);
+    for (let k = 0; k < MAX_TILES; k++) {
+      const u: TileUniforms = {
+        uTile: { value: map },
+        uRect: { value: new THREE.Vector3(0, 0, index.size) },
+        uFade: { value: 0 },
+      };
+      this.slots.push({
+        mat: terrainMaterial(map, sea, 1, new THREE.Vector2(0.0004, 0.0004), span, u),
+        u,
+        tile: null,
+        loading: false,
+      });
+    }
+    this.build(scene, level);
+  }
+
+  private build(scene: THREE.Scene, l: Level) {
+    const { n, size, tiles } = this.index,
+      q = (l.n - 1) / n, // cells per tile side
+      s = l.size / (l.n - 1),
+      w = q + 1,
+      has = new Set(tiles.map(([i, j]) => `${i}_${j}`)),
+      shared = new Map<string, THREE.BufferAttribute[]>();
+    const H = (i: number, j: number) =>
+      l.h[Math.min(l.n - 1, Math.max(0, j)) * l.n + Math.min(l.n - 1, Math.max(0, i))];
+    // edge vertices in order, for the skirt that hides cracks between different grid spacings
+    const rim: number[] = [];
+    for (let i = 0; i < q; i++) rim.push(i);
+    for (let j = 0; j < q; j++) rim.push(j * w + q);
+    for (let i = q; i > 0; i--) rim.push(q * w + i);
+    for (let j = q; j > 0; j--) rim.push(j * w);
+
+    for (let tj = 0; tj < n; tj++)
+      for (let ti = 0; ti < n; ti++) {
+        const x0 = ti * size - l.size / 2,
+          z0 = tj * size - l.size / 2,
+          i0 = ti * q,
+          j0 = tj * q;
+        const covered = (i: number, j: number, step: number) =>
+          Math.abs(x0 + (i + step / 2) * s) < this.hole && Math.abs(z0 + (j + step / 2) * s) < this.hole;
+        const touches = x0 < this.hole && x0 + size > -this.hole && z0 < this.hole && z0 + size > -this.hole;
+        const P = new Float32Array((w * w + rim.length) * 3),
+          N = new Int8Array((w * w + rim.length) * 4);
+        let flat = true;
+        const put = (k: number, i: number, j: number, drop: number) => {
+          const y = H(i0 + i, j0 + j);
+          if (y !== 0) flat = false;
+          P[k * 3] = x0 + i * s;
+          P[k * 3 + 1] = y - drop;
+          P[k * 3 + 2] = z0 + j * s;
+          const nx = H(i0 + i - 1, j0 + j) - H(i0 + i + 1, j0 + j),
+            nz = H(i0 + i, j0 + j - 1) - H(i0 + i, j0 + j + 1),
+            f = 127 / Math.hypot(nx, 2 * s, nz);
+          N[k * 4] = nx * f;
+          N[k * 4 + 1] = 2 * s * f;
+          N[k * 4 + 2] = nz * f;
+        };
+        for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) put(j * w + i, i, j, 0);
+        rim.forEach((v, k) => put(w * w + k, v % w, Math.floor(v / w), 90));
+        const make = () =>
+          STEPS.map((st) => {
+            const I: number[] = [];
+            for (let j = 0; j < q; j += st)
+              for (let i = 0; i < q; i += st) {
+                if (touches && covered(i, j, st)) continue;
+                const a = j * w + i,
+                  b = a + st,
+                  c = a + st * w,
+                  d = c + st;
+                I.push(a, c, b, b, c, d);
+              }
+            for (let k = 0; k < rim.length; k += st) {
+              const m = (k + st) % rim.length,
+                a = rim[k],
+                b = rim[m];
+              if (touches) {
+                const i = Math.min(a % w, b % w, q - 1),
+                  j = Math.min(Math.floor(a / w), Math.floor(b / w), q - 1);
+                if (covered(i, j, 1)) continue;
+              }
+              I.push(a, b, w * w + k, b, w * w + m, w * w + k);
+            }
+            return new THREE.BufferAttribute(new Uint16Array(I), 1);
+          });
+        let lods: THREE.BufferAttribute[];
+        if (touches) lods = make();
+        else {
+          if (!shared.has('full')) shared.set('full', make());
+          lods = shared.get('full');
+        }
+        if (lods.every((x) => x.count === 0)) continue;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(N, 4, true));
+        g.setIndex(lods[3]);
+        g.computeBoundingSphere();
+        const mesh = new THREE.Mesh(g, this.base);
+        mesh.matrixAutoUpdate = false;
+        // open sea is flat: the coarsest grid is exact
+        const sea = flat && !touches;
+        scene.add(mesh);
+        this.tiles.push({
+          i: ti,
+          j: tj,
+          x: x0,
+          z: z0,
+          mesh,
+          lods: sea ? [lods[3], lods[3], lods[3], lods[3]] : lods,
+          photo: has.has(`${ti}_${tj}`),
+          slot: null,
+          dist: 1e9,
+        });
+      }
+  }
+
+  private distance(t: Tile, x: number, z: number) {
+    const s = this.index.size;
+    return Math.hypot(Math.max(t.x - x, 0, x - t.x - s), Math.max(t.z - z, 0, z - t.z - s));
+  }
+
+  update(pos: THREE.Vector3, vel: THREE.Vector3) {
+    const now = performance.now(),
+      dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    for (const s of this.slots)
+      if (s.tile && !s.loading && s.u.uFade.value < 1) s.u.uFade.value = Math.min(1, s.u.uFade.value + dt * 1.4);
+    if (this.frame++ % 6) return;
+
+    // look ahead: a fast jet needs the tile it will reach in a few seconds
+    const ax = pos.x + vel.x * 5,
+      az = pos.z + vel.z * 5;
+    for (const t of this.tiles) {
+      const d = Math.hypot(this.distance(t, pos.x, pos.z), pos.y * 0.7),
+        k = d < LOD[0] ? 0 : d < LOD[1] ? 1 : d < LOD[2] ? 2 : 3;
+      if (t.mesh.geometry.index !== t.lods[k]) t.mesh.geometry.setIndex(t.lods[k]);
+      t.dist = Math.min(this.distance(t, pos.x, pos.z), this.distance(t, ax, az) + 1);
+    }
+    for (const s of this.slots) if (s.tile && !s.loading && s.tile.dist > RADIUS * 1.35) this.drop(s);
+    while (this.busy < PARALLEL) {
+      const next = this.tiles
+        .filter((t) => t.photo && !t.slot && !this.failed.has(t) && t.dist < RADIUS)
+        .sort((a, b) => a.dist - b.dist)[0];
+      if (!next) break;
+      let slot = this.slots.find((s) => !s.tile);
+      if (!slot) {
+        // full: replace the farthest one, if the new tile is clearly closer
+        const worst = this.slots.filter((s) => !s.loading).sort((a, b) => b.tile.dist - a.tile.dist)[0];
+        if (!worst || worst.tile.dist < next.dist + 500) break;
+        this.drop(worst);
+        slot = worst;
+      }
+      void this.load(next, slot);
+    }
+  }
+
+  private drop(s: Slot) {
+    s.tile.mesh.material = this.base;
+    s.tile.slot = null;
+    s.tile = null;
+    s.u.uTile.value.dispose();
+  }
+
+  private async load(t: Tile, s: Slot) {
+    this.busy++;
+    s.loading = true;
+    s.tile = t;
+    t.slot = s;
+    try {
+      const tex = await compressed(`scenery/ksba/tiles/${t.i}_${t.j}.ktx2`, { aniso: 8, count: false });
+      this.renderer.initTexture(tex);
+      s.u.uTile.value = tex;
+      s.u.uRect.value.set(t.x, t.z, this.index.size);
+      s.u.uFade.value = 0;
+      t.mesh.material = s.mat;
+    } catch (e) {
+      // offline or missing: the base map stays
+      console.warn('terrain tile', t.i, t.j, (e as Error).message);
+      this.failed.add(t);
+      s.tile = null;
+      t.slot = null;
+    }
+    s.loading = false;
+    this.busy--;
+  }
+
+  get stats() {
+    return { loaded: this.slots.filter((s) => s.tile && !s.loading).length, busy: this.busy, tiles: this.tiles.length };
+  }
+}

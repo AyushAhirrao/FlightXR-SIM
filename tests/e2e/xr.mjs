@@ -178,7 +178,7 @@ try {
     );
     await wait(150);
   };
-  const row = (i) => 0.27 * (900 / 832) * (0.5 - (238 + 132.4 * (i + 0.5)) / 900);
+  const row = (i) => 0.27 * (1032 / 832) * (0.5 - (238 + 132.33 * (i + 0.5)) / 1032);
   await finger(-0.067, row(1), 0.05);
   await finger(-0.067, row(1), -0.01);
   await wait(3500);
@@ -373,6 +373,29 @@ try {
   j = await jet();
   assert.ok(!j.down && !j.crashed, 'handle up raises it');
   console.log('ok F-22 gear handle');
+  // swapped: stick on the left console, thumbsticks still work the throttle
+  await page.evaluate(() => {
+    window.__sim.input.act('side');
+    window.__sim.flight.ctl.thr = 0.5;
+  });
+  await place('left', rel(-0.315, -0.425, -0.31));
+  await wait(500);
+  await press('left', 'squeeze', 1);
+  await wait();
+  await tilt('left', 0, -0.12);
+  await wait(400);
+  j = await jet();
+  assert.ok(j.L === 'yoke' && j.roll > 0.35, `left-hand stick rolls right: ${JSON.stringify(j)}`);
+  await tilt('left', 0, 0);
+  await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, -1));
+  await wait(500);
+  assert.ok((await jet()).thr > 0.55, 'right thumbstick adds power');
+  await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, 0));
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-left.') });
+  await press('left', 'squeeze', 0);
+  await wait(400);
+  await page.evaluate(() => window.__sim.input.act('side'));
+  console.log('ok F-22 controls swapped');
   // visible surfaces
   const jm = await page.evaluate(() => {
     const { planes, S, camera } = window.__sim,
@@ -433,6 +456,27 @@ try {
     await wait(500);
     await page.screenshot({ path: process.env.SHOT.replace('.', '-f22.') });
   }
+  // Cessna from the right-hand seat: the other control wheel is live
+  await page.evaluate(() => {
+    const s = window.__sim;
+    s.S.frozen = false;
+    for (const c of ['left', 'right']) window.xr.controllers[c].updateButtonValue('squeeze', 0);
+    s.fly('c172');
+  });
+  await wait(500);
+  await page.evaluate(() => window.__sim.input.act('side'));
+  await wait(500);
+  await place('left', [0.2245 - 0.137, Y.cy + 0.045, Y.z]);
+  await wait();
+  await press('left', 'squeeze', 1);
+  await wait();
+  await place('left', [0.2245 - 0.137, Y.cy + 0.045, Y.z + 0.06]);
+  await wait();
+  s = await state();
+  assert.ok(s.L === 'yoke' && s.pitch > 0.5, `right seat yoke: ${s.dbg}`);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-seat.') });
+  await press('left', 'squeeze', 0);
+  console.log('ok Cessna right seat');
   assert.deepEqual(errors, []);
   console.log('XR interaction test passed');
 } catch (e) {

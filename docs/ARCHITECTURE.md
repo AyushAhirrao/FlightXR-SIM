@@ -43,9 +43,28 @@ Each aircraft is a `Craft` entry in `main.ts` (flight model, meshes, displays, e
 
 ## World
 
-Three nested height grids (4 / 16 / 82 km) with matching aerial photos, plus 0.5 m imagery over the airfield and 1 m
-under the final approach. Water is a mask in the terrain shader, not a separate plane. Rebuild with
-`python3 tools/bake_scenery.py <cache-dir>`; change the constants at the top for another airport.
+- **0-2 km**: 32 m elevation grid, 1 m photo (0.5 m over the airfield).
+- **2-8 km**: 64 m grid, about 5 m photo (1 m under the final approach).
+- **8-41 km** (`world/outer.ts`): 5 km tiles on a 64 m grid. A tile uses every 1st, 2nd, 4th or 8th grid point depending on
+  distance, with a skirt to hide cracks. A 27 m base photo covers everything; 5 m photos fade in for tiles within a few
+  kilometres of the aircraft, or of where it will be in five seconds, and are freed behind it.
+
+Water is a mask in the terrain shader, not a separate plane. `heightAt()` uses the same triangles as the full mesh.
+
+Rebuild (needs Pillow and numpy; `<cache>` keeps the downloads):
+
+```sh
+python3 tools/bake_scenery.py <cache>      # 16 km square, trees, buildings; photos go to <cache>/sheets
+node tools/encode_ktx2.mjs <cache>/sheets/field.webp public/scenery/ksba/field.ktx2 235
+node tools/encode_ktx2.mjs <cache>/sheets/approach.webp public/scenery/ksba/approach.ktx2 235
+node tools/encode_ktx2.mjs <cache>/sheets/near.webp public/scenery/ksba/near_l.ktx2 230 0,0,2048,4096
+node tools/encode_ktx2.mjs <cache>/sheets/near.webp public/scenery/ksba/near_r.ktx2 230 2048,0,4096,4096
+node tools/encode_ktx2.mjs <cache>/sheets/mid.webp public/scenery/ksba/mid.ktx2 225 "" 3072x3072
+node tools/encode_ktx2.mjs <cache>/sheets/far.webp public/scenery/ksba/far.ktx2 220 "" 3072x3072
+python3 tools/bake_tiles.py <cache> && node tools/encode_ktx2.mjs <cache>
+```
+
+Never read data back through a canvas: some browsers (Brave) alter the pixels on purpose.
 
 ## Shell shader
 
@@ -60,7 +79,8 @@ window height, dark floor). `material.envMapIntensity` only works on a material'
 ## Performance
 
 Static parts merge per material (`userData.dyn` marks moving nodes). At most one display canvas uploads per frame.
-Standalone headsets get half-size distant textures, and 1024 shadow maps (`LOW_MEMORY`).
+Standalone headsets get 1024 shadow maps, fewer streamed tiles and shorter detail distances (`LOW_MEMORY`). Shadow cameras
+only see meshes on the `CAST_CABIN` and `CAST_GROUND` layers.
 
 Sun shadows use two maps (`world/shadows.ts`): a tight one for the cabin and a wide one for the aircraft's shadow on the
 ground. Both are fixed to the aircraft, so on frames where a headset skips redrawing them they still move with it.

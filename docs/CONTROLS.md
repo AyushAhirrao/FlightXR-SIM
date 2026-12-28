@@ -43,6 +43,11 @@ On the ground the nose holds its heading while you leave the rudder alone.
 | R / T | Runway / ILS final |
 | Mouse drag | Look |
 
+## Swap sides
+
+Open the panel (X) and press **STICK LEFT** in the F-22, or **RIGHT SEAT** in the Cessna. Keyboard: Z. The choice is
+remembered for each aircraft.
+
 ## F-22 Raptor
 
 | VR | Action |
@@ -51,7 +56,7 @@ On the ground the nose holds its heading while you leave the rudder alone.
 | Throttles (left console) | Push = more power. Stops at full dry power; push on through for afterburner. |
 | Gear handle (left of the displays) | Hold and move up / down. Or A in flight. |
 | Triggers | Wheel brakes on the ground, air brake in flight. |
-| Left thumbstick | X = rudder, Y = throttle (release and push again for afterburner). |
+| Either thumbstick | X = rudder, Y = throttle (release and push again for afterburner). |
 
 | Keyboard | Action |
 | --- | --- |

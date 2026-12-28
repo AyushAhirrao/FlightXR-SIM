@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { Flight } from '../sim/flight';
 import { RWY, WIND } from '../sim/flight';
-import { buffer, LOW_MEMORY, texture } from './assets';
+import { buffer, initTextures, LOW_MEMORY, texture } from './assets';
 import { buildBuildings, buildRunway, buildTrees, buildWindsock } from './scenery';
+import type { OuterTerrain } from './outer';
 import { buildSun } from './shadows';
 import { buildTerrain, heightAt } from './terrain';
 
@@ -94,23 +95,31 @@ async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 export interface World {
   /** environment map for everything inside the cabin */
   cabinEnv: THREE.Texture;
+  outer: OuterTerrain;
   fitShadows(cabin: THREE.Vector3, size: number, centre: THREE.Vector3): void;
   update(f: Flight, t: number): void;
 }
 
 export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Promise<World> {
+  initTextures(renderer);
   scene.fog = new THREE.FogExp2(HORIZON.getHex(), 0.000026);
   const sun = buildSun(scene, SUN_DIR);
 
-  const [terrain, cabinEnv] = await Promise.all([buildTerrain(scene), buildSky(scene, renderer)]);
-  const [runway] = await Promise.all([buildRunway(scene), buildBuildings(scene, terrain.nearMap), buildTrees(scene)]);
+  const [terrain, cabinEnv] = await Promise.all([buildTerrain(scene, renderer), buildSky(scene, renderer)]);
+  const [runway, , trees] = await Promise.all([
+    buildRunway(scene),
+    buildBuildings(scene, terrain.nearMaps),
+    buildTrees(scene),
+  ]);
   const sock = buildWindsock(scene, WIND);
   return {
     cabinEnv,
+    outer: terrain.outer,
     fitShadows: sun.fit,
     update(f, t) {
-      sun.update(f.pos, f.q);
-      terrain.update(t);
+      sun.update(f.pos, f.q, f.tel.agl > 260);
+      terrain.update(t, f.pos, f.vel);
+      trees(f.pos);
       runway.update(f.pos);
       sock(t);
     },

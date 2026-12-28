@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Telemetry } from '../sim/flight';
 
-const buttons = (jet: boolean): [id: string, label: string][] => [
+const buttons = (jet: boolean, swapped: boolean): [id: string, label: string][] => [
   ['rwy', 'RESTART'],
   ['final', 'ILS FINAL'],
   ['start', 'START ENGINE'],
@@ -10,17 +10,19 @@ const buttons = (jet: boolean): [id: string, label: string][] => [
   ['lights', 'LIGHTS'],
   ['view', 'VIEW'],
   ['center', 'RE-CENTER'],
-  jet ? ['gear', 'GEAR'] : ['range', 'MAP RANGE'],
+  ['range', 'MAP RANGE'],
+  ['side', jet ? (swapped ? 'STICK RIGHT' : 'STICK LEFT') : swapped ? 'LEFT SEAT' : 'RIGHT SEAT'],
   ['plane', jet ? 'FLY CESSNA' : 'FLY F-22'],
   ['menu', 'CLOSE'],
+  ...(jet ? ([['gear', 'GEAR']] as [string, string][]) : []),
 ];
 const W = 832,
-  H = 900,
+  H = 1032,
   PW = 0.27,
   PH = (PW * H) / W,
   TOP = 238, // buttons start here, canvas px
   BW = W / 2,
-  BH = (H - TOP) / 5;
+  BH = (H - TOP) / 6;
 
 export interface MenuState {
   t: Telemetry;
@@ -39,7 +41,7 @@ export interface Touch {
 
 export class Menu {
   readonly root = new THREE.Group();
-  private buttons = buttons(false);
+  private buttons = buttons(false, false);
   private g: CanvasRenderingContext2D;
   private tex: THREE.CanvasTexture;
   private hover: Record<Side, number> = { left: -1, right: -1, mouse: -1 };
@@ -75,12 +77,13 @@ export class Menu {
     this.root.visible = false;
   }
 
-  /** Hang the panel in a cockpit, on the pilot's right and facing them. */
-  place(parent: THREE.Object3D, eye: THREE.Vector3, jet: boolean) {
-    this.buttons = buttons(jet);
+  /** Hang the panel in a cockpit, beside the pilot and facing them. */
+  place(parent: THREE.Object3D, eye: THREE.Vector3, jet: boolean, swapped: boolean) {
+    this.buttons = buttons(jet, swapped);
     parent.add(this.root);
     // orientation is worked out in the aircraft frame, so it does not depend on how the aircraft is flying
-    this.root.position.set(jet ? 0.3 : 0.325, jet ? -0.1 : -0.17, jet ? -0.44 : -0.42).add(eye);
+    // from the right-hand seat the free side is towards the middle of the cabin
+    this.root.position.set(jet ? 0.3 : swapped ? -0.325 : 0.325, jet ? -0.1 : -0.17, jet ? -0.44 : -0.42).add(eye);
     this.a.copy(eye).sub(this.root.position).normalize();
     const m = new THREE.Matrix4().lookAt(this.a, new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
     this.root.quaternion.setFromRotationMatrix(m);
@@ -105,7 +108,8 @@ export class Menu {
     const u = (x / PW + 0.5) * W,
       v = (0.5 - y / PH) * H;
     if (u < 0 || u >= W || v < TOP || v >= H) return -1;
-    return Math.floor((v - TOP) / BH) * 2 + Math.floor(u / BW);
+    const i = Math.floor((v - TOP) / BH) * 2 + Math.floor(u / BW);
+    return i < this.buttons.length ? i : -1;
   }
   private press(i: number) {
     this.flash = i;

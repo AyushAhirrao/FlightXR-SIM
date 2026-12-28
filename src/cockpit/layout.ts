@@ -22,6 +22,11 @@ export const YOKE = {
   gripY: 0.045,
   columnZ: PANEL_Z,
 };
+/** Sit on the left (captain) or right (co-pilot) side: moves the active control wheel and the eye point. */
+export function setSeat(right: boolean, eye: THREE.Vector3) {
+  YOKE.cx = right ? -px(287) - 0.005 : px(287);
+  eye.set(right ? -EYE.x : EYE.x, EYE.y, EYE.z);
+}
 export const THROTTLE = { x: px(525), y: py(512), zIdle: -0.635, zFull: -0.725 };
 export const MIXTURE = { x: px(583), y: py(516), zLean: -0.645, zRich: -0.725 };
 export const FLAPS = { x: px(655), y0: py(492), step: 0.021, z: -0.7 };
@@ -48,22 +53,27 @@ export const trimGrip = (out = new THREE.Vector3()) => out.set(TRIM.x, TRIM.y, T
 /** Pilot's eye in the aircraft frame (4.42 m behind the nose). */
 export const JET_EYE = new THREE.Vector3(0, 0.9, -6.28);
 export const JET = {
+  /** 1 = stick right and throttles left as built, -1 = swapped */
+  side: 1,
   stick: new THREE.Vector3(0.315, -0.52, -0.31), // pivot on the right console
   stickLen: 0.095,
   stickTilt: 0.21,
   throttle: { x: -0.315, y: -0.425, zIdle: -0.2, zFull: -0.36 },
   gear: { x: -0.345, yUp: -0.32, yDown: -0.375, z: -0.565 },
 };
+const _side = new THREE.Vector3();
 export function stickGrip(roll: number, pitch: number, out = new THREE.Vector3()) {
   const l = JET.stickLen,
     a = JET.stickTilt;
   return out
     .set(Math.sin(roll * a) * l, Math.cos(roll * a) * Math.cos(pitch * a) * l, Math.sin(pitch * a) * l)
-    .add(JET.stick)
+    .add(_side.set(JET.stick.x * JET.side, JET.stick.y, JET.stick.z))
     .add(JET_EYE);
 }
 export const jetThrottleGrip = (t: number, out = new THREE.Vector3()) =>
-  out.set(JET.throttle.x, JET.throttle.y, THREE.MathUtils.lerp(JET.throttle.zIdle, JET.throttle.zFull, t)).add(JET_EYE);
+  out
+    .set(JET.throttle.x * JET.side, JET.throttle.y, THREE.MathUtils.lerp(JET.throttle.zIdle, JET.throttle.zFull, t))
+    .add(JET_EYE);
 /** k: 0 = handle up, 1 = handle down */
 export const gearGrip = (k: number, out = new THREE.Vector3()) =>
   out.set(JET.gear.x, THREE.MathUtils.lerp(JET.gear.yUp, JET.gear.yDown, k), JET.gear.z + 0.03).add(JET_EYE);
