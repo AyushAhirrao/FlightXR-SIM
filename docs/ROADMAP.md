@@ -4,19 +4,24 @@
 - [x] 6-DoF flight model, Cessna-class aircraft, runway 36 with ILS and PAPI
 - [x] Grabbable cockpit controls with haptics
 - [x] Two-handed yoke
-- [ ] Turn on TypeScript `strict`; remove the index signatures
+- [x] Real terrain, imagery and buildings for one airport (KSBA)
+- [x] Flight model validated against the 172S handbook
+- [ ] Measure and tune frame rate on Quest 2 / 3
+- [ ] Compressed (KTX2) ground textures
+- [ ] Recorded engine sound
+- [ ] Turn on TypeScript `strict`; (only `Sound` still has an index signature)
 - [ ] Hand-tracking support (pinch to grab)
 
 ## Next
 - [ ] Aircraft as data files; add a twin and a jet trainer
 - [ ] Optional JSBSim backend (WASM) for higher-fidelity dynamics
-- [ ] Engine management: mixture, carb heat, magnetos, failures
+- [ ] Engine management: magnetos, carb heat, failures (mixture is done)
 - [ ] Autopilot (heading, altitude, ILS approach coupling)
 - [ ] Checklists and flight instructor mode
 
 ## Real world
 - [ ] Real airports from OurAirports (runways, frequencies, elevation)
-- [ ] Real terrain (elevation tiles) and satellite or vector imagery, streamed by tile
+- [ ] Stream terrain and imagery by tile, for flights beyond Santa Barbara
 - [ ] Live weather (METAR / TAF): wind, visibility, cloud base, pressure
 - [ ] Real-time traffic (ADS-B) and ATC voice
 - [ ] Navigation database: VORs, NDBs, airways, approaches

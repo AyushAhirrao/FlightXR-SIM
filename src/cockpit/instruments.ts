@@ -1,644 +1,1008 @@
-// Cockpit instruments drawn on canvas textures: six-pack, ILS/NAV, tach, terrain radar, telemetry, buttons.
+// Panel instruments. Dial faces are static textures; needles, cards and balls are real geometry, so the panel reads as
+// depth in VR and costs no canvas redraws. Only the glass displays are redrawn, a few times a second.
 import * as THREE from 'three';
-import { RWY, FLAP_DEG } from '../sim/flight';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { Flight, Telemetry } from '../sim/flight';
+import { RWY } from '../sim/flight';
+import type { PokeTarget } from './cabin';
+import { PANEL_Z, px, PX, py } from './layout';
+import type { CabinMaterials } from './materials';
 
 const D2R = Math.PI / 180;
-const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const FONT = 'system-ui, Arial, sans-serif';
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+type Ctx = CanvasRenderingContext2D;
 
-function newCanvas(w, h) {
+export interface PanelState {
+  time: number;
+  park: boolean;
+  lights: boolean;
+  view: string;
+  radarRange: number;
+  flight: Flight;
+  heightAt: (x: number, z: number) => number;
+}
+
+// ---------- drawing helpers (512 px dial, centre 256) ----------
+function dial(draw: (g: Ctx) => void, bg = '#0c0c0d') {
   const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  return c;
-}
-
-function base(g, S = 256) {
-  g.clearRect(0, 0, S, S);
-  g.fillStyle = '#050607';
-  g.beginPath();
-  g.arc(S / 2, S / 2, S / 2, 0, 7);
-  g.fill();
-  g.strokeStyle = '#8b8f96';
-  g.lineWidth = 6;
-  g.beginPath();
-  g.arc(S / 2, S / 2, S / 2 - 3, 0, 7);
-  g.stroke();
-}
-// deg measured clockwise from top
-const pt = (cx, cy, r, deg) => [cx + r * Math.sin(deg * D2R), cy - r * Math.cos(deg * D2R)];
-function tick(g, deg, r0, r1, w = 2, col = '#fff') {
-  const a = pt(128, 128, r0, deg),
-    b = pt(128, 128, r1, deg);
-  g.strokeStyle = col;
-  g.lineWidth = w;
-  g.beginPath();
-  g.moveTo(...a);
-  g.lineTo(...b);
-  g.stroke();
-}
-function label(g, txt, deg, r, size = 22, col = '#fff') {
-  const p = pt(128, 128, r, deg);
-  g.fillStyle = col;
-  g.font = `bold ${size}px ${FONT}`;
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  if (bg) {
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 512, 512);
+  }
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(txt, p[0], p[1]);
+  draw(g);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
 }
-function arc(g, d0, d1, r, w, col) {
+const INK = '#edece4';
+const at = (r: number, deg: number): [number, number] => [256 + r * Math.sin(deg * D2R), 256 - r * Math.cos(deg * D2R)];
+function tick(g: Ctx, deg: number, r0: number, r1: number, w: number, col = INK) {
   g.strokeStyle = col;
   g.lineWidth = w;
   g.beginPath();
-  g.arc(128, 128, r, (d0 - 90) * D2R, (d1 - 90) * D2R);
+  g.moveTo(...at(r0, deg));
+  g.lineTo(...at(r1, deg));
   g.stroke();
 }
-function hand(g, deg, len, w, col = '#fff', tail = 18) {
-  const a = pt(128, 128, -tail, deg),
-    b = pt(128, 128, len, deg);
-  g.strokeStyle = col;
-  g.lineWidth = w;
-  g.lineCap = 'round';
-  g.beginPath();
-  g.moveTo(...a);
-  g.lineTo(...b);
-  g.stroke();
-  g.lineCap = 'butt';
-}
-function hub(g, r = 8) {
-  g.fillStyle = '#222';
-  g.beginPath();
-  g.arc(128, 128, r, 0, 7);
-  g.fill();
-  g.strokeStyle = '#999';
-  g.lineWidth = 2;
-  g.stroke();
-}
-const txt = (g, s, x, y, size, col = '#fff', align = 'center') => {
+function text(g: Ctx, s: string, x: number, y: number, size: number, col = INK, w = 600) {
   g.fillStyle = col;
-  g.font = `bold ${size}px ${FONT}`;
-  g.textAlign = align;
-  g.textBaseline = 'middle';
+  g.font = `${w} ${size}px "Helvetica Neue", Arial, sans-serif`;
   g.fillText(s, x, y);
-};
+}
+const label = (g: Ctx, s: string, deg: number, r: number, size: number, col = INK) =>
+  text(g, s, ...at(r, deg), size, col);
+function arc(g: Ctx, a: number, b: number, r: number, w: number, col: string) {
+  g.strokeStyle = col;
+  g.lineWidth = w;
+  g.beginPath();
+  g.arc(256, 256, r, (a - 90) * D2R, (b - 90) * D2R);
+  g.stroke();
+}
 
-// ---------- individual dials ----------
-function drawASI(g, t) {
-  base(g);
-  const a = (v) => -135 + (270 * clamp(v, 0, 180)) / 180;
-  arc(g, a(48), a(129), 108, 8, '#2fbf4a');
-  arc(g, a(40), a(85), 100, 5, '#fff');
-  arc(g, a(129), a(163), 108, 8, '#e8c020');
-  tick(g, a(163), 90, 118, 5, '#e03030');
-  for (let v = 0; v <= 180; v += 10) tick(g, a(v), 112, v % 20 === 0 ? 92 : 100, v % 20 === 0 ? 3 : 2);
-  for (let v = 20; v <= 160; v += 20) label(g, '' + v, a(v), 76, 20);
-  txt(g, 'AIRSPEED', 128, 160, 14, '#ccc');
-  txt(g, 'KNOTS', 128, 176, 14, '#ccc');
-  hand(g, a(t.ias), 100, 5, '#fff');
-  hub(g);
-}
-function drawAI(g, t) {
-  base(g);
-  g.save();
-  g.beginPath();
-  g.arc(128, 128, 118, 0, 7);
-  g.clip();
-  g.translate(128, 128);
-  g.rotate(-t.bank * D2R);
-  const ppd = 4.2,
-    y = t.pitch * ppd;
-  g.fillStyle = '#3a82d6';
-  g.fillRect(-200, -400 + y, 400, 400);
-  g.fillStyle = '#8a5a2b';
-  g.fillRect(-200, y, 400, 400);
-  g.strokeStyle = '#fff';
-  g.lineWidth = 3;
-  g.beginPath();
-  g.moveTo(-200, y);
-  g.lineTo(200, y);
-  g.stroke();
-  g.lineWidth = 2;
-  g.font = `bold 13px ${FONT}`;
-  g.fillStyle = '#fff';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  for (let p = -30; p <= 30; p += 5) {
-    if (!p) continue;
-    const yy = y - p * ppd,
-      w = p % 10 === 0 ? 34 : 18;
-    g.beginPath();
-    g.moveTo(-w, yy);
-    g.lineTo(w, yy);
-    g.stroke();
-    if (p % 10 === 0) {
-      g.fillText(Math.abs(p), -w - 14, yy);
-      g.fillText(Math.abs(p), w + 14, yy);
+const R0 = 39 * PX; // 3-1/8 in instrument
+
+export function buildInstruments(root: THREE.Group, M: CabinMaterials, tablet: THREE.Group, targets: PokeTarget[]) {
+  const updaters: ((t: Telemetry, s: PanelState, dt: number) => void)[] = [];
+  const needleMat = new THREE.MeshStandardMaterial({
+    color: 0xf2f0e8,
+    roughness: 0.6,
+    emissive: 0x2a2926,
+    envMapIntensity: 0.8,
+  });
+  const blackMat = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.6, envMapIntensity: 0.8 });
+  const orange = new THREE.MeshStandardMaterial({ color: 0xe8601a, roughness: 0.6, emissive: 0x301000 });
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xf0b814, roughness: 0.6, emissive: 0x2a2000 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x000000,
+    roughness: 0.05,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    envMapIntensity: 0.5,
+  });
+  const faceMat = (map: THREE.Texture, alpha = false) =>
+    new THREE.MeshStandardMaterial({
+      map,
+      roughness: 0.85,
+      envMapIntensity: 0.8,
+      emissiveMap: map,
+      emissive: 0x181715,
+      transparent: alpha,
+      alphaTest: alpha ? 0.4 : 0,
+    });
+
+  const bezelGeo = new THREE.LatheGeometry(
+    [
+      [0.985, 0],
+      [1.13, 0],
+      [1.13, 0.05],
+      [1.1, 0.13],
+      [1.04, 0.16],
+      [0.98, 0.15],
+      [0.94, 0.08],
+      [0.94, 0],
+    ].map(([r, z]) => new THREE.Vector2(r, z)),
+    56,
+  ).rotateX(Math.PI / 2);
+  const disc = new THREE.CircleGeometry(1, 56);
+
+  interface G {
+    g: THREE.Group;
+    r: number;
+  }
+  /** Mounting ring, face and cover glass at photo coordinates. */
+  function gauge(x: number, y: number, r: number, face: THREE.Texture | null, knob?: [number, string]): G {
+    const g = new THREE.Group();
+    g.position.set(px(x), py(y), PANEL_Z);
+    root.add(g);
+    const b = new THREE.Mesh(bezelGeo, M.black);
+    b.scale.setScalar(r);
+    g.add(b);
+    if (face) {
+      const f = new THREE.Mesh(disc, faceMat(face));
+      f.scale.setScalar(r * 0.97);
+      f.position.z = 0.0008;
+      f.receiveShadow = true;
+      g.add(f);
     }
+    const gl = new THREE.Mesh(disc, glassMat);
+    gl.scale.setScalar(r * 0.95);
+    gl.position.z = r * 0.12;
+    gl.renderOrder = 4;
+    g.add(gl);
+    if (r > 0.03)
+      for (let i = 0; i < 4; i++) {
+        const a = (i + 0.5) * (Math.PI / 2),
+          s = new THREE.Mesh(new THREE.CylinderGeometry(0.0026, 0.0026, 0.002, 10).rotateX(Math.PI / 2), M.steel);
+        s.position.set(Math.cos(a) * r * 1.24, Math.sin(a) * r * 1.24, 0.001);
+        g.add(s);
+      }
+    if (knob) {
+      const a = knob[0] * D2R,
+        k = new THREE.Mesh(new THREE.CylinderGeometry(0.0062, 0.007, 0.014, 16).rotateX(Math.PI / 2), M.black);
+      k.position.set(Math.sin(a) * r * 1.2, Math.cos(a) * r * 1.2, 0.008);
+      g.add(k);
+    }
+    return { g, r };
   }
-  g.restore();
-  // roll scale
-  g.save();
-  g.translate(128, 128);
-  g.rotate(-t.bank * D2R);
-  g.strokeStyle = '#fff';
-  g.lineWidth = 3;
-  for (const d of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
-    const r1 = 118,
-      r0 = d % 30 === 0 ? 102 : 108;
-    g.beginPath();
-    g.moveTo(r0 * Math.sin(d * D2R), -r0 * Math.cos(d * D2R));
-    g.lineTo(r1 * Math.sin(d * D2R), -r1 * Math.cos(d * D2R));
-    g.stroke();
+  /** Tapered pointer pivoting at the dial centre; angles in degrees clockwise from 12 o'clock. */
+  function needle(p: G, len: number, w: number, z: number, mat: THREE.Material = needleMat, tail = 0.22, tip = 0.25) {
+    const s = new THREE.Shape(),
+      L = len * p.r,
+      W = (w * p.r) / 2;
+    s.moveTo(-W, -tail * p.r);
+    s.lineTo(W, -tail * p.r);
+    s.lineTo(W, L * (1 - tip));
+    s.lineTo(W * 0.18, L);
+    s.lineTo(-W * 0.18, L);
+    s.lineTo(-W, L * (1 - tip));
+    const m = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: 0.0006, bevelEnabled: false }), mat),
+      o = new THREE.Group();
+    m.castShadow = true;
+    o.userData.dyn = true;
+    o.position.z = z;
+    o.add(m);
+    p.g.add(o);
+    return (deg: number) => (o.rotation.z = -deg * D2R);
   }
-  g.restore();
-  g.fillStyle = '#ffc800';
-  g.beginPath();
-  g.moveTo(128, 12);
-  g.lineTo(118, 34);
-  g.lineTo(138, 34);
-  g.fill(); // fixed pointer
-  g.strokeStyle = '#ffc800';
-  g.lineWidth = 6;
-  g.beginPath();
-  g.moveTo(52, 130);
-  g.lineTo(100, 130);
-  g.lineTo(100, 142);
-  g.moveTo(204, 130);
-  g.lineTo(156, 130);
-  g.lineTo(156, 142);
-  g.stroke();
-  g.fillStyle = '#ffc800';
-  g.fillRect(124, 126, 8, 8);
-}
-function drawALT(g, t) {
-  base(g);
-  for (let i = 0; i < 50; i++) tick(g, i * 7.2, 112, i % 5 === 0 ? 96 : 104, i % 5 === 0 ? 3 : 2);
-  for (let i = 0; i < 10; i++) label(g, '' + i, i * 36, 80, 26);
-  txt(g, 'ALT', 128, 168, 15, '#ccc');
-  txt(g, '100 FT', 128, 184, 12, '#ccc');
-  g.fillStyle = '#111';
-  g.fillRect(168, 112, 48, 22);
-  g.strokeStyle = '#999';
-  g.lineWidth = 1;
-  g.strokeRect(168, 112, 48, 22);
-  txt(g, '29.92', 192, 123, 14, '#fd0');
-  const f = t.altFt;
-  hand(g, ((f % 100000) / 100000) * 360, 52, 7, '#fff', 0);
-  hand(g, ((f % 10000) / 10000) * 360, 72, 8, '#ddd', 0);
-  hand(g, ((f % 1000) / 1000) * 360, 106, 4, '#fff', 14);
-  hub(g);
-}
-function drawTC(g, t) {
-  base(g);
-  const rate = clamp(t.turnRate, -9, 9),
-    tilt = clamp((rate / 3) * 15, -25, 25);
-  g.save();
-  g.translate(128, 108);
-  g.rotate(tilt * D2R);
-  g.fillStyle = '#fff';
-  g.strokeStyle = '#fff';
-  g.lineWidth = 7;
-  g.beginPath();
-  g.moveTo(-70, 6);
-  g.lineTo(70, 6);
-  g.stroke();
-  g.beginPath();
-  g.moveTo(0, -36);
-  g.lineTo(0, 30);
-  g.lineWidth = 6;
-  g.stroke();
-  g.lineWidth = 5;
-  g.beginPath();
-  g.moveTo(-18, 26);
-  g.lineTo(18, 26);
-  g.stroke();
-  g.beginPath();
-  g.arc(0, 6, 10, 0, 7);
-  g.fill();
-  g.restore();
-  for (const s of [-1, 1]) {
-    g.strokeStyle = '#fff';
+  function hub(p: G, r = 0.1, z = 0.0045) {
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(r * p.r, r * p.r, 0.0012, 20).rotateX(Math.PI / 2), blackMat);
+    h.position.z = z;
+    p.g.add(h);
+  }
+
+  // ---------- airspeed ----------
+  {
+    // non-linear scale like the real dial
+    const pts: [number, number][] = [
+      [0, 0],
+      [40, 32],
+      [60, 72],
+      [80, 118],
+      [100, 162],
+      [120, 202],
+      [140, 240],
+      [160, 274],
+      [180, 305],
+      [200, 332],
+    ];
+    const a = (v: number) => {
+      v = clamp(v, 0, 200);
+      let i = 1;
+      while (pts[i][0] < v) i++;
+      return pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * (v - pts[i - 1][0])) / (pts[i][0] - pts[i - 1][0]);
+    };
+    const p = gauge(
+      183,
+      233,
+      R0,
+      dial((g) => {
+        arc(g, a(48), a(129), 226, 16, '#1f9a3c');
+        arc(g, a(129), a(163), 226, 16, '#e3b91b');
+        arc(g, a(40), a(85), 210, 12, '#f4f4ee');
+        tick(g, a(163), 196, 238, 8, '#e3221a');
+        for (let v = 40; v <= 200; v += 5) tick(g, a(v), v % 10 ? 214 : 200, 232, v % 10 ? 3 : 5);
+        for (let v = 40; v <= 200; v += 20) label(g, `${v}`, a(v), 164, 37);
+        text(g, 'AIRSPEED', 256, 188, 22);
+        text(g, 'KNOTS', 256, 332, 24);
+      }),
+    );
+    const n = needle(p, 0.86, 0.085, 0.003);
+    hub(p);
+    updaters.push((t) => n(a(t.ias)));
+  }
+  // ---------- attitude indicator ----------
+  {
+    const p = gauge(283, 235, R0, null, [180, '']);
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 1024; // 1024 px = 100 degrees of pitch
+    const g = c.getContext('2d'),
+      ppd = 10.24;
+    let gr = g.createLinearGradient(0, 0, 0, 512);
+    gr.addColorStop(0, '#1d4f8f');
+    gr.addColorStop(1, '#4d94d4');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 512, 512);
+    gr = g.createLinearGradient(0, 512, 0, 1024);
+    gr.addColorStop(0, '#7a4a22');
+    gr.addColorStop(1, '#3b2110');
+    g.fillStyle = gr;
+    g.fillRect(0, 512, 512, 512);
+    g.fillStyle = '#fff';
+    g.fillRect(0, 509, 512, 6);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (let d = -30; d <= 30; d += 5) {
+      if (!d) continue;
+      const y = 512 - d * ppd,
+        w = d % 10 ? 34 : 66;
+      g.fillRect(256 - w, y - 2, w * 2, 4);
+      if (d % 10 === 0) for (const s of [-1, 1]) text(g, `${Math.abs(d)}`, 256 + s * 92, y, 27);
+    }
+    g.strokeStyle = 'rgba(255,255,255,.6)';
     g.lineWidth = 3;
-    g.beginPath();
-    g.moveTo(128 + s * 100, 108 - 0);
-    g.lineTo(128 + s * 116, 108 - 2 * 0);
-    g.stroke();
-    g.beginPath();
-    g.moveTo(128 + s * 98, 108 + 26 * 0.0);
-    g.stroke();
+    for (const k of [-300, -150, 150, 300]) {
+      g.beginPath();
+      g.moveTo(256, 512);
+      g.lineTo(256 + k * 1.4, 800);
+      g.stroke();
+    }
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 8;
+    map.matrixAutoUpdate = false;
+    const f = new THREE.Mesh(disc, faceMat(map));
+    f.scale.setScalar(R0 * 0.97);
+    f.position.z = 0.0008;
+    f.userData.dyn = true;
+    p.g.add(f);
+    const ring = new THREE.Mesh(
+      disc,
+      faceMat(
+        dial((g) => {
+          g.clearRect(0, 0, 512, 512);
+          g.fillStyle = '#4386c6';
+          g.beginPath();
+          g.arc(256, 256, 256, Math.PI, 0);
+          g.arc(256, 256, 196, 0, Math.PI, true);
+          g.fill();
+          g.fillStyle = '#5b3518';
+          g.beginPath();
+          g.arc(256, 256, 256, 0, Math.PI);
+          g.arc(256, 256, 196, Math.PI, 0, true);
+          g.fill();
+          for (const d of [-90, -60, -30, -20, -10, 0, 10, 20, 30, 60, 90])
+            tick(g, d, 200, d % 30 ? 224 : 244, d % 30 ? 5 : 8);
+        }, ''),
+        true,
+      ),
+    );
+    ring.scale.setScalar(R0 * 0.97);
+    ring.userData.dyn = true;
+    ring.position.z = 0.0016;
+    p.g.add(ring);
+    const fixed = (w: number, h: number, x: number, y: number) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.0012), orange);
+      b.position.set(x, y, 0.0032);
+      p.g.add(b);
+    };
+    fixed(0.013, 0.0015, -0.0135, 0);
+    fixed(0.013, 0.0015, 0.0135, 0);
+    fixed(0.0015, 0.0035, -0.0075, -0.0015);
+    fixed(0.0015, 0.0035, 0.0075, -0.0015);
+    fixed(0.0022, 0.0022, 0, 0);
+    const tri = new THREE.Mesh(new THREE.CircleGeometry(0.0036, 3, Math.PI / 2), orange);
+    tri.position.set(0, R0 * 0.72, 0.0032);
+    p.g.add(tri);
+    // gyro errors are not modelled; the card follows the aircraft attitude directly
+    updaters.push((t) => {
+      const b = t.bank * D2R,
+        v = 0.5 + clamp(t.pitch, -32, 32) / 100,
+        c0 = Math.cos(b),
+        s0 = Math.sin(b);
+      // uv' = R * (uv - .5) scaled (x full width, y half of the tall texture) + (0.5, v)
+      const kx = 0.96,
+        ky = 0.48;
+      map.matrix.set(
+        kx * c0,
+        -kx * s0,
+        0.5 - 0.5 * kx * (c0 - s0),
+        ky * s0,
+        ky * c0,
+        v - 0.5 * ky * (s0 + c0),
+        0,
+        0,
+        1,
+      );
+      ring.rotation.z = b;
+    });
   }
-  txt(g, 'L', 24, 100, 18);
-  txt(g, 'R', 232, 100, 18);
-  txt(g, '2 MIN', 128, 60, 12, '#ccc');
-  // inclinometer
-  g.fillStyle = '#111';
-  g.strokeStyle = '#aaa';
-  g.lineWidth = 2;
-  g.beginPath();
-  g.roundRect(48, 172, 160, 34, 17);
-  g.fill();
-  g.stroke();
-  const bx = 128 + clamp(-t.slip * 420, -62, 62);
-  g.fillStyle = '#ddd';
-  g.beginPath();
-  g.arc(bx, 189, 11, 0, 7);
-  g.fill();
-  g.strokeStyle = '#fff';
-  g.lineWidth = 3;
-  g.beginPath();
-  g.moveTo(114, 172);
-  g.lineTo(114, 206);
-  g.moveTo(142, 172);
-  g.lineTo(142, 206);
-  g.stroke();
-  txt(g, 'TURN COORDINATOR', 128, 226, 10, '#999');
-}
-function drawDG(g, t) {
-  base(g);
-  g.save();
-  g.translate(128, 128);
-  g.rotate(-t.hdg * D2R);
-  for (let d = 0; d < 360; d += 5) {
-    const big = d % 10 === 0;
-    g.strokeStyle = '#fff';
-    g.lineWidth = big ? 3 : 2;
-    g.beginPath();
-    g.moveTo(0, -112);
-    g.lineTo(0, big ? -96 : -102);
-    g.stroke();
-    if (d % 30 === 0) {
+  // ---------- altimeter ----------
+  {
+    const p = gauge(
+      377,
+      234,
+      R0,
+      dial((g) => {
+        for (let i = 0; i < 50; i++) tick(g, i * 7.2, i % 5 ? 212 : 194, 234, i % 5 ? 3 : 7);
+        for (let i = 0; i < 10; i++) label(g, `${i}`, i * 36, 162, 46);
+        text(g, 'ALT', 198, 216, 22);
+        text(g, '100 FEET', 256, 172, 17);
+        g.fillStyle = '#000';
+        g.fillRect(338, 236, 82, 40);
+        g.strokeStyle = '#777';
+        g.lineWidth = 2;
+        g.strokeRect(338, 236, 82, 40);
+        text(g, '29.92', 379, 257, 28);
+      }),
+      [225, ''],
+    );
+    const a = needle(p, 0.42, 0.05, 0.0018, needleMat, 0.1, 0.15),
+      b = needle(p, 0.55, 0.15, 0.0028, needleMat, 0.12, 0.45),
+      c = needle(p, 0.86, 0.075, 0.0038);
+    hub(p, 0.09, 0.005);
+    updaters.push((t) => {
+      a((t.altFt / 100000) * 360);
+      b(((t.altFt % 10000) / 10000) * 360);
+      c(((t.altFt % 1000) / 1000) * 360);
+    });
+  }
+  // ---------- turn coordinator ----------
+  {
+    const p = gauge(
+      194,
+      331,
+      R0,
+      dial((g) => {
+        text(g, 'TURN COORDINATOR', 256, 148, 23);
+        text(g, 'L', 82, 330, 30);
+        text(g, 'R', 430, 330, 30);
+        text(g, '2 MIN', 256, 424, 24);
+        text(g, 'NO PITCH INFORMATION', 256, 456, 15);
+        for (const s of [-1, 1]) {
+          tick(g, s * 90, 200, 236, 9);
+          tick(g, s * 110, 200, 236, 9);
+        }
+        g.fillStyle = '#b9b59c';
+        g.beginPath();
+        g.moveTo(140, 336);
+        g.quadraticCurveTo(256, 390, 372, 336);
+        g.lineTo(372, 372);
+        g.quadraticCurveTo(256, 426, 140, 372);
+        g.fill();
+        g.fillStyle = '#111';
+        g.fillRect(226, 352, 5, 46);
+        g.fillRect(281, 352, 5, 46);
+      }),
+    );
+    const plane = new THREE.Group();
+    const bar = (w: number, h: number, x: number, y: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w * R0, h * R0, 0.0008), needleMat);
+      m.position.set(x * R0, y * R0, 0);
+      plane.add(m);
+    };
+    bar(1.5, 0.055, 0, 0);
+    bar(0.13, 0.13, 0, 0);
+    bar(0.03, 0.22, 0, 0.12);
+    bar(0.32, 0.035, 0, 0.09);
+    plane.userData.dyn = true;
+    plane.position.z = 0.003;
+    p.g.add(plane);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.0033, 16, 12), M.black);
+    ball.userData.dyn = true;
+    p.g.add(ball);
+    let x = 0,
+      tilt = 0;
+    updaters.push((t, _s, dt) => {
+      const k = Math.min(1, dt * 5);
+      tilt += (clamp((t.turnRate / 3) * 20, -45, 45) - tilt) * k;
+      x += (clamp(-t.slip * 5, -1, 1) - x) * k;
+      plane.rotation.z = -tilt * D2R;
+      ball.position.set(x * 0.0165, -R0 * (0.52 - 0.12 * x * x), 0.0022);
+    });
+  }
+  // ---------- compass cards (heading indicator and CDIs) ----------
+  const cardTex = dial((g) => {
+    for (let d = 0; d < 360; d += 5) tick(g, d, d % 10 ? 218 : 204, 236, d % 10 ? 3 : 5);
+    for (let d = 0; d < 360; d += 30) {
       g.save();
-      g.translate(0, -78);
-      g.fillStyle = '#fff';
-      g.font = `bold 22px ${FONT}`;
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(d % 90 === 0 ? 'NESW'[d / 90] : '' + d / 10, 0, 0);
+      g.translate(256, 256);
+      g.rotate(d * D2R);
+      text(g, d % 90 ? `${d / 10}` : 'NESW'[d / 90], 0, -172, 42);
       g.restore();
     }
-    g.rotate(5 * D2R);
-  }
-  g.restore();
-  g.fillStyle = '#fff';
-  g.beginPath();
-  g.moveTo(128, 20);
-  g.lineTo(120, 4);
-  g.lineTo(136, 4);
-  g.fill();
-  g.fillStyle = '#ddd';
-  g.beginPath();
-  g.moveTo(128, 100);
-  g.lineTo(134, 130);
-  g.lineTo(158, 144);
-  g.lineTo(158, 150);
-  g.lineTo(130, 142);
-  g.lineTo(130, 162);
-  g.lineTo(142, 170);
-  g.lineTo(142, 175);
-  g.lineTo(128, 171);
-  g.lineTo(114, 175);
-  g.lineTo(114, 170);
-  g.lineTo(126, 162);
-  g.lineTo(126, 142);
-  g.lineTo(98, 150);
-  g.lineTo(98, 144);
-  g.lineTo(122, 130);
-  g.fill();
-  g.fillStyle = '#000';
-  g.fillRect(100, 192, 56, 24);
-  g.strokeStyle = '#999';
-  g.lineWidth = 1;
-  g.strokeRect(100, 192, 56, 24);
-  txt(g, String(Math.round(t.hdg) % 360).padStart(3, '0') + '°', 128, 204, 18, '#0f0');
-}
-function drawVSI(g, t) {
-  base(g);
-  const a = (v) => -90 + (clamp(v, -2000, 2000) / 2000) * 165 * (Math.abs(v) < 500 ? 1 : 1);
-  for (let v = -2000; v <= 2000; v += 100) tick(g, a(v), 112, v % 500 === 0 ? 94 : 103, v % 500 === 0 ? 3 : 2);
-  for (const v of [-2000, -1500, -1000, -500, 0, 500, 1000, 1500, 2000])
-    if (v) label(g, '' + Math.abs(v) / 100, a(v), 80, 18);
-    else label(g, '0', -90, 80, 18);
-  txt(g, 'UP', 128, 60, 14, '#ccc');
-  txt(g, 'DN', 128, 200, 14, '#ccc');
-  txt(g, 'VERT SPEED', 190, 150, 10, '#999');
-  txt(g, '100 FPM', 190, 162, 10, '#999');
-  hand(g, a(t.vsFpm), 100, 5, '#fff', 0);
-  hub(g);
-}
-function drawNAV(g, t) {
-  base(g);
-  txt(g, 'ILS 110.30', 128, 28, 18, '#6cf');
-  txt(g, 'RWY 36', 128, 48, 14, '#ccc');
-  for (const i of [-2, -1, 1, 2]) {
-    g.strokeStyle = '#fff';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.arc(128 + i * 34, 128, 6, 0, 7);
-    g.stroke();
-    g.beginPath();
-    g.arc(128, 128 - i * 34, 6, 0, 7);
-    g.stroke();
-  }
-  g.strokeStyle = '#666';
-  g.lineWidth = 2;
-  g.beginPath();
-  g.arc(128, 128, 14, 0, 7);
-  g.stroke();
-  const ok = t.ilsValid;
-  if (ok) {
-    g.strokeStyle = '#ff3fd0';
-    g.lineWidth = 6;
-    const lx = 128 + t.loc * 68;
-    g.beginPath();
-    g.moveTo(lx, 62);
-    g.lineTo(lx, 194);
-    g.stroke();
-    const gy = 128 - t.gs_dev * 68;
-    g.beginPath();
-    g.moveTo(64, gy);
-    g.lineTo(192, gy);
-    g.stroke();
-  } else {
-    txt(g, 'NAV', 66, 112, 14, '#e33');
-    txt(g, 'GS', 66, 144, 14, '#e33');
-    g.fillStyle = '#e33';
-    g.fillRect(52, 120, 28, 4);
-  }
-  txt(g, 'DME ' + (t.dme < 99 ? t.dme.toFixed(1) : '--') + ' NM', 128, 214, 16, '#0f0');
-  txt(g, 'LOC', 195, 106, 10, '#999');
-  txt(g, 'G/S', 195, 150, 10, '#999');
-}
-function drawENG(g, t) {
-  base(g);
-  const a = (r) => -130 + (260 * clamp(r, 0, 3000)) / 3000;
-  arc(g, a(500), a(2100), 106, 8, '#2fbf4a');
-  arc(g, a(2100), a(2700), 106, 8, '#2fbf4a');
-  arc(g, a(2700), a(3000), 106, 8, '#d33');
-  tick(g, a(2700), 90, 118, 5, '#e03030');
-  for (let r = 0; r <= 3000; r += 100) tick(g, a(r), 112, r % 500 === 0 ? 94 : 103, r % 500 === 0 ? 3 : 2);
-  for (let r = 0; r <= 3000; r += 500) label(g, '' + r / 100, a(r), 74, 20);
-  txt(g, 'RPM', 128, 160, 16, '#ccc');
-  txt(g, t.rpm.toFixed(0), 128, 184, 18, '#0f0');
-  g.fillStyle = '#ccc';
-  g.font = `bold 12px ${FONT}`;
-  g.textAlign = 'center';
-  txt(g, 'FUEL ' + t.fuel.toFixed(0) + ' L', 128, 206, 14, t.fuel < 20 ? '#f55' : '#ccc');
-  hand(g, a(t.rpm), 100, 5, '#fff');
-  hub(g);
-}
-
-// ---------- terrain radar / moving map ----------
-function drawRadar(g, t, st, w, h) {
-  const { heightAt, flight } = st;
-  g.fillStyle = '#030a06';
-  g.fillRect(0, 0, w, h);
-  const range = st.radarRange * 1000,
-    cx = w / 2,
-    cy = h * 0.72,
-    pxm = (h * 0.68) / range;
-  const hd = t.hdg * D2R,
-    sin = Math.sin(hd),
-    cos = Math.cos(hd);
-  const N = 34,
-    cell = w / N;
-  const acAlt = Math.max(flight.pos.y, heightAt(flight.pos.x, flight.pos.z) + 130);
-  for (let j = 0; j < N; j++)
-    for (let i = 0; i < N; i++) {
-      const sx = (i + 0.5) * cell - cx,
-        sy = cy - (j + 0.5) * cell; // screen offsets (px), up = forward
-      const fwd = sy / pxm,
-        rgt = sx / pxm; // metres in aircraft frame
-      const wx = flight.pos.x + fwd * sin + rgt * cos,
-        wz = flight.pos.z - fwd * cos + rgt * sin;
-      const th = heightAt(wx, wz),
-        rel = th - acAlt;
-      let col;
-      if (rel > -30) col = '#d22';
-      else if (rel > -100) col = '#d9a400';
-      else if (th < 5) col = '#1a5a3a';
-      else {
-        const v = clamp(th / 700, 0, 1);
-        col = `rgb(${30 + v * 120},${110 - v * 20},${40 + v * 40})`;
-      }
-      g.fillStyle = col;
-      g.fillRect(i * cell, j * cell, cell + 0.5, cell + 0.5);
-    }
-  const toScr = (x, z) => {
-    const dx = x - flight.pos.x,
-      dz = z - flight.pos.z;
-    const fwd = dx * sin - dz * cos,
-      rgt = dx * cos + dz * sin;
-    return [cx + rgt * pxm, cy - fwd * pxm];
-  };
-  // extended centreline (ILS course)
-  g.strokeStyle = '#4de';
-  g.lineWidth = 2;
-  g.setLineDash([8, 6]);
-  g.beginPath();
-  g.moveTo(...toScr(0, RWY.thrZ));
-  g.lineTo(...toScr(0, RWY.thrZ + 40000));
-  g.stroke();
-  g.setLineDash([]);
-  // runway
-  g.strokeStyle = '#fff';
-  g.lineWidth = 5;
-  g.beginPath();
-  g.moveTo(...toScr(0, RWY.thrZ));
-  g.lineTo(...toScr(0, RWY.endZ));
-  g.stroke();
-  // range rings
-  g.strokeStyle = 'rgba(255,255,255,0.45)';
-  g.lineWidth = 1.5;
-  g.fillStyle = '#fff';
-  g.font = `12px ${FONT}`;
-  g.textAlign = 'left';
-  for (let k = 1; k <= 3; k++) {
-    g.beginPath();
-    g.arc(cx, cy, ((range * k) / 3) * pxm * 0.999, Math.PI * 1.15, Math.PI * 1.85);
-    g.stroke();
-    g.fillText(((st.radarRange * k) / 3).toFixed(st.radarRange < 5 ? 1 : 0), cx + 4, cy - ((range * k) / 3) * pxm + 12);
-  }
-  // own ship
-  g.fillStyle = '#fff';
-  g.beginPath();
-  g.moveTo(cx, cy - 12);
-  g.lineTo(cx + 8, cy + 9);
-  g.lineTo(cx, cy + 4);
-  g.lineTo(cx - 8, cy + 9);
-  g.closePath();
-  g.fill();
-  // header
-  g.fillStyle = 'rgba(0,0,0,0.6)';
-  g.fillRect(0, 0, w, 24);
-  txt(g, 'TERRAIN RADAR', 6, 12, 14, '#9f9', 'left');
-  txt(g, 'RNG ' + st.radarRange + ' km', w - 6, 12, 14, '#9f9', 'right');
-  g.fillStyle = 'rgba(0,0,0,0.6)';
-  g.fillRect(0, h - 22, w, 22);
-  txt(g, 'RADAR ALT ' + Math.max(0, t.agl).toFixed(0) + ' m', 6, h - 11, 14, '#fff', 'left');
-  txt(g, 'HDG ' + String(Math.round(t.hdg) % 360).padStart(3, '0'), w - 6, h - 11, 14, '#fff', 'right');
-}
-
-// ---------- telemetry readout ----------
-function drawTelemetry(g, t, st, w, h) {
-  g.fillStyle = '#05080c';
-  g.fillRect(0, 0, w, h);
-  g.strokeStyle = '#334';
-  g.lineWidth = 3;
-  g.strokeRect(1.5, 1.5, w - 3, h - 3);
-  txt(g, 'TELEMETRY', w / 2, 18, 16, '#7ab');
-  const rows = [
-    ['IAS', t.ias.toFixed(0), 'kt'],
-    ['GS', t.gs.toFixed(0), 'kt'],
-    ['ALT', t.altFt.toFixed(0), 'ft'],
-    ['AGL', Math.max(0, t.agl * 3.28).toFixed(0), 'ft'],
-    ['V/S', t.vsFpm.toFixed(0), 'fpm'],
-    ['PITCH', t.pitch.toFixed(1), '°'],
-    ['BANK', t.bank.toFixed(1), '°'],
-    ['AoA', t.alpha.toFixed(1), '°'],
-    ['G', t.g.toFixed(2), 'g'],
-    ['THR', (t.thr * 100).toFixed(0), '%'],
-    ['FLAPS', FLAP_DEG[st.flaps], '°'],
-    ['TRIM', (t.trim * 100).toFixed(0), '%'],
-  ];
-  rows.forEach((r, i) => {
-    const y = 44 + i * 21;
-    txt(g, r[0], 10, y, 14, '#8aa', 'left');
-    txt(g, r[1], w - 44, y, 16, '#cfe', 'right');
-    txt(g, r[2], w - 8, y, 11, '#789', 'right');
   });
-  const y0 = 44 + rows.length * 21 + 6;
-  const warn = (s, col, on, i) => {
-    g.fillStyle = on ? col : '#1a1d22';
-    g.fillRect(8 + (i % 2) * ((w - 24) / 2 + 8), y0 + Math.floor(i / 2) * 26, (w - 24) / 2, 22);
-    txt(
-      g,
-      s,
-      8 + (i % 2) * ((w - 24) / 2 + 8) + (w - 24) / 4,
-      y0 + Math.floor(i / 2) * 26 + 11,
-      13,
-      on ? '#000' : '#445',
-    );
+  const card = (p: G, k = 0.97, z = 0.0009) => {
+    const m = new THREE.Mesh(disc, faceMat(cardTex));
+    m.scale.setScalar(p.r * k);
+    m.position.z = z;
+    m.userData.dyn = true;
+    p.g.add(m);
+    return (h: number) => (m.rotation.z = h * D2R);
   };
-  const blink = Math.floor(st.time * 4) % 2 === 0;
-  warn('STALL', '#f33', t.stallWarn && blink, 0);
-  warn('PULL UP', '#f33', t.agl < 60 && t.vsFpm < -1400 && !t.onGround && blink, 1);
-  warn('PARK BRK', '#fb0', st.park, 2);
-  warn('LOW FUEL', '#fb0', t.fuel < 20, 3);
-  warn('LAND LT', '#8cf', st.lights, 4);
-  warn(t.onGround ? 'ON GROUND' : 'AIRBORNE', '#6c6', true, 5);
-}
-
-function drawButton(g, label, on, hot, w, h) {
-  g.fillStyle = hot ? '#fff' : on ? '#3a7a3a' : '#1c2026';
-  g.fillRect(0, 0, w, h);
-  g.strokeStyle = on ? '#9f9' : '#667';
-  g.lineWidth = 4;
-  g.strokeRect(2, 2, w - 4, h - 4);
-  const parts = label.split(' ');
-  const fs = parts.length > 1 ? 22 : 28;
-  parts.forEach((p, i) => txt(g, p, w / 2, h / 2 + (i - (parts.length - 1) / 2) * (fs + 2), fs, hot ? '#000' : '#ddd'));
-}
-
-// ---------- assembly ----------
-export function buildInstruments(panelGroup, heightAt) {
-  const BEZEL = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 }),
-    BACK = new THREE.MeshBasicMaterial({ color: 0x050607 });
-  const items = [];
-  const buttons = [];
-  const mk = (x, y, wm, hm, cw, ch, fn, hz = 12) => {
-    const cv = newCanvas(cw, ch),
-      g = cv.getContext('2d'),
-      tex = new THREE.CanvasTexture(cv);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(wm, hm),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true }),
-    );
-    m.position.set(x, y, 0.001);
-    panelGroup.add(m);
-    if (cw === 256) {
-      const r = new THREE.Mesh(new THREE.TorusGeometry(wm / 2 + 0.003, 0.0045, 8, 48), BEZEL);
-      r.position.set(x, y, 0.003);
-      panelGroup.add(r);
-      const bk = new THREE.Mesh(new THREE.CircleGeometry(wm / 2 + 0.006, 40), BACK);
-      bk.position.set(x, y, -0.0005);
-      panelGroup.add(bk);
-    } else {
-      const bk = new THREE.Mesh(new THREE.BoxGeometry(wm + 0.012, hm + 0.012, 0.006), BEZEL);
-      bk.position.set(x, y, -0.003);
-      panelGroup.add(bk);
+  const airplane = (p: G, z: number, s: number, mat: THREE.Material) => {
+    const g = new THREE.Group();
+    for (const [w, h, y] of [
+      [0.09, 0.95, 0],
+      [0.8, 0.11, 0.08],
+      [0.34, 0.08, -0.38],
+    ]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w * s * p.r, h * s * p.r, 0.0006), mat);
+      m.position.y = y * s * p.r;
+      g.add(m);
     }
-    items.push({ g, tex, fn, cw, ch, period: 1 / hz, acc: Math.random() * 0.1 });
-    return m;
+    g.position.z = z;
+    p.g.add(g);
   };
-  const D = 0.125,
-    cols = [-0.5, -0.35, -0.2],
-    rows = [0.315, 0.18];
-  mk(cols[0], rows[0], D, D, 256, 256, drawASI, 20);
-  mk(cols[1], rows[0], D, D, 256, 256, drawAI, 30);
-  mk(cols[2], rows[0], D, D, 256, 256, drawALT, 20);
-  mk(cols[0], rows[1], D, D, 256, 256, drawTC, 20);
-  mk(cols[1], rows[1], D, D, 256, 256, drawDG, 20);
-  mk(cols[2], rows[1], D, D, 256, 256, drawVSI, 15);
-  mk(-0.03, rows[0], D, D, 256, 256, drawNAV, 15);
-  mk(-0.03, rows[1], D, D, 256, 256, drawENG, 15);
-  mk(0.2, 0.255, 0.26, 0.26, 320, 320, (g, t, st) => drawRadar(g, t, st, 320, 320), 4);
-  mk(0.45, 0.255, 0.17, 0.26, 224, 336, (g, t, st) => drawTelemetry(g, t, st, 224, 336), 8);
-  // buttons
-  const defs = [
-    ['start', 'START'],
-    ['park', 'PARK BRAKE'],
-    ['lights', 'LAND LIGHT'],
-    ['range', 'RADAR RANGE'],
-    ['rwy', 'RESET RUNWAY'],
-    ['final', 'RESET FINAL'],
+  {
+    const p = gauge(287, 331, R0, null, [225, '']);
+    const c = card(p);
+    airplane(p, 0.0025, 0.75, orange);
+    const lub = new THREE.Mesh(new THREE.BoxGeometry(0.0012, 0.006, 0.0008), orange);
+    lub.position.set(0, R0 * 0.88, 0.003);
+    p.g.add(lub);
+    updaters.push((t) => c(t.hdg));
+  }
+  // ---------- vertical speed ----------
+  {
+    const a = (v: number) => {
+      const s = Math.sign(v),
+        m = Math.min(2000, Math.abs(v));
+      return -90 + s * (m < 1000 ? m * 0.096 : 96 + (m - 1000) * 0.076);
+    };
+    const p = gauge(
+      380,
+      330,
+      R0,
+      dial((g) => {
+        for (let v = -2000; v <= 2000; v += 100)
+          if (v % 500 === 0 || Math.abs(v) < 1000) tick(g, a(v), v % 500 ? 214 : 196, 234, v % 500 ? 3 : 7);
+        for (const v of [-2000, -1500, -1000, -500, 0, 500, 1000, 1500])
+          label(g, `${Math.abs(v) / 100}`, a(v), 156, 38);
+        text(g, 'VERTICAL', 292, 200, 21);
+        text(g, 'SPEED', 292, 222, 21);
+        text(g, '100 FT PER MIN', 290, 312, 16);
+        text(g, 'UP', 150, 200, 20);
+        text(g, 'DN', 150, 312, 20);
+      }),
+    );
+    const n = needle(p, 0.84, 0.08, 0.003);
+    hub(p);
+    let v = 0;
+    updaters.push((t, _s, dt) => {
+      v += (t.vsFpm - v) * Math.min(1, dt * 1.2); // the real instrument lags
+      n(a(v));
+    });
+  }
+  // ---------- CDI 1 (ILS) and CDI 2 ----------
+  for (const [x, y, ils] of [
+    [473, 236, true],
+    [473, 331, false],
+  ] as [number, number, boolean][]) {
+    const p = gauge(x, y, R0, null, [225, '']);
+    const c = card(p, 0.97, 0.0009);
+    c(RWY.hdgMag);
+    const inner = new THREE.Mesh(
+      disc,
+      faceMat(
+        dial((g) => {
+          g.strokeStyle = INK;
+          g.lineWidth = 5;
+          for (let i = 1; i <= 5; i++)
+            for (const s of [-1, 1]) {
+              g.fillStyle = INK;
+              g.beginPath();
+              g.arc(256 + s * i * 40, 256, 7, 0, 7);
+              g.fill();
+              g.beginPath();
+              g.arc(256, 256 + s * i * 40, 7, 0, 7);
+              g.fill();
+            }
+          g.beginPath();
+          g.arc(256, 256, 22, 0, 7);
+          g.stroke();
+          text(g, ils ? 'ILS' : 'VOR', 120, 130, 30);
+        }),
+      ),
+    );
+    inner.scale.setScalar(R0 * 0.62);
+    inner.position.z = 0.0016;
+    p.g.add(inner);
+    const mk = (w: number, h: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.0006), needleMat);
+      m.position.z = 0.003;
+      m.userData.dyn = true;
+      p.g.add(m);
+      return m;
+    };
+    const lo = mk(0.0011, R0 * 1.16),
+      gs = mk(R0 * 1.16, 0.0011);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.0035, 0.0006), M.red);
+    flag.position.set(-R0 * 0.32, R0 * 0.28, 0.0036);
+    flag.userData.dyn = true;
+    p.g.add(flag);
+    let lx = 0,
+      gy = 0;
+    updaters.push((t, _s, dt) => {
+      const on = ils && t.ilsValid,
+        k = Math.min(1, dt * 4);
+      lx += ((on ? clamp(t.loc, -1, 1) : 0) - lx) * k;
+      gy += ((on ? clamp(t.gs_dev, -1, 1) : ils ? 1 : 0) - gy) * k;
+      lo.position.x = lx * R0 * 0.49;
+      gs.position.y = gy * R0 * 0.49;
+      gs.visible = ils;
+      flag.visible = !on;
+    });
+  }
+  // ---------- tachometer ----------
+  {
+    const a = (v: number) => -128 + (clamp(v, 0, 3500) / 3500) * 256;
+    const p = gauge(
+      384,
+      425,
+      R0,
+      dial((g) => {
+        arc(g, a(2100), a(2700), 226, 16, '#1f9a3c');
+        tick(g, a(2700), 196, 238, 9, '#e3221a');
+        for (let v = 0; v <= 3500; v += 100) tick(g, a(v), v % 500 ? 214 : 196, 234, v % 500 ? 3 : 7);
+        for (let v = 0; v <= 3500; v += 500) label(g, `${v / 100}`, a(v), 158, 40);
+        text(g, 'RPM', 256, 176, 28);
+        text(g, 'x100', 256, 204, 20);
+        g.fillStyle = '#000';
+        g.fillRect(196, 330, 120, 34);
+        text(g, '1284.6', 256, 348, 27);
+        text(g, 'HOURS', 256, 382, 16);
+      }),
+    );
+    const n = needle(p, 0.85, 0.08, 0.003);
+    hub(p);
+    updaters.push((t) => n(a(t.rpm)));
+  }
+  // ---------- twin engine gauges ----------
+  const twin = (
+    x: number,
+    y: number,
+    title: string,
+    L: [string, string[]],
+    Rr: [string, string[]],
+    f: (t: Telemetry) => [number, number],
+    green: [number, number][],
+  ) => {
+    const r = 27 * PX;
+    const p = gauge(
+      x,
+      y,
+      r,
+      dial((g) => {
+        text(g, title, 256, 72, 34);
+        [L, Rr].forEach(([n, marks], i) => {
+          const s = i ? 1 : -1,
+            deg = (v: number) => s * (130 - v * 80);
+          arc(
+            g,
+            Math.min(deg(green[i][0]), deg(green[i][1])),
+            Math.max(deg(green[i][0]), deg(green[i][1])),
+            214,
+            20,
+            '#1f9a3c',
+          );
+          marks.forEach((m, k) => {
+            const v = k / (marks.length - 1);
+            tick(g, deg(v), 190, 236, 8);
+            label(g, m, deg(v), 150, 36);
+          });
+          text(g, n, 256 + s * 62, 410, 30);
+        });
+      }),
+    );
+    const mk = (s: number) => {
+      const o = new THREE.Group(),
+        m = new THREE.Mesh(new THREE.BoxGeometry(0.0016, r * 0.62, 0.0006), needleMat);
+      m.position.y = r * 0.52;
+      o.add(m);
+      o.position.z = 0.003;
+      o.userData.dyn = true;
+      p.g.add(o);
+      return (v: number) => (o.rotation.z = -s * (130 - clamp(v, 0, 1) * 80) * D2R);
+    };
+    const a = mk(-1),
+      b = mk(1);
+    hub(p, 0.16);
+    updaters.push((t) => {
+      const [u, v] = f(t);
+      a(u);
+      b(v);
+    });
+  };
+  twin(
+    48,
+    324,
+    'FUEL GAL',
+    ['LEFT', ['0', '10', '26']],
+    ['RIGHT', ['0', '10', '26']],
+    (t) => [t.fuel / 200, t.fuel / 200 - 0.03],
+    [
+      [0.2, 1],
+      [0.2, 1],
+    ],
+  );
+  twin(
+    112,
+    321,
+    'EGT  °F',
+    ['EGT', ['', '', '']],
+    ['GPH', ['0', '10', '20']],
+    (t) => [(t.egt - 200) / 700, t.fuelFlow / 3.785 / 20],
+    [
+      [0.5, 0.8],
+      [0, 0.6],
+    ],
+  );
+  twin(
+    60,
+    393,
+    'OIL',
+    ['°F', ['75', '', '245']],
+    ['PSI', ['0', '60', '115']],
+    (t) => [(t.oilT - 24) / 94, t.rpm > 300 ? 0.35 + t.rpm / 9000 : 0],
+    [
+      [0.2, 0.9],
+      [0.4, 0.8],
+    ],
+  );
+  twin(
+    120,
+    390,
+    'VAC  AMP',
+    ['VAC', ['3', '5', '7']],
+    ['AMP', ['-60', '0', '60']],
+    (t) => [t.rpm > 600 ? 0.52 : 0, 0.55],
+    [
+      [0.4, 0.6],
+      [0.45, 0.65],
+    ],
+  );
+
+  // ---------- displays ----------
+  const screens: {
+    draw: (g: Ctx, t: Telemetry, s: PanelState) => void;
+    g: Ctx;
+    tex: THREE.Texture;
+    every: number;
+    acc: number;
+  }[] = [];
+  function screen(
+    parent: THREE.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    W: number,
+    H: number,
+    hz: number,
+    draw: (g: Ctx, t: Telemetry, s: PanelState) => void,
+  ) {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }),
+    );
+    m.position.set(x, y, z);
+    parent.add(m);
+    screens.push({ draw, g: c.getContext('2d'), tex, every: 1 / hz, acc: 99 });
+    return m;
+  }
+  /** Rack-mounted unit in photo pixel coordinates. */
+  const unit = (x0: number, y0: number, x1: number, y1: number) => {
+    const w = (x1 - x0) * PX,
+      h = (y1 - y0) * PX,
+      m = new THREE.Mesh(new RoundedBoxGeometry(w, h, 0.012, 3, 0.002), M.black);
+    m.position.set(px((x0 + x1) / 2), py((y0 + y1) / 2), PANEL_Z + 0.005);
+    m.castShadow = m.receiveShadow = true;
+    root.add(m);
+    return PANEL_Z + 0.0113;
+  };
+  const knob = (x: number, y: number, r = 0.0068, z = PANEL_Z + 0.011) => {
+    for (const [k, d] of [
+      [1, 0.009],
+      [0.62, 0.017],
+    ]) {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r * k * 0.94, r * k, d, 24).rotateX(Math.PI / 2), M.gloss);
+      m.position.set(px(x), py(y), z + d / 2);
+      m.castShadow = true;
+      root.add(m);
+    }
+  };
+  const keyGeo = new RoundedBoxGeometry(0.0085, 0.0042, 0.003, 2, 0.001),
+    keyMat = M.plastic(0x2b2c2e, 0.5);
+  const keys = (xs: number[], y: number, z: number, s = 1) => {
+    for (const x of xs) {
+      const m = new THREE.Mesh(keyGeo, keyMat);
+      m.scale.setScalar(s);
+      m.position.set(px(x), py(y), z + 0.001);
+      root.add(m);
+    }
+  };
+  const seg = (g: Ctx, s: string, x: number, y: number, size: number, col: string, al: CanvasTextAlign = 'left') => {
+    g.textAlign = al;
+    g.textBaseline = 'middle';
+    g.fillStyle = col;
+    g.font = `bold ${size}px Menlo, "Courier New", monospace`;
+    g.fillText(s, x, y);
+  };
+  const AMBER = '#ff8a3c';
+  {
+    let z = unit(538, 184, 704, 214); // audio panel
+    keys([560, 578, 596, 614, 632, 650, 668], 193, z, 0.9);
+    keys([596, 614, 632, 650], 205, z, 0.9);
+    knob(549, 201, 0.0055);
+    knob(692, 201, 0.0055);
+    z = unit(538, 219, 698, 323); // multi-function display: terrain map
+    screen(root, px(611), py(271), z + 0.0003, 128 * PX, 88 * PX, 512, 352, 5, drawMap);
+    keys(
+      [688, 688, 688, 688].map((x) => x),
+      250,
+      z,
+    );
+    for (let i = 0; i < 4; i++) keys([688], 240 + i * 14, z);
+    knob(688, 309, 0.0062);
+    targets.push({ id: 'range', pos: new THREE.Vector3(px(612), py(271), PANEL_Z + 0.02), r: 0.045, hot: 0 });
+    z = unit(537, 326, 697, 377); // GPS
+    screen(root, px(613), py(346), z + 0.0003, 92 * PX, 27 * PX, 368, 108, 3, (g, t) => {
+      g.fillStyle = '#04120a';
+      g.fillRect(0, 0, 368, 108);
+      seg(g, 'KSBA  RWY 07', 10, 20, 24, '#56e08a');
+      seg(g, `DIS ${t.dme.toFixed(1)}nm`, 10, 54, 24, '#56e08a');
+      seg(g, `GS ${t.gs.toFixed(0)}kt`, 210, 54, 24, '#56e08a');
+      seg(g, `ALT ${(Math.round(t.altFt / 10) * 10).toFixed(0)}ft`, 10, 88, 24, '#56e08a');
+      seg(g, `AGL ${Math.max(0, t.agl * 3.281).toFixed(0)}`, 210, 88, 24, '#56e08a');
+    });
+    keys([560, 578, 596, 614, 632, 650, 668], 370, z, 0.85);
+    knob(549, 350);
+    knob(683, 350);
+    const radio = (x0: number, y0: number, x1: number, y1: number, a: string, b: string) => {
+      const k = unit(x0, y0, x1, y1),
+        cx = (x0 + x1) / 2;
+      screen(root, px(cx), py(y0 + 15), k + 0.0003, (x1 - x0 - 16) * PX, 18 * PX, 576, 72, 0.2, (g) => {
+        g.fillStyle = '#120403';
+        g.fillRect(0, 0, 576, 72);
+        [a, '121.50', b, '113.80'].forEach((s, i) => {
+          seg(g, s, 14 + i * 142, 32, 32, AMBER);
+          seg(g, ['COMM', 'STBY', 'NAV', 'STBY'][i], 14 + i * 142, 62, 14, '#b06030');
+        });
+      });
+      knob(x0 + 38, y1 - 13);
+      knob(cx + 2, y1 - 13);
+      knob(x1 - 17, y1 - 13);
+      keys([x0 + 16, x0 + 58, cx - 22, cx + 24, cx + 42], y1 - 13, k);
+    };
+    radio(533, 380, 697, 430, '119.70', RWY.freq);
+    radio(728, 250, 884, 303, '132.65', '114.90');
+    const xpdr = (x0: number, y0: number, x1: number, y1: number) => {
+      const k = unit(x0, y0, x1, y1);
+      screen(root, px((x0 + x1) / 2 - 10), py(y0 + 11), k + 0.0003, 118 * PX, 14 * PX, 472, 56, 1, (g, t) => {
+        g.fillStyle = '#120403';
+        g.fillRect(0, 0, 472, 56);
+        seg(g, `FL ${String(Math.max(0, Math.round(t.altFt / 100))).padStart(3, '0')}`, 14, 30, 34, AMBER);
+        seg(g, 'ALT  R', 200, 30, 24, AMBER);
+        seg(g, '1200', 458, 30, 38, AMBER, 'right');
+      });
+      keys(
+        Array.from({ length: 8 }, (_, i) => x0 + 14 + i * 15.5),
+        y1 - 8,
+        k,
+        0.9,
+      );
+      knob(x1 - 11, (y0 + y1) / 2);
+    };
+    xpdr(533, 432, 697, 464);
+    // clock / OAT, annunciators
+    unit(76, 222, 131, 276);
+    screen(root, px(103), py(249), PANEL_Z + 0.0116, 40 * PX, 34 * PX, 160, 136, 1, (g, _t, s) => {
+      g.fillStyle = '#a7b09a';
+      g.fillRect(0, 0, 160, 136);
+      const m = Math.floor(s.time / 60),
+        q = Math.floor(s.time % 60);
+      seg(g, '18°C', 80, 38, 32, '#1a1d17', 'center');
+      seg(g, `${String(m).padStart(2, '0')}:${String(q).padStart(2, '0')}`, 80, 96, 44, '#1a1d17', 'center');
+    });
+    screen(root, px(346), py(177), PANEL_Z + 0.001, 82 * PX, 22 * PX, 410, 110, 4, (g, t, s) => {
+      g.fillStyle = '#090909';
+      g.fillRect(0, 0, 410, 110);
+      const on = Math.floor(s.time * 3) % 2 === 0;
+      const w = (txt: string, x: number, y: number, lit: boolean, c: string) =>
+        seg(g, txt, x, y, 25, lit ? c : '#1d1a18', 'center');
+      w('L LOW FUEL R', 128, 30, t.fuel < 35, '#ffb020');
+      w('OIL PRESS', 310, 30, t.rpm < 400, '#ff3020');
+      w('STALL', 90, 80, t.stallWarn && on, '#ff3020');
+      w('BRAKE', 210, 80, s.park, '#ffb020');
+      w('PULL UP', 328, 80, t.agl < 70 && t.vsFpm < -1300 && !t.onGround && on, '#ff3020');
+    });
+  }
+
+  // ---------- tablet: telemetry and simulator functions ----------
+  const buttons = [
+    ['rwy', 'RUNWAY'],
+    ['final', 'ILS FINAL'],
     ['view', 'VIEW'],
     ['center', 'RE-CENTER'],
   ];
-  defs.forEach(([id, lab], i) => {
-    const x = -0.52 + i * 0.155,
-      y = 0.055;
-    const cv = newCanvas(128, 64),
-      g = cv.getContext('2d'),
-      tex = new THREE.CanvasTexture(cv);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.055), new THREE.MeshBasicMaterial({ map: tex }));
-    m.position.set(x, y, 0.001);
-    panelGroup.add(m);
-    const b = { id, label: lab, g, tex, on: false, hot: 0, pos: new THREE.Vector3(x, y, panelGroup.position.z + 0.02) };
-    buttons.push(b);
-    drawButton(g, lab, false, false, 128, 64);
-    tex.needsUpdate = true;
+  const TW = 0.13,
+    TH = 0.184,
+    W = 416,
+    H = 589;
+  const rect = (i: number) => [14 + (i % 2) * 198, 432 + Math.floor(i / 2) * 74, 190, 66];
+  const own: PokeTarget[] = [];
+  screen(tablet, 0, 0, 0.0005, TW, TH, W, H, 6, (g, t) => {
+    g.fillStyle = '#0b1016';
+    g.fillRect(0, 0, W, H);
+    seg(g, 'FLIGHT DATA', 16, 26, 24, '#7fb4ff');
+    seg(g, 'KSBA 07', W - 16, 26, 20, '#8a96a5', 'right');
+    const rows: [string, string, string][] = [
+      ['IAS', t.ias.toFixed(0), 'kt'],
+      ['GROUND SPD', t.gs.toFixed(0), 'kt'],
+      ['ALTITUDE', t.altFt.toFixed(0), 'ft'],
+      ['HEIGHT', Math.max(0, t.agl * 3.281).toFixed(0), 'ft'],
+      ['VERT SPD', t.vsFpm.toFixed(0), 'fpm'],
+      ['PITCH', t.pitch.toFixed(1), '°'],
+      ['BANK', t.bank.toFixed(1), '°'],
+      ['AOA', t.alpha.toFixed(1), '°'],
+      ['LOAD', t.g.toFixed(2), 'g'],
+      ['POWER', (t.power * 100).toFixed(0), '%'],
+      ['TRIM', (t.trim * 100).toFixed(0), '%'],
+    ];
+    rows.forEach(([a, b, c], i) => {
+      const y = 64 + i * 33;
+      if (i % 2) {
+        g.fillStyle = '#111922';
+        g.fillRect(8, y - 16, W - 16, 32);
+      }
+      seg(g, a, 18, y, 20, '#8a96a5');
+      seg(g, b, W - 78, y, 25, '#f0f4f8', 'right');
+      seg(g, c, W - 16, y, 18, '#8a96a5', 'right');
+    });
+    buttons.forEach(([, l], i) => {
+      const [x, y, w, h] = rect(i);
+      g.fillStyle = own[i]?.hot > 0 ? '#5b93e6' : '#1c2a3a';
+      g.beginPath();
+      g.roundRect(x, y, w, h, 12);
+      g.fill();
+      seg(g, l, x + w / 2, y + h / 2, 24, '#e8eef5', 'center');
+    });
   });
-  const update = (t, st, dt) => {
-    for (const it of items) {
-      it.acc += dt;
-      if (it.acc >= it.period) {
-        it.acc = 0;
-        it.fn(it.g, t, st);
-        it.tex.needsUpdate = true;
+  tablet.updateMatrix();
+  buttons.forEach(([id], i) => {
+    const [x, y, w, h] = rect(i);
+    const b: PokeTarget = {
+      id,
+      pos: new THREE.Vector3(((x + w / 2) / W - 0.5) * TW, (0.5 - (y + h / 2) / H) * TH, 0.008).applyMatrix4(
+        tablet.matrix,
+      ),
+      r: 0.022,
+      hot: 0,
+    };
+    own.push(b);
+    targets.push(b);
+  });
+  void yellow;
+
+  return {
+    targets,
+    update(t: Telemetry, s: PanelState, dt: number) {
+      for (const u of updaters) u(t, s, dt);
+      for (const b of targets) b.hot = Math.max(0, b.hot - dt);
+      let budget = 1; // at most one canvas upload per frame keeps the frame time flat
+      for (const c of screens) {
+        c.acc += dt;
+        if (c.acc >= c.every && budget > 0) {
+          c.acc = 0;
+          budget--;
+          c.draw(c.g, t, s);
+          c.tex.needsUpdate = true;
+        }
       }
-    }
-    for (const b of buttons) {
-      const on =
-        b.id === 'park'
-          ? st.park
-          : b.id === 'lights'
-            ? st.lights
-            : b.id === 'start'
-              ? st.starting || st.running
-              : b.id === 'view'
-                ? st.view === 'chase'
-                : false;
-      const hot = b.hot > 0;
-      b.hot = Math.max(0, b.hot - dt);
-      if (on !== b.on || hot !== b.drawnHot) {
-        b.on = on;
-        b.drawnHot = hot;
-        drawButton(b.g, b.label, on, hot, 128, 64);
-        b.tex.needsUpdate = true;
-      }
-    }
+    },
   };
-  return { items, buttons, update };
+}
+
+/** Heading-up terrain map with runway, localizer course and height colouring relative to the aircraft. */
+function drawMap(g: Ctx, t: Telemetry, s: PanelState) {
+  const W = 512,
+    H = 352,
+    { flight, heightAt } = s,
+    P = flight.pos;
+  const range = s.radarRange * 1000,
+    cx = W / 2,
+    cy = H * 0.74,
+    k = (H * 0.68) / range,
+    hd = (t.hdg - RWY.hdgMag) * D2R,
+    sin = Math.sin(hd),
+    cos = Math.cos(hd),
+    C = 11;
+  const h: number[][] = [];
+  const nx = Math.ceil(W / C) + 1,
+    ny = Math.ceil(H / C) + 1;
+  for (let j = 0; j < ny; j++) {
+    h[j] = [];
+    for (let i = 0; i < nx; i++) {
+      const f = (cy - (j + 0.5) * C) / k,
+        r = ((i + 0.5) * C - cx) / k;
+      h[j][i] = heightAt(P.x + f * sin + r * cos, P.z - f * cos + r * sin);
+    }
+  }
+  for (let j = 0; j < ny - 1; j++)
+    for (let i = 0; i < nx - 1; i++) {
+      const e = h[j][i],
+        rel = e - Math.max(P.y, 60),
+        shade = clamp(1 + ((e - h[j][i + 1] + (e - h[j + 1][i])) / (C / k)) * 1.6, 0.55, 1.5);
+      let c: [number, number, number];
+      if (e <= 0.3) c = [12, 38, 74];
+      else if (!t.onGround && rel > -30) c = [190, 30, 22];
+      else if (!t.onGround && rel > -150) c = [186, 140, 16];
+      else {
+        const v = clamp(e / 1100, 0, 1);
+        c = [38 + v * 120, 84 + v * 18, 40 + v * 26];
+      }
+      g.fillStyle = e <= 0.3 ? `rgb(${c})` : `rgb(${c.map((q) => Math.min(255, q * shade) | 0)})`;
+      g.fillRect(i * C, j * C, C + 0.5, C + 0.5);
+    }
+  const S = (x: number, z: number): [number, number] => {
+    const dx = x - P.x,
+      dz = z - P.z;
+    return [cx + (dx * cos + dz * sin) * k, cy - (dx * sin - dz * cos) * k];
+  };
+  g.lineWidth = 2;
+  g.strokeStyle = '#e24be0';
+  g.setLineDash([9, 6]);
+  g.beginPath();
+  g.moveTo(...S(0, RWY.thrZ));
+  g.lineTo(...S(0, RWY.thrZ + 18520));
+  g.stroke();
+  g.setLineDash([]);
+  g.lineWidth = Math.max(4, RWY.width * k);
+  g.strokeStyle = '#f2f2f2';
+  g.beginPath();
+  g.moveTo(...S(0, RWY.thrZ));
+  g.lineTo(...S(0, RWY.endZ));
+  g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,.5)';
+  g.lineWidth = 1.5;
+  for (const f of [0.5, 1]) {
+    g.beginPath();
+    g.arc(cx, cy, range * f * k, Math.PI * 1.12, Math.PI * 1.88);
+    g.stroke();
+  }
+  g.fillStyle = '#fff';
+  g.beginPath();
+  g.moveTo(cx, cy - 15);
+  g.lineTo(cx + 10, cy + 11);
+  g.lineTo(cx, cy + 5);
+  g.lineTo(cx - 10, cy + 11);
+  g.fill();
+  g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(0,0,0,.6)';
+  g.fillRect(0, 0, W, 30);
+  g.font = 'bold 20px Arial';
+  g.fillStyle = '#9fe8b0';
+  g.textAlign = 'left';
+  g.fillText('TERRAIN', 8, 16);
+  g.textAlign = 'center';
+  g.fillStyle = '#fff';
+  g.fillText(`${String(Math.round(t.hdg) % 360 || 360).padStart(3, '0')}°M`, cx, 16);
+  g.textAlign = 'right';
+  g.fillStyle = '#9fe8b0';
+  g.fillText(`${s.radarRange} km`, W - 8, 16);
 }

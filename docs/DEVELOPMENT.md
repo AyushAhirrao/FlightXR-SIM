@@ -19,12 +19,8 @@ Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor
 
 ## Testing without a headset
 
-- Unit tests cover the flight model and cockpit geometry.
-- The desktop mode (keyboard + mouse) exercises everything except grabbing and haptics.
-- `window.__sim` exposes the running simulation in the console for experiments.
-- Final checks for input and haptics must be done on a headset. Use `?debug` to see controller values.
-
-## Adding an aircraft (planned)
-
-Aircraft will become data files (mass, inertia, coefficients, gear, engine, cockpit layout). Until then the Cessna is
-hard-coded in `sim/flight.ts` and `cockpit/aircraft.ts`.
+- `npm test`: flight model against handbook figures, handling, yoke geometry.
+- `npm run test:xr`: builds the app and drives it in Chrome or Brave with an emulated Quest 3 (IWER). Checks that each
+  hand can grab and move the yoke, throttle and flaps. Not part of CI, because it needs a GPU browser.
+- `?debug` shows live controller state in the headset; `window.__sim` exposes the running simulation.
+- Haptic strength, comfort and frame rate can only be judged on a real headset.

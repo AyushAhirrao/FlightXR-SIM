@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Tool: renders a glTF tree to a transparent billboard. Used once to make public/textures/tree_*.webp -->
+<script type="module">
+  import * as THREE from 'three';
+  import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+  const u = new URLSearchParams(location.search).get('m');
+  const S = 1024,
+    r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+  r.setSize(S, S);
+  r.setClearColor(0, 0);
+  r.toneMapping = THREE.NoToneMapping;
+  document.body.append(r.domElement);
+  const s = new THREE.Scene();
+  s.add(new THREE.HemisphereLight(0xffffff, 0x99a088, 3.2));
+  const d = new THREE.DirectionalLight(0xffffff, 2.2);
+  d.position.set(0.4, 1.5, 0.8);
+  s.add(d);
+  new GLTFLoader().load(
+    u,
+    (g) => {
+      g.scene.traverse((o) => {
+        if (o.isMesh) {
+          o.material.metalness = 0;
+          if (o.material.alphaTest || o.material.transparent) {
+            o.material.alphaTest = 0.4;
+            o.material.transparent = false;
+          }
+          o.material.side = 2;
+        }
+      });
+      s.add(g.scene);
+      const b = new THREE.Box3().setFromObject(g.scene),
+        c = b.getCenter(new THREE.Vector3()),
+        z = b.getSize(new THREE.Vector3());
+      const h = Math.max(z.x, z.y, z.z) / 2;
+      const cam = new THREE.OrthographicCamera(-h, h, 2 * h, 0, 0.01, 500);
+      cam.position.set(c.x, b.min.y, c.z + 100);
+      r.render(s, cam);
+      window.done = { size: z.toArray(), png: r.domElement.toDataURL('image/png') };
+    },
+    undefined,
+    (e) => (window.done = { err: String(e) }),
+  );
+</script>

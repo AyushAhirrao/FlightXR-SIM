@@ -4,8 +4,8 @@ A realistic flight simulator for WebXR (Meta Quest and other VR headsets) built 
 a two-handed yoke, throttle quadrant and flap lever that you grab with the controllers, with haptic feedback on every
 detent, stop and vibration.
 
-> Status: early development (`v0.2`). One aircraft (Cessna-172-class), one airfield, one flight model. See the
-> [roadmap](docs/ROADMAP.md) for where it is going: real-world maps, live weather, more aircraft.
+> Status: early development (`v0.3`). A Cessna 172S at the real Santa Barbara airport (KSBA), with a flight model checked
+> against the handbook. See the [roadmap](docs/ROADMAP.md).
 
 ## Quick start
 
@@ -24,6 +24,7 @@ Quest over USB: `adb reverse tcp:5173 tcp:5173`, then open `http://localhost:517
 | `npm run build`        | Typecheck + production build into `dist/`    |
 | `npm run check`        | Typecheck, lint and tests (what CI runs)     |
 | `npm test`             | Unit tests (flight model, cockpit geometry)  |
+| `npm run test:xr` | Emulated Quest 3 interaction test |
 | `npm run format`       | Prettier                                     |
 
 Append `?debug` to the URL to show live controller state inside the headset.
@@ -34,6 +35,7 @@ Append `?debug` to the URL to show live controller state inside the headset.
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development guide](docs/DEVELOPMENT.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Data and asset credits](docs/CREDITS.md)
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 ## Stack
@@ -42,4 +44,5 @@ three.js · TypeScript · Vite · Vitest · ESLint · Prettier · GitHub Actions
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Code: MIT, see [LICENSE](LICENSE). Data and assets: see [credits](docs/CREDITS.md). Building data © OpenStreetMap
+contributors (ODbL).

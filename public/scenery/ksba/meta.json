@@ -1,0 +1,22 @@
+{
+  "id": "KSBA",
+  "name": "Santa Barbara Municipal",
+  "lat": 34.4277165,
+  "lon": -119.84463149999999,
+  "headingTrue": 88.56411162483778,
+  "runwayLength": 1845.9201313428289,
+  "levels": {
+    "near": {
+      "size": 4096.0,
+      "n": 129
+    },
+    "mid": {
+      "size": 16384.0,
+      "n": 257
+    },
+    "far": {
+      "size": 81920.0,
+      "n": 257
+    }
+  }
+}

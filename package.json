@@ -1,8 +1,8 @@
 {
   "name": "skyforge-xr",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "SkyForge XR — a realistic WebXR flight simulator with physical cockpit controls and haptics.",
+  "description": "SkyForge XR \u2014 a realistic WebXR flight simulator with physical cockpit controls and haptics.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -18,7 +18,8 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm run lint && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "test:xr": "vite build && node tests/e2e/xr.mjs"
   },
   "dependencies": {
     "three": "^0.188.0"
@@ -28,6 +29,8 @@
     "@types/three": "^0.188.0",
     "eslint": "^10.17.0",
     "globals": "^17.15.1",
+    "iwer": "^2.10.0",
+    "playwright-core": "^1.66.1",
     "prettier": "^3.10.3",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.77.0",
