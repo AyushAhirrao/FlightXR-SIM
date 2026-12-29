@@ -73,6 +73,39 @@ flight-path marker on the runway threshold.
 **Loop:** 350 kt, afterburner, pull steadily. **Roll:** stick to one side. **Tight turn:** bank 80°, pull.
 **Cobra:** 200 kt, stick fully back for two seconds, then push forward.
 
+## Airbus A320
+
+| VR | Action |
+| --- | --- |
+| Side stick (left of the captain) | Hold it and tilt your wrist. Let go: the aircraft keeps its path and bank. |
+| Thrust levers (centre) | Push. They stop in the detents CL, FLX/MCT and TO/GA. On the ground, pull back past idle for reverse. |
+| Flap lever, speed brake (behind the thrust levers) | Hold and move back / forward. |
+| Gear lever (right of the centre displays) | Hold and move up / down. Or A in flight. |
+| Any switch | Point at it: its name appears. Trigger = press. Or touch it. |
+| Knobs on the autopilot panel | Point at one and use the thumbstick. |
+| Either thumbstick | X = rudder and nosewheel, Y = thrust. Release and push again to pass a detent. |
+
+| Keyboard and mouse | Action |
+| --- | --- |
+| Mouse | Click switches, wheel turns the knob under the pointer (Shift = faster) |
+| W / S | Thrust (release and press again to pass a detent; S at idle on the ground = reverse) |
+| F / V, G, K | Flaps, gear, speed brake |
+| N / J / H | Autopilot, autothrust, approach mode |
+
+**Takeoff:** parking brake off, thrust to TO/GA, pull gently at 140 kt to about 15° nose up, gear up. At 1,000 ft thrust to
+CL, flaps up in steps, autothrust and autopilot on.
+
+**Automatic landing:** ILS FINAL on the panel, then J, H, N (or A/THR, APPR and AP on the autopilot panel). Thrust to idle
+at touchdown. Spoilers and brakes work by themselves.
+
+**Cold and dark** (panel, COLD & DARK). The lower centre display always shows the next step:
+1. Overhead: BAT 1 and BAT 2, then APU MASTER SW and START. Wait for AVAIL.
+2. APU BLEED on, all six fuel pumps on, IR knobs on (attitude needs 30 s), beacon and nav lights on.
+3. Between the seats: ENGINE 1 MASTER, wait until it runs, then ENGINE 2 MASTER.
+4. APU BLEED and APU MASTER off. Flaps 1 or 2, autobrake MAX.
+
+START ENGINE on the panel does all of it for you.
+
 ## First flight
 
 Parking brake off, flaps 10°, full throttle. Pull gently at 55 kt, climb at 74 kt, flaps up.

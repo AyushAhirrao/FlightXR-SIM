@@ -93,7 +93,7 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
     };
   };
   const cabin = layer(3.4, 1.15, LOW_MEMORY ? 1024 : 2048, 5, 8, [0, 0.05, -0.2], LOW_MEMORY ? 2 : 1),
-    ground = layer(0, 7.2, LOW_MEMORY ? 1024 : 2048, 12, 420, [0, 0, 1.4], LOW_MEMORY ? 4 : 1);
+    ground = layer(0, 7.2, LOW_MEMORY ? 1024 : 2048, 32, 440, [0, 0, 1.4], LOW_MEMORY ? 4 : 1);
   cabin.light.shadow.camera.layers.set(CAST_CABIN);
   ground.light.shadow.camera.layers.set(CAST_GROUND);
   cabin.light.shadow.bias = -0.0005;
@@ -109,8 +109,8 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
     l.centre.copy(centre);
   };
   /** Fit both maps to an aircraft: where its cabin is, and how large it is. */
-  const fit = (cabinCentre: THREE.Vector3, size: number, centre: THREE.Vector3) => {
-    resize(cabin, 1.15, cabinCentre);
+  const fit = (cabinCentre: THREE.Vector3, size: number, centre: THREE.Vector3, half = 1.15) => {
+    resize(cabin, half, cabinCentre);
     resize(ground, size, centre);
     frame = 0;
   };

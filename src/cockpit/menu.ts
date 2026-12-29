@@ -2,7 +2,13 @@
 import * as THREE from 'three';
 import type { Telemetry } from '../sim/flight';
 
-const buttons = (jet: boolean, swapped: boolean): [id: string, label: string][] => [
+export type Kind = 'c172' | 'f22' | 'a320';
+export const NEXT: Record<Kind, [Kind, string]> = {
+  c172: ['f22', 'FLY F-22'],
+  f22: ['a320', 'FLY A320'],
+  a320: ['c172', 'FLY CESSNA'],
+};
+const buttons = (kind: Kind, swapped: boolean): [id: string, label: string][] => [
   ['rwy', 'RESTART'],
   ['final', 'ILS FINAL'],
   ['start', 'START ENGINE'],
@@ -11,10 +17,10 @@ const buttons = (jet: boolean, swapped: boolean): [id: string, label: string][] 
   ['view', 'VIEW'],
   ['center', 'RE-CENTER'],
   ['range', 'MAP RANGE'],
-  ['side', jet ? (swapped ? 'STICK RIGHT' : 'STICK LEFT') : swapped ? 'LEFT SEAT' : 'RIGHT SEAT'],
-  ['plane', jet ? 'FLY CESSNA' : 'FLY F-22'],
+  ['side', kind === 'f22' ? (swapped ? 'STICK RIGHT' : 'STICK LEFT') : swapped ? 'LEFT SEAT' : 'RIGHT SEAT'],
+  ['plane', NEXT[kind][1]],
   ['menu', 'CLOSE'],
-  ...(jet ? ([['gear', 'GEAR']] as [string, string][]) : []),
+  ...((kind === 'f22' ? [['gear', 'GEAR']] : kind === 'a320' ? [['cold', 'COLD & DARK']] : []) as [string, string][]),
 ];
 const W = 832,
   H = 1032,
@@ -41,7 +47,7 @@ export interface Touch {
 
 export class Menu {
   readonly root = new THREE.Group();
-  private buttons = buttons(false, false);
+  private buttons = buttons('c172', false);
   private g: CanvasRenderingContext2D;
   private tex: THREE.CanvasTexture;
   private hover: Record<Side, number> = { left: -1, right: -1, mouse: -1 };
@@ -78,8 +84,9 @@ export class Menu {
   }
 
   /** Hang the panel in a cockpit, beside the pilot and facing them. */
-  place(parent: THREE.Object3D, eye: THREE.Vector3, jet: boolean, swapped: boolean) {
-    this.buttons = buttons(jet, swapped);
+  place(parent: THREE.Object3D, eye: THREE.Vector3, kind: Kind, swapped: boolean) {
+    const jet = kind !== 'c172';
+    this.buttons = buttons(kind, swapped);
     parent.add(this.root);
     // orientation is worked out in the aircraft frame, so it does not depend on how the aircraft is flying
     // from the right-hand seat the free side is towards the middle of the cabin

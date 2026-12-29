@@ -4,6 +4,16 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.7.0]
+### Added
+- Airbus A320: full flight deck with six displays, autopilot panel, thrust levers with detents and reverse, flap, speed
+  brake and gear levers, side sticks on both sides, and an overhead panel with 60 working switches.
+- Systems model behind the switches: batteries, generators, APU, ground power, bleed air, fuel pumps, three hydraulic
+  circuits, engine start sequence, fire push buttons, exterior lights. Cold and dark start.
+- Airbus-style flight laws (g, bank, pitch, angle-of-attack and speed limits), autothrust, and an autopilot with heading,
+  altitude, vertical speed, ILS approach and automatic landing. Two separate engines.
+- Point at a switch to see its name; trigger or mouse click works it, thumbstick or mouse wheel turns a knob.
+
 ## [0.6.0]
 ### Added
 - Swap sides: F-22 stick on the left and throttles on the right, or the right-hand seat in the Cessna. Remembered.

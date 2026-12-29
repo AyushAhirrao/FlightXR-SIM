@@ -41,6 +41,14 @@ transonic rise. The stick commands rates; each axis is limited by what the tails
 Each aircraft is a `Craft` entry in `main.ts` (flight model, meshes, displays, eye point, grabbable controls). The HUD
 (`cockpit/jetpit.ts`) turns every pixel of the glass into a viewing direction, so symbols sit at infinity.
 
+### A320 (`sim/a320.ts`, `sim/systems.ts`)
+
+`Airliner` extends `Flight` like the F-22. `laws()` turns the stick (or the autopilot) into pitch and roll rates and applies
+the protections. `Systems` holds every switch; lights on the panel are derived from it (`light()`), never stored. The
+overhead panel (`cockpit/overhead.ts`) is a table of items in millimetres: add a line there and an id in `SwitchId` for a
+new switch. Legends share one canvas that is redrawn only when `sys.rev` changes. `tests/a320.test.ts` flies a take-off,
+cruise, each protection, one engine out, an autopilot climb, an automatic landing and a cold start.
+
 ## World
 
 - **0-2 km**: 32 m elevation grid, 1 m photo (0.5 m over the airfield).

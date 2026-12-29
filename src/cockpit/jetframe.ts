@@ -35,7 +35,7 @@ const TRUNK: [number, number, number, number, number, number][] = [
   [15.9, 1.36, 0.02, 0.42, -0.46, 1.26],
 ];
 
-function at<S extends number[]>(table: S[], st: number): S {
+export function at<S extends number[]>(table: S[], st: number): S {
   let i = 0;
   while (i < table.length - 2 && st > table[i + 1][0]) i++;
   const a = table[i],
@@ -61,7 +61,7 @@ export function deckY(st: number, x: number) {
 }
 
 /** Skin a list of equal-length rings. Rows listed in `sharp` keep a hard edge (chines). */
-function skin(rings: THREE.Vector3[][], sharp: number[] = [], close = false) {
+export function skin(rings: THREE.Vector3[][], sharp: number[] = [], close = false) {
   const n = rings[0].length,
     P: number[] = [],
     N: THREE.Vector3[] = [],
@@ -124,7 +124,7 @@ function skin(rings: THREE.Vector3[][], sharp: number[] = [], close = false) {
 }
 
 /** Thin faceted panel (tails): outline in (u, v), bevelled edge, thickness along w. */
-function plate(
+export function plate(
   outline: [number, number][],
   t: number,
   bevel: number,

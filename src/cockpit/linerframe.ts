@@ -1,0 +1,665 @@
+// A320 exterior and flight-deck shell, built to published dimensions (length 37.57 m, span 35.8 m with sharklets,
+// fuselage 3.95 x 4.14 m, wing 122.6 m2). Stations are metres aft of the nose; y = 0 is the fuselage centre line.
+// Cockpit windows, cabin windows, doors and livery are signed-distance shapes in the shader, so skin, lining and glass
+// share the same openings.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { A320_CG } from '../sim/a320';
+import { airfoil, glowSprite, hinged, mirrorX } from './airframe';
+import { at, plate, skin } from './jetframe';
+
+/** [station, half width, y of greatest width, top, bottom] */
+const BODY: [number, number, number, number, number][] = [
+  [0, 0.02, -0.55, -0.53, -0.57],
+  [0.1, 0.27, -0.54, -0.28, -0.8],
+  [0.3, 0.49, -0.52, -0.08, -1.0],
+  [0.8, 0.84, -0.44, 0.2, -1.29],
+  [1.3, 1.08, -0.36, 0.42, -1.48],
+  [1.62, 1.2, -0.31, 0.58, -1.57],
+  [1.9, 1.29, -0.27, 0.85, -1.64],
+  [2.2, 1.38, -0.23, 1.12, -1.71],
+  [2.6, 1.49, -0.18, 1.35, -1.79],
+  [3.2, 1.63, -0.12, 1.58, -1.88],
+  [4.2, 1.81, -0.05, 1.85, -1.99],
+  [5.5, 1.94, 0, 2.02, -2.06],
+  [6.8, 1.975, 0, 2.07, -2.07],
+  [23.5, 1.975, 0, 2.07, -2.07],
+  [26, 1.93, 0.08, 2.06, -1.86],
+  [29, 1.67, 0.36, 2.0, -1.2],
+  [32, 1.22, 0.76, 1.86, -0.36],
+  [35, 0.64, 1.16, 1.64, 0.6],
+  [36.8, 0.26, 1.35, 1.52, 1.12],
+  [37.4, 0.12, 1.36, 1.44, 1.24],
+];
+const V = (x: number, y: number, st: number) => new THREE.Vector3(x, y, st - A320_CG);
+
+function ring(st: number, inset = 0, K = 26) {
+  const [, w, yc, yt, yb] = at(BODY, st),
+    r: THREE.Vector3[] = [];
+  for (let i = 0; i <= K * 2; i++) {
+    const a = (i / (K * 2)) * Math.PI * 2, // from the top, clockwise seen from behind
+      c = Math.cos(a),
+      s = Math.sin(a);
+    r.push(V(s * Math.max(0.002, w - inset), yc + (c > 0 ? yt - yc - inset : yc - yb - inset) * c, st));
+  }
+  return r;
+}
+const steps = (a: number, b: number, d: number) => {
+  const n = Math.max(1, Math.round((b - a) / d));
+  return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
+};
+
+const GLSL = /* glsl */ `
+  varying vec3 vB;
+  float edgeD(vec2 p, vec2 a, vec2 b) { vec2 d = normalize(b - a); return dot(p - a, vec2(d.y, -d.x)); }
+  float quadD(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d, float r) {
+    vec4 e = vec4(edgeD(p, a, b), edgeD(p, b, c), edgeD(p, c, d), edgeD(p, d, a)) + r;
+    vec4 q = max(e, 0.0); float m = max(max(e.x, e.y), max(e.z, e.w));
+    return min(m, 0.0) + length(q) - r;
+  }
+  float boxD(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
+  // the six flight-deck windows; negative = glass
+  float cockpit(vec3 b) {
+    float st = b.z + ${A320_CG.toFixed(1)}, ax = abs(b.x);
+    float front = max(quadD(vec2(ax, b.y), vec2(0.045, 0.575), vec2(0.80, 0.50), vec2(0.70, 1.02), vec2(0.045, 1.085), 0.05), st - 2.62);
+    float s1 = max(quadD(vec2(st, b.y), vec2(2.17, 0.47), vec2(2.92, 0.47), vec2(2.98, 1.05), vec2(2.47, 1.06), 0.06), 0.72 - ax);
+    float s2 = max(quadD(vec2(st, b.y), vec2(3.0, 0.52), vec2(3.52, 0.66), vec2(3.46, 0.98), vec2(3.06, 1.05), 0.07), 0.9 - ax);
+    return min(front, min(s1, s2));
+  }
+  float lineD(float d, float w) { float a = max(fwidth(d), 0.0008); return (1.0 - smoothstep(w, w + a, abs(d))) * min(1.0, w * 2.0 / a + 0.15); }
+`;
+const LIVERY = /* glsl */ `
+  float w = cockpit(vB);
+  if (w < 0.0) discard;
+  float st = vB.z + ${A320_CG.toFixed(1)}, ax = abs(vB.x);
+  vec3 white = vec3(0.80, 0.81, 0.82), navy = vec3(0.010, 0.030, 0.105), sky = vec3(0.02, 0.22, 0.52), grey = vec3(0.42, 0.44, 0.46);
+  float aa = max(fwidth(vB.y), 0.002);
+  // belly grey, tail sweeping up in the airline colours
+  vec3 col = mix(grey, white, smoothstep(-1.28 - aa, -1.28 + aa, vB.y));
+  float sweep = st - 25.2 - (vB.y + 2.0) * 1.35;
+  float ab = max(fwidth(sweep), 0.004);
+  col = mix(col, sky, smoothstep(-ab, ab, sweep));
+  col = mix(col, navy, smoothstep(-ab, ab, sweep - 0.9));
+  // cabin windows
+  if (ax > 1.5 && st > 6.7 && st < 30.6) {
+    float x = mod(st - 6.95, 0.533) - 0.2665;
+    float d = boxD(vec2(x, vB.y), vec2(0.0, 0.46), vec2(0.115, 0.165), 0.1);
+    float af = max(fwidth(vB.y), 0.0015);
+    col = mix(vec3(0.62), col, smoothstep(0.018 - af, 0.018 + af, d));
+    col = mix(vec3(0.018, 0.022, 0.03), col, smoothstep(-af, af, d));
+  }
+  // doors
+  float seam = 0.0;
+  if (ax > 1.2) {
+    seam = max(seam, lineD(boxD(vec2(st, vB.y), vec2(5.55, 0.12), vec2(0.42, 0.94), 0.14), 0.008));
+    seam = max(seam, lineD(boxD(vec2(st, vB.y), vec2(29.6, 0.12), vec2(0.40, 0.92), 0.14), 0.008));
+    seam = max(seam, lineD(boxD(vec2(st, vB.y), vec2(16.2, 0.46), vec2(0.26, 0.5), 0.1), 0.006));
+    seam = max(seam, lineD(boxD(vec2(st, vB.y), vec2(17.1, 0.46), vec2(0.26, 0.5), 0.1), 0.006));
+    if (vB.x > 0.0) seam = max(seam, lineD(boxD(vec2(st, vB.y), vec2(9.0, -1.02), vec2(0.9, 0.6), 0.1), 0.006));
+  }
+  // skin joints
+  for (int i = 0; i < 6; i++) seam = max(seam, lineD(st - (4.3 + float(i) * 5.33), 0.003) * 0.6);
+  seam = max(seam, lineD(st - 0.95 , 0.003));
+  col *= 1.0 - 0.5 * seam;
+  col = mix(vec3(0.012), col, smoothstep(0.022, 0.028, w)); // window seals
+  diffuseColor.rgb = col;
+`;
+const LINER = /* glsl */ `
+  float w = cockpit(vB);
+  if (w < -0.004) discard;
+  vec3 col = mix(vec3(0.16, 0.18, 0.20), vec3(0.30, 0.315, 0.33), smoothstep(0.2, 1.2, vB.y));
+  col = mix(vec3(0.012), col, smoothstep(0.012, 0.016, w));
+  diffuseColor.rgb = col * (0.75 + 0.5 * diffuseColor.g);
+`;
+
+function shell(m: THREE.MeshStandardMaterial, key: string, body: string) {
+  m.customProgramCacheKey = () => 'liner-' + key;
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vB;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = position;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + GLSL)
+      .replace('#include <map_fragment>', '#include <map_fragment>\n' + body);
+  };
+  return m;
+}
+
+export interface LinerParts {
+  ail: THREE.Object3D[]; // left, right
+  flaps: THREE.Object3D[]; // left inner, left outer, right inner, right outer
+  slats: THREE.Object3D[];
+  spoilers: THREE.Object3D[];
+  elev: THREE.Object3D[];
+  rudder: THREE.Object3D;
+  fans: THREE.Object3D[];
+  sleeves: THREE.Object3D[];
+  gear: THREE.Object3D[];
+  doors: THREE.Object3D[];
+  strobes: THREE.Sprite[];
+  beacons: THREE.Sprite[];
+  navs: THREE.Mesh[];
+  landing: THREE.SpotLight[];
+  taxi: THREE.SpotLight;
+  liner: THREE.Mesh;
+}
+
+export function buildLinerframe(lining: THREE.Texture, liningNormal: THREE.Texture) {
+  const ext = new THREE.Group(),
+    glass = new THREE.Group(),
+    parts = {} as LinerParts;
+  const gloss = { roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.08, envMapIntensity: 0.75 };
+  const paint = shell(new THREE.MeshPhysicalMaterial({ color: 0xffffff, ...gloss }), 'skin', LIVERY);
+  const wingM = new THREE.MeshPhysicalMaterial({
+    color: 0x8f9499,
+    roughness: 0.42,
+    clearcoat: 0.4,
+    envMapIntensity: 0.8,
+    side: THREE.DoubleSide,
+  });
+  const white = new THREE.MeshPhysicalMaterial({ color: 0xd4d6d8, ...gloss, side: THREE.DoubleSide });
+  const navy = new THREE.MeshPhysicalMaterial({ color: 0x0a1c44, ...gloss, side: THREE.DoubleSide });
+  const metal = new THREE.MeshStandardMaterial({
+    color: 0xcfd2d5,
+    metalness: 0.95,
+    roughness: 0.22,
+    envMapIntensity: 0.9,
+    side: THREE.DoubleSide,
+  });
+  const hot = new THREE.MeshStandardMaterial({
+    color: 0x6b645c,
+    metalness: 0.8,
+    roughness: 0.45,
+    side: THREE.DoubleSide,
+  });
+  const dark = new THREE.MeshStandardMaterial({
+    color: 0x0b0c0d,
+    roughness: 0.85,
+    envMapIntensity: 0.3,
+    side: THREE.DoubleSide,
+  });
+  const tyre = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.92, envMapIntensity: 0.4 });
+  const add = (g: THREE.BufferGeometry, m: THREE.Material, p: THREE.Object3D = ext) => {
+    const o = new THREE.Mesh(g, m);
+    p.add(o);
+    return o;
+  };
+
+  // ---------- fuselage ----------
+  const sts = [
+    ...steps(0, 0.3, 0.05),
+    ...steps(0.4, 4.2, 0.1),
+    ...steps(4.5, 7, 0.4),
+    12,
+    18,
+    23.5,
+    ...steps(24.2, 37.4, 0.8),
+  ];
+  add(
+    skin(
+      sts.map((s) => ring(s)),
+      [],
+      true,
+    ),
+    paint,
+  ).name = 'skin';
+  add(new THREE.SphereGeometry(0.115, 14, 10), dark).position.copy(V(0, 1.34, 37.36)); // APU exhaust
+  // wing-body fairing
+  {
+    const g = new THREE.SphereGeometry(1, 36, 20).scale(1.95, 0.62, 4.6);
+    add(g, new THREE.MeshPhysicalMaterial({ color: 0x9a9ea2, ...gloss })).position.copy(V(0, -1.72, 16.6));
+  }
+  const lm = shell(
+    new THREE.MeshStandardMaterial({
+      side: THREE.BackSide,
+      map: lining,
+      normalMap: liningNormal,
+      roughness: 0.88,
+      envMapIntensity: 0.9,
+    }),
+    'lining',
+    LINER,
+  );
+  {
+    const g = skin(
+      [...steps(1.2, 4.1, 0.08)].map((s) => ring(s, 0.05)),
+      [],
+      true,
+    );
+    const p = g.attributes.position,
+      uv = new Float32Array(p.count * 2);
+    for (let i = 0; i < p.count; i++) uv.set([p.getZ(i) * 3, (p.getY(i) + Math.abs(p.getX(i))) * 3], i * 2);
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    parts.liner = add(g, lm);
+  }
+  {
+    const gm = shell(
+      new THREE.MeshStandardMaterial({
+        color: 0x05080a,
+        transparent: true,
+        roughness: 0.05,
+        envMapIntensity: 0.28,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+      'glass',
+      'if (cockpit(vB) > 0.006) discard;',
+    );
+    add(
+      skin(
+        [...steps(1.4, 3.7, 0.1)].map((s) => ring(s, 0.02)),
+        [],
+        true,
+      ),
+      gm,
+      glass,
+    ).renderOrder = 8;
+  }
+
+  // ---------- wings ----------
+  const DIH = Math.tan((5.1 * Math.PI) / 180);
+  const wst = (x: number) => ({
+    x,
+    y: -1.22 + (x - 1.9) * DIH + Math.pow(Math.max(0, x - 6) / 11, 2) * 0.35, // the tip bends up in flight
+    le: 12.15 + 0.521 * x - A320_CG,
+    c: x < 6.4 ? 19.27 - (12.15 + 0.521 * x) : 3.79 - ((x - 6.4) / 10.65) * 2.25,
+  });
+  const TH = 0.115;
+  parts.ail = [];
+  parts.flaps = [];
+  parts.slats = [];
+  parts.spoilers = [];
+  const fixed: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    const flip = (g: THREE.BufferGeometry) => (s < 0 ? mirrorX(g) : g),
+      part = (x0: number, x1: number, f0: number, f1: number, t = TH) =>
+        flip(airfoil(wst(x0), wst(x1), f0, f1, t, 0.015));
+    fixed.push(
+      part(1.5, 6.4, 0.1, 0.76),
+      part(6.4, 13.2, 0.13, 0.74),
+      part(13.2, 16.95, 0.13, 0.74),
+      part(16.2, 16.95, 0.74, 1),
+    );
+    const hp = (x: number, f: number) => {
+      const q = wst(x);
+      return new THREE.Vector3(s * x, q.y - 0.01 * q.c, q.le + f * q.c);
+    };
+    for (const [a, b, f] of [
+      [2.1, 6.3, 0.765],
+      [6.5, 13.1, 0.745],
+    ]) {
+      const h = hinged(part(a, b, f, 1), wingM, hp(a, f), hp(b, f));
+      ext.add(h.outer);
+      parts.flaps.push(h.inner);
+    }
+    const al = hinged(part(13.3, 16.1, 0.745, 1), wingM, hp(13.3, 0.745), hp(16.1, 0.745));
+    ext.add(al.outer);
+    parts.ail.push(al.inner);
+    for (const [a, b, f] of [
+      [2.3, 5.0, 0.1],
+      [6.6, 16.9, 0.13],
+    ]) {
+      const h = hinged(part(a, b, 0, f), metal, hp(a, f), hp(b, f));
+      ext.add(h.outer);
+      parts.slats.push(h.inner);
+    }
+    // spoiler panels on the upper surface
+    for (const [a, b] of [
+      [3.6, 5.9],
+      [6.9, 8.6],
+      [8.7, 10.4],
+      [10.5, 12.2],
+    ]) {
+      const up = (x: number, f: number) => {
+        const q = wst(x);
+        return new THREE.Vector3(s * x, q.y + 0.052 * q.c * (f < 0.65 ? 1 : 0.62) + 0.012, q.le + f * q.c);
+      };
+      const c = [up(a, 0.6), up(b, 0.6), up(b, 0.735), up(a, 0.735)],
+        g = new THREE.BufferGeometry();
+      g.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(
+          (s > 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]).flatMap((i) => c[i].toArray()),
+          3,
+        ),
+      );
+      g.computeVertexNormals();
+      const h = hinged(g, wingM, c[0], c[1]);
+      ext.add(h.outer);
+      parts.spoilers.push(h.inner);
+    }
+    // sharklet
+    const t = wst(16.95),
+      base = new THREE.Vector3(16.95, t.y, t.le);
+    const lift = (u: number, v: number, w: number) => {
+      const k = Math.min(1, v / 0.9),
+        ang = k * 1.32;
+      return new THREE.Vector3(
+        s * (base.x + (v < 0.9 ? Math.sin(ang) * 0.62 : 0.6 + (v - 0.9) * 0.2) + w),
+        base.y + (v < 0.9 ? (1 - Math.cos(ang)) * 0.7 : 0.53 + (v - 0.9)),
+        base.z + u,
+      );
+    };
+    const O: [number, number][] = [
+      [0.05, 0],
+      [0.45, 0.45],
+      [0.8, 0.9],
+      [2.05, 2.75],
+      [2.55, 2.75],
+      [1.95, 0.9],
+      [1.62, 0.45],
+      [1.54, 0],
+    ];
+    add(plate(O, 0.07, 0.25, lift), navy);
+    // flap track fairings
+    for (const x of [4.6, 8.1, 11.2]) {
+      const q = wst(x),
+        g = add(new THREE.SphereGeometry(1, 12, 10).scale(0.13, 0.17, q.c * 0.3), wingM);
+      g.position.set(s * x, q.y - 0.06 * q.c - 0.08, q.le + q.c * 0.8);
+      g.rotation.x = 0.06;
+    }
+
+    // ---------- engine ----------
+    const cx = s * 5.75,
+      cy = -1.93;
+    const lathe = (pts: [number, number][], m: THREE.Material, n = 40) => {
+      const g = new THREE.LatheGeometry(
+        pts.map(([st, rr]) => new THREE.Vector2(rr, st)),
+        n,
+      ).rotateX(Math.PI / 2);
+      // LatheGeometry turns about y; after the rotation +y points aft
+      const o = add(g, m);
+      o.position.copy(V(cx, cy, 11.7));
+      return o;
+    };
+    lathe(
+      [
+        [0.42, 0.83],
+        [0.12, 0.9],
+        [0.0, 0.965],
+        [0.05, 1.04],
+        [0.22, 1.09],
+      ],
+      metal,
+    );
+    lathe(
+      [
+        [0.22, 1.09],
+        [0.9, 1.15],
+        [1.7, 1.14],
+      ],
+      white,
+    );
+    const sleeve = lathe(
+      [
+        [1.7, 1.14],
+        [2.5, 1.05],
+        [3.15, 0.9],
+        [3.13, 0.87],
+        [2.0, 0.9],
+      ],
+      white,
+    );
+    sleeve.userData.dyn = true;
+    parts.sleeves = [...(parts.sleeves ?? []), sleeve];
+    lathe(
+      [
+        [0.42, 0.83],
+        [1.0, 0.85],
+        [3.1, 0.86],
+      ],
+      dark,
+    );
+    lathe(
+      [
+        [2.2, 0.62],
+        [3.2, 0.6],
+        [4.1, 0.42],
+        [4.08, 0.39],
+        [3.3, 0.4],
+      ],
+      hot,
+    );
+    lathe(
+      [
+        [3.3, 0.3],
+        [4.0, 0.25],
+        [4.75, 0.02],
+      ],
+      hot,
+      24,
+    );
+    const fan = new THREE.Group();
+    fan.position.copy(V(cx, cy, 12.2));
+    ext.add(fan);
+    parts.fans = [...(parts.fans ?? []), fan];
+    {
+      const P: number[] = [];
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2,
+          q = (r: number, da: number, z: number) => [Math.cos(a + da) * r, Math.sin(a + da) * r, z];
+        const A = q(0.24, -0.12, 0.1),
+          B = q(0.24, 0.12, -0.06),
+          C = q(0.82, 0.17, 0.02),
+          E = q(0.82, 0.02, 0.16);
+        P.push(...A, ...B, ...C, ...A, ...C, ...E);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      g.computeVertexNormals();
+      add(
+        g,
+        new THREE.MeshStandardMaterial({ color: 0x55595d, metalness: 0.8, roughness: 0.35, side: THREE.DoubleSide }),
+        fan,
+      );
+      const cone = add(new THREE.ConeGeometry(0.25, 0.42, 24).rotateX(-Math.PI / 2), dark, fan);
+      cone.position.z = -0.2;
+      const swirl = add(new THREE.TorusGeometry(0.11, 0.013, 6, 24, 4), white, fan);
+      swirl.position.z = -0.24;
+    }
+    // pylon
+    const w0 = wst(5.75);
+    add(
+      plate(
+        [
+          [12.3 - A320_CG, cy + 1.08],
+          [w0.le + 0.6, w0.y + 0.12],
+          [w0.le + 2.6, w0.y - 0.1],
+          [16.6 - A320_CG, w0.y - 0.25],
+          [15.2 - A320_CG, cy + 0.45],
+        ],
+        0.3,
+        0.2,
+        (u, vv, w) => new THREE.Vector3(cx + w, vv, u),
+      ),
+      white,
+    );
+  }
+  add(mergeGeometries(fixed), wingM);
+
+  // ---------- tail ----------
+  parts.elev = [];
+  for (const s of [-1, 1]) {
+    const h = (x: number) => ({ x, y: 0.95 + (x - 0.6) * 0.105, le: 31.9 + x * 0.6 - A320_CG, c: 4.05 - x * 0.43 }),
+      flip = (g: THREE.BufferGeometry) => (s < 0 ? mirrorX(g) : g);
+    add(flip(airfoil(h(0.3), h(6.2), 0, 0.7, 0.09, 0)), white);
+    const p = (x: number) => new THREE.Vector3(s * x, h(x).y, h(x).le + 0.705 * h(x).c);
+    const e = hinged(flip(airfoil(h(1.0), h(6.1), 0.71, 1, 0.09, 0)), white, p(1.0), p(6.1));
+    ext.add(e.outer);
+    parts.elev.push(e.inner);
+  }
+  {
+    const f = (y: number) => ({ x: 0, y, le: 28.4 + (y - 1.9) * 0.84 - A320_CG, c: 5.9 - (y - 1.9) * 0.655 });
+    add(airfoil(f(1.7), f(8.05), 0, 0.7, 0.1, 0, true), navy);
+    const p = (y: number) => new THREE.Vector3(0, y, f(y).le + 0.705 * f(y).c);
+    const rud = hinged(airfoil(f(2.1), f(7.95), 0.71, 1, 0.1, 0, true), navy, p(2.1), p(7.95));
+    ext.add(rud.outer);
+    parts.rudder = rud.inner;
+    // dorsal fillet
+    add(
+      airfoil(
+        { x: 0, y: 1.7, le: 26.4 - A320_CG, c: 4 },
+        { x: 0, y: 2.75, le: 29.1 - A320_CG, c: 1.2 },
+        0,
+        0.9,
+        0.05,
+        0,
+        true,
+      ),
+      navy,
+    );
+  }
+  // titles and tail badge
+  titles(add);
+
+  // ---------- landing gear ----------
+  parts.gear = [];
+  parts.doors = [];
+  const wheel = (r: number, w: number, p: THREE.Object3D, x: number, y: number) => {
+    add(new THREE.CylinderGeometry(r, r, w, 30).rotateZ(Math.PI / 2), tyre, p).position.set(x, y, 0);
+    add(new THREE.CylinderGeometry(r * 0.52, r * 0.52, w * 1.05, 20).rotateZ(Math.PI / 2), wingM, p).position.set(
+      x,
+      y,
+      0,
+    );
+  };
+  const leg = (p: THREE.Vector3, len: number, r: number, w: number, dx: number, fold: number, axis: 'x' | 'z') => {
+    const g = new THREE.Group();
+    g.position.copy(p);
+    g.userData = { dyn: true, fold, axis };
+    ext.add(g);
+    add(new THREE.CylinderGeometry(0.11, 0.085, len, 16), metal, g).position.y = -len / 2;
+    add(new THREE.CylinderGeometry(0.055, 0.055, dx * 2.4, 12).rotateZ(Math.PI / 2), metal, g).position.y = -len;
+    const b = add(new THREE.CylinderGeometry(0.045, 0.045, len * 0.85, 8), metal, g);
+    b.position.set(0, -len * 0.38, axis === 'x' ? -0.4 : 0.35);
+    b.rotation.x = axis === 'x' ? 0.55 : -0.45;
+    for (const q of [-1, 1]) wheel(r, w, g, q * dx, -len);
+    parts.gear.push(g);
+  };
+  leg(V(0, -1.6, 5.07), 1.63, 0.38, 0.22, 0.25, 1.7, 'x');
+  for (const s of [-1, 1]) {
+    leg(V(s * 3.795, -1.3, 17.71), 1.74, 0.585, 0.42, 0.46, s * -1.45, 'z');
+    const d = add(new THREE.BoxGeometry(0.03, 1.15, 0.9), wingM);
+    d.position.copy(V(s * 4.15, -2.0, 17.6));
+    d.userData.dyn = true;
+    const n = add(new THREE.BoxGeometry(0.025, 0.55, 1.5), white);
+    n.position.copy(V(s * 0.42, -2.2, 5.0));
+    n.userData.dyn = true;
+    parts.doors.push(d, n);
+  }
+
+  // ---------- lights ----------
+  parts.strobes = [
+    [-17.75, 1.0, 22.2],
+    [17.75, 1.0, 22.2],
+    [0, 1.4, 37.5],
+  ].map(([x, y, z]) => {
+    const g = glowSprite(0xffffff, 1.6);
+    g.position.copy(V(x, y, z));
+    ext.add(g);
+    return g;
+  });
+  parts.beacons = [2.2, -2.35].map((y) => {
+    const g = glowSprite(0xff2010, 1.1);
+    g.position.copy(V(0, y, 15));
+    ext.add(g);
+    return g;
+  });
+  parts.navs = [
+    [-17.3, 0xff1010],
+    [17.3, 0x10ff40],
+  ].map(([x, c]) => {
+    const m = add(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial({ color: c }));
+    m.position.copy(V(x, wst(16.95).y + 0.12, 21.0));
+    m.userData.dyn = true;
+    return m;
+  });
+  const spot = (x: number, y: number, st: number, a: number, tx: number, tz: number) => {
+    const l = new THREE.SpotLight(0xfff4dd, 0, 1100, a, 0.6, 1);
+    l.position.copy(V(x, y, st));
+    l.target.position.copy(V(tx, -9, tz));
+    ext.add(l, l.target);
+    return l;
+  };
+  // one lamp stands for the pair: every extra spot light costs time in all materials
+  parts.landing = [spot(0, -2.15, 4.2, 0.27, 0, -95)];
+  parts.taxi = parts.landing[0];
+
+  for (const o of [
+    ...parts.ail,
+    ...parts.flaps,
+    ...parts.slats,
+    ...parts.spoilers,
+    ...parts.elev,
+    parts.rudder,
+    ...parts.fans,
+  ])
+    o.userData.dyn = true;
+  return { ext, glass, parts };
+}
+
+/** Invented airline: titles on both sides and a badge on the fin. */
+function titles(add: (g: THREE.BufferGeometry, m: THREE.Material) => THREE.Mesh) {
+  const c = document.createElement('canvas');
+  c.width = 2048;
+  c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0c2450';
+  g.font = 'italic 700 250px "Avenir Next", "Helvetica Neue", Arial, sans-serif';
+  g.textBaseline = 'middle';
+  g.fillText('SkyForge', 20, 150);
+  g.font = '600 74px "Helvetica Neue", Arial, sans-serif';
+  g.fillText('N320SF', 24, 400);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  const m = new THREE.MeshStandardMaterial({
+    map: t,
+    transparent: true,
+    roughness: 0.4,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+  });
+  const strip = (
+    s: number,
+    st0: number,
+    st1: number,
+    y0: number,
+    y1: number,
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
+  ) => {
+    const P: number[] = [],
+      U: number[] = [],
+      I: number[] = [],
+      N = 10;
+    for (let j = 0; j <= N; j++) {
+      const y = y0 + ((y1 - y0) * j) / N,
+        x = 1.975 * Math.sqrt(1 - (y / 2.07) ** 2) + 0.006;
+      for (const k of [0, 1]) {
+        P.push(s * x, y, (k ? st1 : st0) - A320_CG);
+        // read from nose to tail on the left, tail to nose on the right
+        U.push(s < 0 ? (k ? u1 : u0) : k ? u0 : u1, v0 + ((v1 - v0) * j) / N);
+      }
+      if (j) {
+        const a = (j - 1) * 2;
+        if (s < 0) I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        else I.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    const q = new THREE.BufferGeometry();
+    q.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    q.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    q.setIndex(I);
+    q.computeVertexNormals();
+    add(q, m);
+  };
+  for (const s of [-1, 1]) {
+    strip(s, 7.2, 12.6, 0.78, 1.72, 0, 0.62, 0.45, 0.98);
+    strip(s, 25.0, 27.0, -0.75, -0.35, 0, 0.2, 0.12, 0.32);
+  }
+}

@@ -234,6 +234,7 @@ try {
   await wait();
   s = await state();
   assert.ok(s.brakeL === s.brakeR && s.brakeL > 0.9 && s.rud === 0, 'brakes symmetric, no rudder');
+  await press('right', 'trigger', 0);
   console.log('ok two hands, brakes');
 
   // visible control surfaces: trailing-edge movement in the aircraft frame (x right, y up)
@@ -477,6 +478,157 @@ try {
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-seat.') });
   await press('left', 'squeeze', 0);
   console.log('ok Cessna right seat');
+
+  // ---------- A320 ----------
+  await page.evaluate(() => {
+    const s = window.__sim;
+    s.input.act('side'); // Cessna back to the left seat
+    s.fly('a320');
+    for (const c of ['left', 'right']) window.xr.controllers[c].quaternion.set(0, 0, 0, 1);
+  });
+  await wait(700);
+  const Dk = [0, 0.78, -13.4],
+    dk = (x, y, z) => [Dk[0] + x, Dk[1] + y, Dk[2] + z];
+  const bus = () =>
+    page.evaluate(() => {
+      const { flight: f, input: i } = window.__sim;
+      return {
+        L: i.hands.left.held,
+        R: i.hands.right.held,
+        pitch: i.yokePitch,
+        roll: i.yokeRoll,
+        thr: f.ctl.thr,
+        rev: f.ctl.rev,
+        flaps: f.ctl.flaps,
+        spoil: f.ctl.spoiler,
+        apu: f.sys.sw.apumaster,
+        hdg: f.ap.hdg,
+        aim: i.aims.right?.id,
+      };
+    });
+  // captain's side stick with the left hand
+  await place('left', dk(-0.93, -0.405, -0.37));
+  await wait();
+  await press('left', 'squeeze', 1);
+  await wait();
+  await tilt('left', 0.12, -0.12);
+  await wait(400);
+  let a3 = await bus();
+  assert.ok(a3.L === 'yoke' && a3.pitch > 0.35 && a3.roll > 0.3, `A320 side stick: ${JSON.stringify(a3)}`);
+  await tilt('left', 0, 0);
+  await press('left', 'squeeze', 0);
+  // thrust levers with the right hand: into the climb detent, then below idle for reverse (on the ground)
+  await place('right', dk(0, -0.41, -0.16));
+  await wait();
+  await press('right', 'squeeze', 1);
+  await wait();
+  assert.equal((await bus()).R, 'throttle');
+  await place('right', dk(0, -0.41, -0.16 - 0.24 * 0.66));
+  await wait();
+  a3 = await bus();
+  assert.ok(Math.abs(a3.thr - 0.65) < 0.001, `climb detent, got ${a3.thr}`);
+  await place('right', dk(0, -0.41, -0.16 + 0.07));
+  await wait();
+  a3 = await bus();
+  assert.ok(a3.thr === 0 && a3.rev > 0.7, `reverse: ${JSON.stringify(a3)}`);
+  await place('right', dk(0, -0.41, -0.16));
+  await wait();
+  await press('right', 'squeeze', 0);
+  await wait(400);
+  // flap lever: two notches back from 2 to FULL
+  await place('right', dk(0.152, -0.455, -0.12 + 2 * 0.027));
+  await wait();
+  await press('right', 'squeeze', 1);
+  await wait();
+  await place('right', dk(0.152, -0.455, -0.12 + 4.2 * 0.027));
+  await wait();
+  a3 = await bus();
+  assert.ok(a3.R === 'flaps' && a3.flaps === 4, `flaps FULL: ${JSON.stringify(a3)}`);
+  await press('right', 'squeeze', 0);
+  await wait(500);
+  console.log('ok A320 side stick, thrust levers, flaps');
+  // aim a controller at a switch
+  const aim = async (id) => {
+    await page.evaluate((id) => {
+      const s = window.__sim,
+        V = s.camera.position,
+        t = s.planes.a320.targets.find((t) => t.id === id).pos,
+        from = V.clone().set(-0.2, 0.55, -13.25),
+        inv = s.ac.rig.matrix.clone().invert(),
+        o = from.clone().applyMatrix4(inv),
+        d = t.clone().applyMatrix4(inv).sub(o).normalize(),
+        q = s.camera.quaternion.clone().setFromUnitVectors(V.clone().set(0, 0, -1), d);
+      window.xr.controllers.right.position.set(o.x, o.y + window.__head, o.z);
+      window.xr.controllers.right.quaternion.set(q.x, q.y, q.z, q.w);
+    }, id);
+    await wait(450);
+  };
+  await aim('sw:apumaster');
+  a3 = await bus();
+  assert.equal(a3.aim, 'sw:apumaster', 'pointing finds the switch');
+  await press('right', 'trigger', 1);
+  await wait();
+  await press('right', 'trigger', 0);
+  assert.equal((await bus()).apu, 1, 'trigger works an overhead switch');
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-ovhd.') });
+  await aim('turn:hdg');
+  const h0 = (await bus()).hdg;
+  await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, -1));
+  await wait(700);
+  await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, 0));
+  a3 = await bus();
+  assert.ok(a3.hdg > h0 && a3.thr === 0, `thumbstick turns the heading knob: ${h0} -> ${a3.hdg}`);
+  console.log('ok A320 overhead switch and autopilot knob by pointing');
+  const am = await page.evaluate(() => {
+    const { planes, S, camera } = window.__sim,
+      ac = planes.a320.model,
+      f = planes.a320.flight,
+      V = camera.position,
+      pose = { yokeRoll: 0, yokePitch: 0, flapLever: 0, lights: false, gearLever: 1 };
+    S.frozen = true;
+    const local = (m, i) => {
+      ac.root.updateMatrixWorld(true);
+      return V.clone()
+        .fromBufferAttribute(m.geometry.attributes.position, i)
+        .applyMatrix4(m.matrixWorld)
+        .applyMatrix4(ac.root.matrixWorld.clone().invert());
+    };
+    const set = (o) => {
+      Object.assign(f.eff, { pitch: 0, roll: 0, yaw: 0, ...o });
+      f.conf = o.conf ?? 0;
+      f.spoil = o.spoil ?? 0;
+      ac.animate(f, pose, 0, 0.001);
+    };
+    /** vertical (or sideways) movement of the rearmost or foremost point */
+    const move = (part, o, axis = 'y', front = false) => {
+      set({});
+      let best = null;
+      part.traverse((m) => {
+        for (let i = 0; m.isMesh && i < m.geometry.attributes.position.count; i++) {
+          const p = local(m, i);
+          if (!best || (front ? p.z < best.p.z : p.z > best.p.z)) best = { p, m, i };
+        }
+      });
+      set(o);
+      return local(best.m, best.i).sub(best.p)[axis];
+    };
+    const P = ac.parts,
+      r = {
+        elevL: move(P.elev[0], { pitch: 1 }),
+        elevR: move(P.elev[1], { pitch: 1 }),
+        ailL: -move(P.ail[0], { roll: 1 }),
+        ailR: move(P.ail[1], { roll: 1 }),
+        rudder: move(P.rudder, { yaw: 1 }, 'x'),
+        flaps: Math.min(...P.flaps.map((q) => -move(q, { conf: 4 }))),
+        slats: Math.min(...P.slats.map((q) => -move(q, { conf: 4 }, 'y', true))),
+        spoilers: Math.min(...P.spoilers.map((q) => move(q, { spoil: 1 }))),
+      };
+    S.frozen = false;
+    planes.a320.flight.reset('runway');
+    return r;
+  });
+  for (const [k, v] of Object.entries(am)) assert.ok(v > 0.02, `A320 ${k} moves the wrong way (${v})`);
+  console.log('ok A320 control surfaces');
   assert.deepEqual(errors, []);
   console.log('XR interaction test passed');
 } catch (e) {

@@ -96,7 +96,7 @@ export interface World {
   /** environment map for everything inside the cabin */
   cabinEnv: THREE.Texture;
   outer: OuterTerrain;
-  fitShadows(cabin: THREE.Vector3, size: number, centre: THREE.Vector3): void;
+  fitShadows(cabin: THREE.Vector3, size: number, centre: THREE.Vector3, half?: number): void;
   update(f: Flight, t: number): void;
 }
 

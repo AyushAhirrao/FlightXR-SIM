@@ -14,11 +14,11 @@
 - [ ] Hand-tracking support (pinch to grab)
 
 ## Next
-- [x] Second aircraft (F-22)
+- [x] Second and third aircraft (F-22, A320)
 - [ ] Aircraft as data files; add a twin and a jet trainer
 - [ ] Optional JSBSim backend (WASM) for higher-fidelity dynamics
 - [ ] Engine management: magnetos, carb heat, failures (mixture is done)
-- [ ] Autopilot (heading, altitude, ILS approach coupling)
+- [x] Autopilot (heading, altitude, ILS approach coupling), A320
 - [ ] Checklists and flight instructor mode
 
 ## Real world
