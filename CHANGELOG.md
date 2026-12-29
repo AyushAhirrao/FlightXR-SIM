@@ -3,6 +3,10 @@
 Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
+### Fixed
+- Cessna: lowering flaps now raises the nose, as on the real aircraft; it used to dive.
+- A320: with the stick released it returns to its flight path and bank after flap changes, gusts and thrust changes. It
+  used to keep climbing at about 850 ft/min after the flaps went down.
 
 ## [0.7.0]
 ### Added

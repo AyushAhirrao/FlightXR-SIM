@@ -223,3 +223,32 @@ describe('engine management', () => {
     expect(f.tel.rpm).toBeGreaterThan(500);
   });
 });
+
+describe('flap trim change, hands off', () => {
+  const after = (from: number, to: number) => {
+    const f = make(false);
+    f.reset('final'); // trimmed with flaps 10
+    f.wind.set(0, 0, 0);
+    f.pos.y = 900;
+    const secs = (n: number) => {
+      for (let i = 0; i < n * 60; i++) {
+        f.ctl.ail = clamp(-f.tel.bank * 0.03 + f.om.z * 0.3, -1, 1);
+        f.step(DT);
+      }
+    };
+    f.ctl.flaps = from;
+    secs(60);
+    const p0 = f.tel.pitch;
+    f.ctl.flaps = to;
+    secs(4);
+    return f.tel.pitch - p0;
+  };
+  it('lowering flaps raises the nose, raising them drops it', () => {
+    const down = after(1, 2),
+      up = after(1, 0);
+    expect(down).toBeGreaterThan(0.5);
+    expect(down).toBeLessThan(8);
+    expect(up).toBeLessThan(-0.5);
+    expect(up).toBeGreaterThan(-10);
+  });
+});
