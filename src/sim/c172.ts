@@ -96,11 +96,14 @@ export const CL_FLAP: Table1 = [
   [20, 0.3],
   [30, 0.35],
 ];
+// Lowering flaps raises the nose of a 172: the stronger downwash on the tail outweighs the wing's own nose-down moment.
+// The JSBSim values (-0.065 to -0.114) made it dive hands-off, so they are scaled down until the nose rises about 5
+// degrees at the first notch and the aircraft settles a few knots slower.
 export const CM_FLAP: Table1 = [
   [0, 0],
-  [10, -0.0654],
-  [20, -0.0981],
-  [30, -0.114],
+  [10, -0.03],
+  [20, -0.047],
+  [30, -0.055],
 ];
 export const CD_FLAP: Table1 = [
   [0, 0],

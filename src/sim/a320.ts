@@ -97,6 +97,10 @@ export class Airliner extends Flight {
   declare private mach: number;
   declare private cmd: number;
   declare private gInt: number;
+  /** summed load factor error, g s: brings the aircraft back to its path after flaps, gusts or thrust changes */
+  declare private nInt: number;
+  /** bank angle kept while the stick is centred, degrees */
+  declare private heldBank: number | null;
   declare alphaMax: number;
   declare vls: number;
   declare private floor: boolean;
@@ -121,7 +125,8 @@ export class Airliner extends Flight {
     this.shake = this.stalled = this.alphaDot = this.airborneFor = this.starting = 0;
     this.lastN = 1;
     this.eff = { pitch: 0, roll: 0, yaw: 0 };
-    this.mach = this.spoil = this.revPos = this.gInt = 0;
+    this.mach = this.spoil = this.revPos = this.gInt = this.nInt = 0;
+    this.heldBank = null;
     this.alphaMax = 13 * D;
     this.vls = 0;
     this.floor = false;
@@ -291,7 +296,9 @@ export class Airliner extends Flight {
     const over = Math.max((t.ias - A320.vmo - 6) / 25, (this.mach - A320.mmo - 0.01) / 0.03);
     if (over > 0) nCmd = Math.max(nCmd, hold + clamp(over, 0, 1) * 0.35);
     nCmd = clamp(nCmd, nMin, nMax);
-    let qCmd = ((nCmd - T.bodyUp.y) * G) / Math.max(V, 45) + (nCmd - nz) * 0.05;
+    const held = this.onGround || t.agl < 12 || vsCmd !== null;
+    this.nInt = held ? 0 : clamp(this.nInt + (nCmd - nz) * h, -0.8, 0.8);
+    let qCmd = ((nCmd - T.bodyUp.y) * G) / Math.max(V, 45) + (nCmd - nz) * 0.1 + this.nInt * 0.045;
     const pMax = (this.conf > 3.5 ? 25 : 30) * D;
     qCmd = clamp(qCmd, (-15 * D - pitch) * 1.2, (pMax - pitch) * 1.2);
     // angle of attack: stick free holds alpha prot, full back stick reaches alpha max
@@ -302,13 +309,17 @@ export class Airliner extends Flight {
     // ---- roll: rate demand, 33 degrees held stick-free, 67 at full deflection ----
     let pCmd = stickR * 15 * D;
     const b = bank / D;
-    if (bankCmd !== null) pCmd = clamp((bankCmd - b) * 0.09, -5 * D * 6, 5 * D * 6) * 0.35;
+    const free = bankCmd === null && Math.abs(stickR) < 0.03 && !this.onGround;
+    if (!free || Math.abs(b) > 33) this.heldBank = null;
+    // capture once the roll has stopped, then hold it through gusts
+    else if (this.heldBank === null && Math.abs(this.om.z) < 0.012) this.heldBank = Math.abs(b) < 1 ? 0 : b;
+    if (free && this.heldBank !== null) pCmd = clamp((this.heldBank - b) * 0.6, -4, 4) * D;
+    else if (bankCmd !== null) pCmd = clamp((bankCmd - b) * 0.09, -5 * D * 6, 5 * D * 6) * 0.35;
     else {
       if (Math.abs(stickR) < 0.03 && Math.abs(b) > 33) pCmd = -Math.sign(b) * Math.min(7, (Math.abs(b) - 33) * 0.8) * D;
       pCmd = clamp(pCmd, (-67 - b) * D * 0.7, (67 - b) * D * 0.7);
     }
     pCmd = clamp(pCmd, -15 * D, 15 * D);
-    void h;
     return { qCmd, pCmd };
   }
 

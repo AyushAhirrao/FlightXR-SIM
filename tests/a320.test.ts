@@ -113,6 +113,23 @@ describe('A320 flight envelope protection', () => {
     expect(Math.abs(f.tel.bank - b0)).toBeLessThan(2);
     expect(Math.abs(f.tel.altFt - a0)).toBeLessThan(500);
   });
+  it('keeps its path when flaps move, with the nose lower', () => {
+    const f = make();
+    at(f, 1500, 95, 1);
+    f.ctl.thr = 0.65;
+    f.ap.athr = true;
+    f.ap.spd = 175;
+    run(f, 50, () => (f.ctl.elev = clamp((1500 - f.pos.y) * 0.004 - f.vel.y * 0.05, -0.25, 0.25)));
+    f.ctl.elev = 0;
+    run(f, 3);
+    const p0 = f.tel.pitch,
+      a0 = f.tel.altFt;
+    f.ctl.flaps = 3;
+    run(f, 25);
+    expect(p0 - f.tel.pitch).toBeGreaterThan(1.5);
+    expect(Math.abs(f.tel.altFt - a0)).toBeLessThan(150);
+    expect(Math.abs(f.tel.vsFpm)).toBeLessThan(120);
+  });
   it('limits bank to 67 degrees and returns to 33', () => {
     const f = make();
     at(f, 5000, 150);
