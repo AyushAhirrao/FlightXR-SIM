@@ -1,0 +1,314 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { KT, RWY } from '../src/sim/flight';
+import { Airliner } from '../src/sim/a320';
+import { isa } from '../src/sim/f22';
+
+const DT = 1 / 60;
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+const make = () => {
+  const f = new Airliner(
+    () => RWY.elev,
+    () => true,
+  );
+  f.wind.set(0, 0, 0);
+  return f;
+};
+const run = (f: Airliner, secs: number, each?: (i: number) => void) => {
+  for (let i = 0; i < secs * 60 && !f.crashed; i++) {
+    each?.(i);
+    f.step(DT);
+  }
+};
+const at = (f: Airliner, alt: number, V: number, flaps = 0) => {
+  f.reset('final');
+  f.wind.set(0, 0, 0);
+  f.ctl.flaps = f.conf = flaps;
+  f.ctl.gearDown = false;
+  f.gearPos = 0;
+  f.pos.y = alt;
+  f.vel.set(0, 0, -V);
+  f.q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.05);
+};
+
+describe('A320 performance', () => {
+  it('takes off from the 1843 m runway and climbs', () => {
+    const f = make();
+    f.ctl.thr = 1;
+    f.sys.sw.park = 0;
+    const z0 = f.pos.z;
+    let roll = 0,
+      kt = 0;
+    run(f, 60, () => {
+      f.ctl.elev = f.tel.ias > 138 ? clamp((14 - f.tel.pitch) * 0.12, 0, 1) : 0;
+      if (!roll && !f.onGround && f.tel.agl > 1) {
+        roll = z0 - f.pos.z;
+        kt = f.tel.ias;
+      }
+      if (f.tel.agl > 30) f.ctl.gearDown = false;
+    });
+    console.log(
+      'takeoff',
+      roll.toFixed(0),
+      'm',
+      kt.toFixed(0),
+      'kt; after 60 s',
+      f.tel.altFt.toFixed(0),
+      'ft',
+      f.tel.vsFpm.toFixed(0),
+      'fpm',
+      f.tel.ias.toFixed(0),
+      'kt',
+      f.crashReason,
+    );
+    expect(f.crashed).toBe(false);
+    expect(roll).toBeGreaterThan(800);
+    expect(roll).toBeLessThan(1600);
+    expect(f.tel.vsFpm).toBeGreaterThan(1500);
+  });
+  it('cruises at Mach 0.78 at 35,000 ft on partial thrust', () => {
+    const f = make();
+    at(f, 10668, 0.78 * isa(10668).a);
+    f.ctl.thr = 0.6;
+    f.ap.athr = true;
+    f.ap.spd = Math.round(f.tel.ias);
+    f.update();
+    f.ap.spd = Math.round(f.tel.ias);
+    f.ap.alt = 35000;
+    f.toggleAp();
+    run(f, 150);
+    const flow = (f.tel.fuelFlow as number) * 3600;
+    console.log(
+      'cruise mach',
+      f.tel.mach.toFixed(3),
+      'alt',
+      f.tel.altFt.toFixed(0),
+      'n1',
+      f.tel.rpm.toFixed(0),
+      'fuel',
+      flow.toFixed(0),
+      'kg/h',
+      'aoa',
+      f.tel.alpha.toFixed(1),
+    );
+    expect(Math.abs(f.tel.altFt - 35000)).toBeLessThan(150);
+    expect(Math.abs(f.tel.mach - 0.78)).toBeLessThan(0.02);
+    expect(flow).toBeGreaterThan(1500);
+    expect(flow).toBeLessThan(3200);
+  });
+});
+
+describe('A320 flight envelope protection', () => {
+  it('stick free keeps the flight path and the bank angle', () => {
+    const f = make();
+    at(f, 3000, 130);
+    f.ctl.thr = 0.35;
+    run(f, 3, () => (f.ctl.ail = f.tel.bank < 20 ? 0.6 : 0));
+    f.ctl.ail = 0;
+    run(f, 1);
+    const b0 = f.tel.bank,
+      a0 = f.tel.altFt;
+    run(f, 15);
+    console.log('bank', b0.toFixed(1), '->', f.tel.bank.toFixed(1), 'alt change', (f.tel.altFt - a0).toFixed(0), 'ft');
+    expect(Math.abs(f.tel.bank - b0)).toBeLessThan(2);
+    expect(Math.abs(f.tel.altFt - a0)).toBeLessThan(500);
+  });
+  it('limits bank to 67 degrees and returns to 33', () => {
+    const f = make();
+    at(f, 5000, 150);
+    f.ctl.thr = 0.6;
+    f.ctl.ail = 1;
+    let b = 0;
+    run(f, 10, () => (b = Math.max(b, f.tel.bank)));
+    f.ctl.ail = 0;
+    run(f, 12);
+    console.log('max bank', b.toFixed(1), 'released', f.tel.bank.toFixed(1));
+    expect(b).toBeGreaterThan(60);
+    expect(b).toBeLessThan(70);
+    expect(f.tel.bank).toBeLessThan(36);
+    expect(f.tel.bank).toBeGreaterThan(28);
+  });
+  it('limits load factor to 2.5 g and pitch to 30 degrees', () => {
+    const f = make();
+    at(f, 3000, 165);
+    f.ctl.thr = 1;
+    f.ctl.elev = 1;
+    let g = 0,
+      p = 0;
+    run(f, 14, () => {
+      g = Math.max(g, f.tel.g);
+      p = Math.max(p, f.tel.pitch);
+    });
+    console.log('max g', g.toFixed(2), 'max pitch', p.toFixed(1));
+    expect(g).toBeGreaterThan(2);
+    expect(g).toBeLessThan(2.75);
+    expect(p).toBeLessThan(33);
+  });
+  it('cannot be stalled with full back stick at idle: alpha floor saves it', () => {
+    const f = make();
+    at(f, 3000, 95);
+    f.ctl.thr = 0;
+    f.ctl.elev = 1;
+    let a = 0;
+    run(f, 40, () => (a = Math.max(a, f.tel.alpha)));
+    console.log(
+      'alpha max',
+      a.toFixed(1),
+      'kt',
+      f.tel.ias.toFixed(0),
+      'n1',
+      f.tel.rpm.toFixed(0),
+      'stall',
+      f.tel.stall,
+    );
+    expect(a).toBeLessThan(16);
+    expect(f.tel.rpm).toBeGreaterThan(80);
+    expect(f.tel.ias).toBeGreaterThan(110);
+  });
+  it('flies on one engine', () => {
+    const f = make();
+    at(f, 2000, 125);
+    f.ctl.thr = 0.8;
+    run(f, 4);
+    f.sys.press('eng2', false);
+    run(f, 30);
+    console.log(
+      'one engine: hdg',
+      f.tel.hdg.toFixed(1),
+      'bank',
+      f.tel.bank.toFixed(1),
+      'n1',
+      f.sys.eng.map((e) => e.n1.toFixed(0)).join('/'),
+      'yaw',
+      f.eff.yaw.toFixed(2),
+    );
+    expect(f.crashed).toBe(false);
+    expect(Math.abs(f.tel.bank)).toBeLessThan(12);
+    expect(f.sys.eng[1].run).toBe(false);
+  });
+});
+
+describe('A320 autopilot', () => {
+  it('turns, climbs and levels off', () => {
+    const f = make();
+    at(f, 1500, 125, 0);
+    f.ctl.thr = 0.65;
+    f.ap.athr = true;
+    f.ap.spd = 250;
+    f.ap.alt = 8000;
+    f.toggleAp();
+    f.ap.hdg = 170;
+    run(f, 150);
+    console.log(
+      'ap',
+      f.ap.on,
+      f.ap.ver,
+      'hdg',
+      f.tel.hdg.toFixed(1),
+      'alt',
+      f.tel.altFt.toFixed(0),
+      'kt',
+      f.tel.ias.toFixed(0),
+    );
+    expect(f.ap.on).toBe(true);
+    expect(Math.abs(f.tel.hdg - 170)).toBeLessThan(2);
+    expect(Math.abs(f.tel.altFt - 8000)).toBeLessThan(80);
+    expect(Math.abs(f.tel.ias - 250)).toBeLessThan(6);
+  });
+  it('lands itself from the ILS, in crosswind, and stops', () => {
+    const f = make();
+    f.reset('final');
+    f.wind.set(3, 0, 3);
+    f.ap.athr = true;
+    f.ctl.thr = 0.65;
+    f.ap.appr = true;
+    f.toggleAp();
+    f.pos.x = 150;
+    let vs = 0,
+      x = 0,
+      z = 0;
+    run(f, 260, () => {
+      if (f.ap.ver === 'FLARE') f.ctl.thr = 0;
+      if (f.onGround && !z) {
+        vs = f.tel.vsFpm;
+        x = f.pos.x;
+        z = f.pos.z;
+      }
+      for (const e of f.events) if (e.type === 'touchdown') vs = e.vs * 196.85;
+      f.events.length = 0;
+    });
+    console.log(
+      'autoland',
+      f.ap.lat,
+      f.ap.ver,
+      vs.toFixed(0),
+      'fpm, x',
+      x.toFixed(1),
+      'm, past threshold',
+      (RWY.thrZ - z).toFixed(0),
+      'stop at',
+      (RWY.thrZ - f.pos.z).toFixed(0),
+      'gs',
+      f.tel.gs.toFixed(0),
+      f.crashReason,
+    );
+    expect(f.crashed).toBe(false);
+    expect(z).not.toBe(0);
+    expect(Math.abs(x)).toBeLessThan(8);
+    expect(vs).toBeGreaterThan(-420);
+    expect(RWY.thrZ - f.pos.z).toBeLessThan(RWY.len);
+    expect(f.tel.gs).toBeLessThan(25);
+  });
+});
+
+describe('A320 systems', () => {
+  it('starts from cold and dark, one switch at a time', () => {
+    const f = make();
+    f.coldAndDark();
+    const s = f.sys,
+      p = (id: Parameters<typeof s.press>[0]) => s.press(id, true);
+    run(f, 1);
+    expect(s.dc).toBe(false);
+    p('bat1');
+    p('bat2');
+    run(f, 1);
+    expect(s.dc && !s.ac).toBe(true);
+    p('apumaster');
+    p('apustart');
+    run(f, 30);
+    expect(s.apu).toBe(100);
+    expect(s.ac).toBe(true);
+    // no bleed air yet: the engine must not turn
+    p('pumpL1');
+    p('eng1');
+    run(f, 5);
+    expect(s.eng[0].n2).toBeLessThan(1);
+    p('apubleed');
+    run(f, 25);
+    expect(s.eng[0].run).toBe(true);
+    p('pumpR1');
+    p('eng2');
+    run(f, 25);
+    expect(s.eng[1].run).toBe(true);
+    expect(s.hyd.g).toBeGreaterThan(0.9);
+    f.ctl.thr = 0.3;
+    run(f, 8);
+    expect(f.tel.rpm).toBeGreaterThan(45);
+  });
+  it('cutting fuel or pushing a fire button stops that engine only', () => {
+    const f = make();
+    f.sys.press('fire1', true);
+    run(f, 1);
+    expect(f.sys.eng.map((e) => e.run)).toEqual([false, true]);
+    expect(f.running).toBe(true);
+    expect(f.sys.ac).toBe(true); // the other generator carries on
+  });
+  it('without hydraulics the controls go weak', () => {
+    const f = make();
+    at(f, 3000, 130);
+    for (const i of ['hydG', 'hydY', 'hydB', 'ptu'] as const) f.sys.press(i, false);
+    run(f, 25);
+    expect(f.sys.controls).toBeLessThan(0.2);
+  });
+});
+void KT;

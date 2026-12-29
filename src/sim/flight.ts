@@ -97,6 +97,9 @@ export interface Controls {
   brakeR: number;
   park: boolean;
   gearDown: boolean;
+  /** speed brake lever and reverse thrust, 0-1 (airliner) */
+  spoiler: number;
+  rev: number;
 }
 export interface FlightEvent {
   type: 'touchdown' | 'crash';
@@ -190,6 +193,8 @@ export class Flight {
     brakeR: 0,
     park: true,
     gearDown: true,
+    spoiler: 0,
+    rev: 0,
   };
   tel = {} as Telemetry;
   events: FlightEvent[] = [];

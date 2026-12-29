@@ -10,11 +10,14 @@
 | Texture transcoder | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | Apache 2.0 |
 | Hand models | [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) | MIT |
 | Aerodynamic tables | [JSBSim](https://github.com/JSBSim-Team/jsbsim) `c172p`, `prop_75in2f` | LGPL 2.1 |
-| Performance targets | Cessna 172S Information Manual; USAF F-22 fact sheet | figures only |
+| Performance targets | Cessna 172S Information Manual; USAF F-22 fact sheet; published A320 dimensions, weights and limits | figures only |
 
 The F-22 is original geometry built from published dimensions and checked against photographs. Its real aerodynamic data
 and cockpit details are not public: the flight model uses textbook methods, and the cockpit follows published
 descriptions. Markings are invented.
 
+The A320 is original geometry. Its cockpit and overhead panel follow photographs published under Creative Commons licences
+(none is included here). The airline, titles and registration are invented.
+
 The panel layout was measured from a photograph of a 172SP. No photograph of a cockpit is included in this repository.
-The project is not affiliated with Textron Aviation, Lockheed Martin or the U.S. Air Force. Not for real-world navigation or training.
+The project is not affiliated with Textron Aviation, Airbus, Lockheed Martin or the U.S. Air Force. Not for real-world navigation or training.

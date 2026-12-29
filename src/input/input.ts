@@ -7,17 +7,24 @@ import type { ControlId } from '../cockpit/layout';
 import type { Hand } from '../cockpit/hands';
 import type { Menu } from '../cockpit/menu';
 import {
+  deckFlapsGrip,
+  deckGearGrip,
+  deckStickGrip,
   flapsGrip,
   gearGrip,
   JET,
   jetThrottleGrip,
+  LINER,
   mixtureGrip,
+  spoilerGrip,
   stickGrip,
   throttleGrip,
+  thrustGrip,
   trimGrip,
   YOKE,
   yokeGrip,
 } from '../cockpit/layout';
+import { A320 } from '../sim/a320';
 import { F22 } from '../sim/f22';
 import type { Flight } from '../sim/flight';
 
@@ -58,6 +65,8 @@ class HandState {
     pos: new THREE.Vector3(),
     quat: new THREE.Quaternion(),
     gear: 1,
+    spoil: 0,
+    rev: 0,
     ang: 0,
     roll: 0,
     pitch: 0,
@@ -71,6 +80,8 @@ class HandState {
   trigDown = false;
   tick = 0;
   buzz = 0;
+  aim: PokeTarget | null = null;
+  turn = 1;
   poke: PokeTarget | null = null;
   constructor(readonly side: Side) {}
 }
@@ -87,10 +98,25 @@ const HORN_POSE = new THREE.Quaternion().setFromRotationMatrix(
 );
 
 export type Action =
-  'rwy' | 'final' | 'view' | 'center' | 'start' | 'park' | 'lights' | 'range' | 'menu' | 'gear' | 'plane' | 'side';
+  | 'rwy'
+  | 'final'
+  | 'view'
+  | 'center'
+  | 'start'
+  | 'park'
+  | 'lights'
+  | 'range'
+  | 'menu'
+  | 'gear'
+  | 'plane'
+  | 'side'
+  | 'cold';
 /** Everything the input code needs from the aircraft being flown. */
 export interface Plane {
+  /** side stick and jet throttles (F-22 and A320) */
   jet: boolean;
+  /** A320: thrust lever detents, reverse, speed brake, switches that can be pointed at */
+  liner?: boolean;
   ac: Pick<Aircraft, 'rig' | 'hands'>;
   flight: Flight;
   targets: PokeTarget[];
@@ -104,6 +130,7 @@ interface Options extends Plane {
   camera: THREE.Camera;
   menu: Menu;
   onAction: (id: string) => void;
+  onTurn: (id: string, by: number) => void;
 }
 
 export class Input {
@@ -111,6 +138,8 @@ export class Input {
   yokePitch = 0;
   flapLever = 0;
   gearLever = 1;
+  /** switch each pointer is on */
+  aims: Record<Side | 'mouse', PokeTarget | null> = { left: null, right: null, mouse: null };
   lights = false;
   debugText = '';
   hands: Record<Side, HandState> = { left: new HandState('left'), right: new HandState('right') };
@@ -188,6 +217,9 @@ export class Input {
   act(id: string) {
     this.o.onAction(id);
   }
+  turn(id: string, by: number) {
+    this.o.onTurn(id, by);
+  }
 
   private key(e: KeyboardEvent, down: boolean) {
     if (e.repeat && down) return;
@@ -197,7 +229,12 @@ export class Input {
     if (!down && (k === ';' || k === ':' || k === 'Shift')) for (const x of [';', ':']) this.keys.delete(x);
     if (!down) return;
     const c = this.o.flight.ctl;
-    if (k === 'f') c.flaps = Math.min(3, c.flaps + 1);
+    if (k === 'f') c.flaps = Math.min(this.o.liner ? 4 : 3, c.flaps + 1);
+    if (this.o.liner) {
+      if (k === 'k') c.spoiler = c.spoiler > 0.9 ? 0 : c.spoiler + 0.5;
+      const id = { n: 'ap:ap', j: 'ap:athr', h: 'ap:appr' }[k];
+      if (id) this.o.onAction(id);
+    }
     if (k === 'v') c.flaps = Math.max(0, c.flaps - 1);
     const act: Record<string, Action> = {
       p: 'park',
@@ -218,6 +255,13 @@ export class Input {
   // ---------- grabbing ----------
   private gripPoint(id: ControlId, out: THREE.Vector3, side: Side) {
     const c = this.o.flight.ctl;
+    if (this.o.liner) {
+      if (id === 'yoke') return deckStickGrip(this.yokeRoll, this.yokePitch, out);
+      if (id === 'throttle') return thrustGrip(c.thr, c.rev, out);
+      if (id === 'flaps') return deckFlapsGrip(this.flapLever, out);
+      if (id === 'spoiler') return spoilerGrip(c.spoiler, out);
+      if (id === 'gear') return deckGearGrip(this.gearLever, out);
+    }
     if (this.o.jet) {
       if (id === 'yoke') return stickGrip(this.yokeRoll, this.yokePitch, out);
       if (id === 'throttle') return jetThrottleGrip(c.thr, out);
@@ -238,7 +282,11 @@ export class Input {
     for (const id of this.o.controls) {
       if ((id !== 'yoke' || this.o.jet) && other.held === id) continue;
       const d = this.gripPoint(id, _p, h.side).distanceTo(h.pos);
-      if ((id === 'mixture' || id === 'gear') && d > MIXTURE_REACH) continue;
+      if (
+        (id === 'mixture' || id === 'gear' || id === 'spoiler' || (this.o.liner && id === 'flaps')) &&
+        d > MIXTURE_REACH
+      )
+        continue;
       if (d < bd) {
         bd = d;
         best = id;
@@ -265,8 +313,10 @@ export class Input {
       flap: this.flapLever,
       trim: c.trim,
       gear: this.gearLever,
+      spoil: c.spoiler,
+      rev: c.rev,
     });
-    this.pastGate = c.thr >= F22.gate;
+    this.pastGate = this.o.liner ? c.thr <= 0 : c.thr >= F22.gate;
   }
   private release(h: HandState) {
     const was = h.held;
@@ -336,11 +386,13 @@ export class Input {
       h.trigDown = trig > (h.trigDown ? 0.4 : 0.6);
       h.sinceHeld = h.held ? 0 : h.sinceHeld + dt;
       this.useMenu(h, click);
-      if (f.crashed && click && !h.onMenu) this.o.onAction('rwy');
-      if (trig > 0.08 && !h.onMenu && h.held !== 'mixture') brake = Math.max(brake, trig);
+      this.aimAt(h, click, grip, b, dt);
+      if (f.crashed && click && !h.onMenu && !this.aims[side]) this.o.onAction('rwy');
+      if (trig > 0.08 && !h.onMenu && h.held !== 'mixture' && !this.aims[side]) brake = Math.max(brake, trig);
 
-      const sx = stick(ax[2]),
-        sy = stick(ax[3]),
+      const knob = this.aims[side]?.turn;
+      const sx = knob ? 0 : stick(ax[2]),
+        sy = knob ? 0 : stick(ax[3]),
         lower = edge(4),
         upper = edge(5),
         stickClick = edge(3);
@@ -441,12 +493,92 @@ export class Input {
   private pushThrottle(rate: number, dt: number) {
     const c = this.o.flight.ctl;
     if (!rate) {
-      this.pastGate = c.thr >= F22.gate - 1e-3;
+      this.pastGate = this.o.liner ? c.thr <= 0 : c.thr >= F22.gate - 1e-3;
+      this.armed = true;
       return;
     }
+    if (this.o.liner) return this.pushLevers(rate, dt);
     const was = c.thr;
     c.thr = clamp(c.thr + rate * 0.35 * dt, 0, 1);
     if (this.o.jet && !this.pastGate && was <= F22.gate && c.thr > F22.gate) c.thr = F22.gate;
+  }
+
+  private armed = true;
+  /** Thumbstick or keys on the A320 thrust levers: they rest in each detent until released and pushed again. */
+  private pushLevers(rate: number, dt: number) {
+    const c = this.o.flight.ctl,
+      was = c.thr;
+    if (c.rev > 0 || (rate < 0 && c.thr <= 0 && this.o.flight.onGround && this.pastGate)) {
+      c.rev = clamp(c.rev - rate * 0.9 * dt, 0, 1);
+      return;
+    }
+    c.thr = clamp(c.thr + rate * 0.35 * dt, 0, 1);
+    for (const g of [A320.clb, A320.mct]) {
+      if (Math.abs(was - g) < 1e-6 && this.armed) continue;
+      if ((was - g) * (c.thr - g) < 0 || (Math.abs(was - g) < 1e-6 && !this.armed)) {
+        c.thr = g;
+        this.armed = false;
+        this.pulseAll(0.4, 25);
+        return;
+      }
+    }
+  }
+
+  /** Hand on the A320 thrust levers: detents hold the lever, idle to reverse only on the ground. */
+  private holdLevers(h: HandState) {
+    const c = this.o.flight.ctl,
+      s = h.start;
+    let v = s.thr - s.rev * 0.3 - (h.pos.z - s.pos.z) / 0.24;
+    for (const g of [0, A320.clb, A320.mct]) if (Math.abs(v - g) < 0.035) v = g;
+    const n =
+      v < 0 ? -1 : v === 0 ? 0 : v === A320.clb ? 21 : v === A320.mct ? 22 : v >= 1 ? 23 : 1 + Math.floor(v * 10);
+    if (n !== h.tick) {
+      if (!Number.isNaN(h.tick)) this.pulse(h, n >= 21 || n <= 0 ? 0.8 : 0.15, n >= 21 || n <= 0 ? 45 : 14);
+      h.tick = n;
+    }
+    c.thr = clamp(v, 0, 1);
+    c.rev = this.o.flight.onGround ? clamp((-v - 0.05) / 0.25, 0, 1) : 0;
+  }
+
+  /** Point at a switch: the ray picks the nearest one, the trigger works it, the thumbstick turns a knob. */
+  private aimAt(h: HandState, click: boolean, grip: boolean, b: readonly GamepadButton[], dt: number) {
+    void b;
+    this.aims[h.side] = null;
+    if (!this.o.liner || h.held || h.onMenu || grip || h.sinceHeld < 0.3) return;
+    const was = h.aim,
+      t = this.pick(h.rayO, h.rayD);
+    h.aim = this.aims[h.side] = t;
+    if (!t) return;
+    if (t !== was) this.pulse(h, 0.12, 10);
+    if (click) {
+      t.hot = 0.25;
+      this.pulse(h, 0.7, 35);
+      if (!t.turn) this.o.onAction(t.id);
+    }
+    if (t.turn) {
+      const y = -stick(h.gp.axes[3]);
+      h.turn = y ? h.turn + dt * (3 + 9 * Math.abs(y)) : 0.99;
+      if (y && h.turn >= 1) {
+        h.turn = 0;
+        this.pulse(h, 0.3, 12);
+        this.o.onTurn(t.id, Math.sign(y) * (Math.abs(y) > 0.85 ? 3 : 1));
+      }
+    }
+  }
+  /** Nearest switch to a ray, both in the aircraft frame. */
+  pick(o: THREE.Vector3, d: THREE.Vector3) {
+    let best: PokeTarget | null = null,
+      bd = 1.25;
+    for (const t of this.o.targets) {
+      const k = _p.copy(t.pos).sub(o).dot(d);
+      if (k < 0.04 || k > 1.9) continue;
+      const m = _p.addScaledVector(d, -k).length() / (t.r + k * 0.004);
+      if (m < bd) {
+        bd = m;
+        best = t;
+      }
+    }
+    return best;
   }
 
   /** Side stick: wrist angle and a little hand travel both count, as when pivoting a real grip. */
@@ -501,7 +633,7 @@ export class Input {
     };
     if (h.held === 'yoke' && this.o.jet) this.holdStick(h);
     else if (h.held === 'gear') {
-      this.gearLever = clamp(s.gear - dy / 0.055, 0, 1);
+      this.gearLever = clamp(s.gear - dy / (this.o.liner ? 0.075 : 0.055), 0, 1);
       const down = this.gearLever > 0.5;
       if (down !== c.gearDown && !(f.onGround && !down)) {
         c.gearDown = down;
@@ -527,6 +659,14 @@ export class Input {
         this.yokeRoll = r;
         this.yokePitch = p;
       }
+    } else if (h.held === 'throttle' && this.o.liner) this.holdLevers(h);
+    else if (h.held === 'spoiler') {
+      c.spoiler = clamp(s.spoil + dz / LINER.spoiler.travel, 0, 1);
+      const n = Math.round(c.spoiler * 4);
+      if (n !== h.tick) {
+        if (!Number.isNaN(h.tick)) this.pulse(h, 0.3, 18);
+        h.tick = n;
+      }
     } else if (h.held === 'throttle') c.thr = this.o.jet ? this.jetThrottle(h) : plunger(s.thr);
     else if (h.held === 'mixture') {
       const was = c.mix,
@@ -535,7 +675,8 @@ export class Input {
       if (c.mix > v && was > c.mix) this.pulse(h, 0.9, 50); // hit the lock
     } else if (h.held === 'trim') this.setTrim(h, s.trim - dy * 3.2);
     else if (h.held === 'flaps') {
-      const v = clamp(s.flap - dy / 0.04, 0, 3),
+      // the A320 lever moves aft, the Cessna one down
+      const v = this.o.liner ? clamp(s.flap + dz / LINER.flaps.step, 0, 4) : clamp(s.flap - dy / 0.04, 0, 3),
         n = Math.round(v);
       this.flapLever = n + (v - n) * 0.35; // detents pull the lever into the notch
       if (n !== c.flaps) {

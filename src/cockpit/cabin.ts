@@ -120,6 +120,10 @@ export interface PokeTarget {
   pos: THREE.Vector3;
   r: number;
   hot: number;
+  /** shown next to the pointer */
+  label?: string;
+  /** a knob: turned with the thumbstick or mouse wheel while pointed at */
+  turn?: boolean;
 }
 
 export function buildCabin(M: CabinMaterials) {

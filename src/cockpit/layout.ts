@@ -32,7 +32,7 @@ export const MIXTURE = { x: px(583), y: py(516), zLean: -0.645, zRich: -0.725 };
 export const FLAPS = { x: px(655), y0: py(492), step: 0.021, z: -0.7 };
 export const TRIM = { x: px(465), y: -0.31, z: -0.63, r: 0.062 };
 
-export type ControlId = 'yoke' | 'throttle' | 'mixture' | 'flaps' | 'trim' | 'gear';
+export type ControlId = 'yoke' | 'throttle' | 'mixture' | 'flaps' | 'trim' | 'gear' | 'spoiler';
 
 export function yokeGrip(side: 'left' | 'right', roll: number, pitch: number, out = new THREE.Vector3()) {
   const x = side === 'left' ? -YOKE.gripX : YOKE.gripX,
@@ -77,3 +77,43 @@ export const jetThrottleGrip = (t: number, out = new THREE.Vector3()) =>
 /** k: 0 = handle up, 1 = handle down */
 export const gearGrip = (k: number, out = new THREE.Vector3()) =>
   out.set(JET.gear.x, THREE.MathUtils.lerp(JET.gear.yUp, JET.gear.yDown, k), JET.gear.z + 0.03).add(JET_EYE);
+
+// ---------- A320 flight deck: positions relative to a point between the pilots at eye height ----------
+export const DECK = new THREE.Vector3(0, 0.78, -13.4); // 3.0 m behind the nose
+export const LINER = {
+  /** -1 = captain (left seat, left-hand stick), 1 = first officer */
+  side: -1,
+  seatX: 0.53,
+  stick: { x: 0.93, y: -0.5, z: -0.37 },
+  thrust: { y: -0.535, z: -0.2, len: 0.135, idle: -0.32, full: 0.72 },
+  flaps: { x: 0.152, y: -0.455, z: -0.12, step: 0.027 },
+  spoiler: { x: -0.152, y: -0.455, z: -0.12, travel: 0.108 },
+  gear: { x: 0.205, yUp: -0.4, yDown: -0.47, z: -0.69 },
+};
+export const deckEye = (out: THREE.Vector3) => out.set(LINER.side * LINER.seatX, 0, 0).add(DECK);
+export function deckStickGrip(roll: number, pitch: number, out = new THREE.Vector3()) {
+  const l = JET.stickLen,
+    a = JET.stickTilt,
+    s = LINER.stick;
+  return out
+    .set(
+      LINER.side * s.x + Math.sin(roll * a) * l,
+      s.y + Math.cos(roll * a) * Math.cos(pitch * a) * l,
+      s.z + Math.sin(pitch * a) * l,
+    )
+    .add(DECK);
+}
+/** Angle of the thrust levers: 0-1 forward, reverse further back. */
+export const thrustAngle = (t: number, rev: number) =>
+  THREE.MathUtils.lerp(LINER.thrust.idle, LINER.thrust.full, t) - rev * 0.35;
+export function thrustGrip(t: number, rev: number, out = new THREE.Vector3()) {
+  const a = thrustAngle(t, rev),
+    l = LINER.thrust;
+  return out.set(0, l.y + Math.cos(a) * l.len, l.z - Math.sin(a) * l.len).add(DECK);
+}
+export const deckFlapsGrip = (n: number, out = new THREE.Vector3()) =>
+  out.set(LINER.flaps.x, LINER.flaps.y, LINER.flaps.z + n * LINER.flaps.step).add(DECK);
+export const spoilerGrip = (k: number, out = new THREE.Vector3()) =>
+  out.set(LINER.spoiler.x, LINER.spoiler.y, LINER.spoiler.z + k * LINER.spoiler.travel).add(DECK);
+export const deckGearGrip = (k: number, out = new THREE.Vector3()) =>
+  out.set(LINER.gear.x, THREE.MathUtils.lerp(LINER.gear.yUp, LINER.gear.yDown, k), LINER.gear.z + 0.03).add(DECK);
