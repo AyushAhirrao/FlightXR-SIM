@@ -8,7 +8,7 @@ src/
              airframe.ts exterior and cabin shell   cabin.ts interior   instruments.ts gauges and displays
              hands.ts    merge.ts (draw-call reduction)   aircraft.ts (assembly, animation)
   input/     XR controllers, grabbing, haptics, keyboard
-  audio/     Synthesised engine, wind, stall horn
+  audio/     Sound bank and mixer: recorded loops driven by the flight state, speech, tower
 tools/       bake_scenery.py (real-world data -> public/scenery), render_tree.html (tree billboards)
 tests/       Vitest: handbook performance, handling, yoke geometry. tests/e2e: emulated Quest 3
 ```

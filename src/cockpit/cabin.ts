@@ -305,6 +305,7 @@ export function buildCabin(M: CabinMaterials) {
     lowBot = py(566);
   rbox(1.0, lowTop - lowBot, 0.03, 0.008, M.black, 0, (lowTop + lowBot) / 2, SUB_Z - 0.015);
   rbox(1.0, 0.018, 0.05, 0.008, M.blackMatt, 0, lowBot - 0.002, SUB_Z - 0.004); // knee roll
+  rbox(0.98, 0.1, 0.008, 0.002, M.blackMatt, 0, lowTop, PANEL_Z - 0.012); // closes the joint between the panels
   rbox(1.02, 0.42, 0.02, 0.005, M.blackMatt, 0, lowBot - 0.22, -1.02); // firewall
   const sz = SUB_Z + 0.001;
 

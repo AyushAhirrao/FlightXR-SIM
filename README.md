@@ -45,5 +45,5 @@ three.js · TypeScript · Vite · Vitest · ESLint · Prettier · GitHub Actions
 
 ## License
 
-Code: MIT, see [LICENSE](LICENSE). Data and assets: see [credits](docs/CREDITS.md). Building data © OpenStreetMap
+Code: MIT, see [LICENSE](LICENSE). Sound bank: CC BY-SA. Data and assets: see [credits](docs/CREDITS.md). Building data © OpenStreetMap
 contributors (ODbL).

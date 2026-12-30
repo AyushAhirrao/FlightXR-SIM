@@ -30,7 +30,7 @@ import {
   wingPanel,
   word,
 } from './deckart';
-import { windowLoops } from './linerframe';
+import { ceilingAt, hullSection, insideHull, windowLoops } from './linerframe';
 import { buildOverhead } from './overhead';
 
 const D2R = Math.PI / 180,
@@ -154,7 +154,18 @@ export function buildLinerpit(M: CabinMaterials) {
     }),
     0.75,
   );
-  face(2900, 2300, wallM, pit, 0, -0.1, 0.7).rotation.y = Math.PI;
+  {
+    // rear wall, cut to the shape of the fuselage
+    const z = 0.7,
+      g = new THREE.ShapeGeometry(
+        new THREE.Shape(hullSection(z + DECK.z).map((v) => new THREE.Vector2(-v.x, v.y - DECK.y))),
+      ),
+      q = g.attributes.position;
+    for (let i = 0; i < q.count; i++) g.attributes.uv.setXY(i, q.getX(i) / 2.9 + 0.5, (q.getY(i) + 0.1) / 2.3 + 0.5);
+    const w = mesh(g, wallM);
+    w.position.z = z;
+    w.rotation.y = Math.PI;
+  }
   const consoleM = painted(
     art(360, 1500, 1.5, (g) => {
       base(g, 360, 1500, '#3f4b54', 0.1);
@@ -246,7 +257,7 @@ export function buildLinerpit(M: CabinMaterials) {
     for (const loop of windowLoops(0.055)) {
       const pts = loop.map((v) => v.sub(DECK));
       const c = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.25);
-      mesh(new THREE.TubeGeometry(c, pts.length * 3, 0.021, 8, true), frameM);
+      mesh(new THREE.TubeGeometry(c, pts.length * 4, 0.024, 8, true), frameM).userData.onHull = true;
     }
   }
 
@@ -293,7 +304,14 @@ export function buildLinerpit(M: CabinMaterials) {
   pit.add(shield);
   box(0.8, 0.09, 0.05, 0.006, blue, 0, 0, -0.0265, shield);
   face(800, 88, painted(fcuPanel()), shield, 0, 0, 0);
+  box(1.9, 0.13, 0.012, 0.004, dark, 0, -0.01, -0.085, shield); // closes the joints from behind
   const endM = painted(shieldEnd());
+  // master warning and master caution: light up with a failure, push to silence
+  const lamps = [0x8c1b14, 0x9a6410].map((c) => {
+    const l = M.plastic(c, 0.3);
+    l.emissive.setHex(c === 0x8c1b14 ? 0xff2a18 : 0xffa020);
+    return l;
+  });
   for (const s of [-1, 1]) {
     const e = new THREE.Group();
     e.position.set(s * 0.655, 0, 0.036);
@@ -301,15 +319,12 @@ export function buildLinerpit(M: CabinMaterials) {
     shield.add(e);
     box(0.52, 0.09, 0.05, 0.006, blue, 0, 0, -0.0265, e);
     face(520, 86, endM, e);
-    for (const [x, c] of [
-      [-0.139, 0x8c1b14],
-      [-0.095, 0x9a6410],
-    ] as const) {
-      const l = M.plastic(c, 0.3);
-      l.emissive.setHex(c);
-      l.emissiveIntensity = 0.12;
-      box(0.025, 0.018, 0.008, 0.002, l, x, -0.004, 0.003, e);
-    }
+    e.updateMatrix();
+    [-0.139, -0.095].forEach((x, i) => {
+      box(0.025, 0.018, 0.008, 0.002, lamps[i], x, -0.004, 0.003, e);
+      const at = new THREE.Vector3(x, -0.004, 0.01).applyMatrix4(e.matrix);
+      target('master', i ? 'MASTER CAUTION' : 'MASTER WARNING', at, 0.018, shield);
+    });
   }
 
   interface Screen {
@@ -1025,21 +1040,47 @@ export function buildLinerpit(M: CabinMaterials) {
     }),
     0.75,
   );
-  for (const s of [-1, 1]) {
-    const c = new THREE.Group();
-    c.position.set(s * 0.6, 0.445, -0.1);
-    c.quaternion.copy(overhead.root.quaternion);
-    c.rotateY(s * -0.45);
-    pit.add(c);
-    box(0.44, 0.78, 0.03, 0.012, trim, 0, 0, -0.018, c);
-    face(420, 760, ceilM, c, 0, 0, -0.0025);
-    const lens = cyl(0.03, 0.03, 0.012, M.white, c, 28);
-    lens.rotation.x = Math.PI / 2;
-    lens.position.set(0, 0.26, 0.002);
-    // grab handle
-    const h = mesh(new THREE.TorusGeometry(0.07, 0.009, 10, 26, Math.PI), M.blackMatt);
-    h.position.set(s * 0.93, 0.33, -0.36);
-    h.rotation.set(Math.PI, s * 1.1, 0);
+  {
+    // Fitted between the overhead panel and the lining, and kept above the window tops.
+    const NZ = 12,
+      NX = 4,
+      z0 = -0.36,
+      z1 = 0.69,
+      slope = Math.tan(0.31);
+    ceilM.side = THREE.DoubleSide;
+    for (const s of [-1, 1]) {
+      const P: number[] = [],
+        U: number[] = [],
+        I: number[] = [];
+      const roof = (x: number, z: number) => ceilingAt(x, z + DECK.z, 0.07) - DECK.y;
+      const surface = (u: number, z: number) => {
+        const x = 0.425 + u * 0.255,
+          inner = Math.min(0.485 + (z + 0.16) * slope, roof(0.425, z)),
+          outer = roof(0.68, z);
+        return new THREE.Vector3(s * x, Math.min(inner + (outer - inner) * u, roof(x, z)), z);
+      };
+      for (let j = 0; j <= NZ; j++)
+        for (let i = 0; i <= NX; i++) {
+          P.push(...surface(i / NX, z0 + ((z1 - z0) * j) / NZ).toArray());
+          U.push(s > 0 ? i / NX : 1 - i / NX, j / NZ);
+          if (i < NX && j < NZ) {
+            const a = j * (NX + 1) + i;
+            I.push(a, a + 1, a + NX + 1, a + 1, a + NX + 2, a + NX + 1);
+          }
+        }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      g.setIndex(I);
+      g.computeVertexNormals();
+      mesh(g, ceilM);
+      const lens = cyl(0.028, 0.028, 0.012, M.white, pit, 28);
+      lens.position.copy(surface(0.5, 0.52));
+      // grab handle above the side window
+      const h = new THREE.Vector3(s * 0.735, roof(0.735, -0.18) - 0.035, -0.18);
+      box(0.02, 0.018, 0.17, 0.008, M.blackMatt, h.x, h.y, h.z);
+      for (const q of [-1, 1]) box(0.014, 0.05, 0.016, 0.004, M.blackMatt, h.x, h.y + 0.02, h.z + q * 0.07);
+    }
   }
   // frame around the overhead panel
   {
@@ -1055,7 +1096,34 @@ export function buildLinerpit(M: CabinMaterials) {
   // standby compass on the centre post
   box(0.05, 0.04, 0.04, 0.01, M.black, 0, 0.335, -0.78);
 
-  // ---------- windscreen wipers follow the overhead knobs ----------
+  // Nothing may stick out through the skin: pull every vertex outside the hull back inside.
+  {
+    root.updateMatrixWorld(true);
+    const v = new THREE.Vector3(),
+      back = new THREE.Matrix4();
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || m.userData.onHull) return;
+      const q = m.geometry.attributes.position;
+      let moved: THREE.BufferAttribute = null;
+      for (let i = 0; i < q.count; i++) {
+        v.fromBufferAttribute(q, i).applyMatrix4(m.matrixWorld);
+        const x = v.x,
+          y = v.y;
+        insideHull(v);
+        if (Math.abs(v.x - x) + Math.abs(v.y - y) < 1e-6) continue;
+        if (!moved) {
+          m.geometry = m.geometry.clone();
+          moved = m.geometry.attributes.position as THREE.BufferAttribute;
+          back.copy(m.matrixWorld).invert();
+        }
+        v.applyMatrix4(back);
+        moved.setXYZ(i, v.x, v.y, v.z);
+      }
+      if (moved) m.geometry.computeBoundingSphere();
+    });
+  }
+
   for (const o of [levers, spoiler, flaps]) o.userData.dyn = true;
 
   return {
@@ -1073,6 +1141,9 @@ export function buildLinerpit(M: CabinMaterials) {
       overhead.update(f.sys, s.time);
       masters.forEach((m, i) => (m.rotation.x = f.sys.sw[i ? 'eng2' : 'eng1'] ? -0.42 : 0.42));
       park.rotation.y = f.sys.sw.park ? -1.4 : 0;
+      const blink = s.time % 0.8 < 0.5 ? 1.6 : 0.1;
+      lamps[0].emissiveIntensity = f.sys.dc && s.alerts.warning ? blink : 0.05;
+      lamps[1].emissiveIntensity = f.sys.dc && s.alerts.caution ? 1.3 : 0.05;
       for (const b of targets) b.hot = Math.max(0, b.hot - dt);
       let budget = 1;
       // the attitude display first, then whichever has waited longest
@@ -1450,18 +1521,8 @@ export function buildLinerpit(M: CabinMaterials) {
     g.lineTo(504, 384);
     g.stroke();
     const w: [string, string][] = [];
-    if (sy.sw.fire1 || sy.sw.fire2) w.push(['ENG FIRE P/B PUSHED', RED]);
-    sy.eng.forEach(
-      (e, i) =>
-        !e.run && w.push([`ENG ${i + 1} ${e.lit ? 'STARTING' : 'OFF'}`, e.lit ? CYAN : f.onGround ? AMBER : RED]),
-    );
-    if (sy.hyd.g < 0.5) w.push(['HYD G SYS LO PR', AMBER]);
-    if (sy.hyd.b < 0.5) w.push(['HYD B SYS LO PR', AMBER]);
-    if (sy.hyd.y < 0.5) w.push(['HYD Y SYS LO PR', AMBER]);
-    if (sy.align < 1) w.push(['IR ALIGNING', AMBER]);
-    if (t.gear < 0.5 && t.agl < 230 && t.vsFpm < 0) w.push(['L/G GEAR NOT DOWN', RED]);
-    if (!sy.sw.pumpL1 && !sy.sw.pumpL2) w.push(['FUEL L TK PUMPS OFF', AMBER]);
-    if (!sy.sw.pumpR1 && !sy.sw.pumpR2) w.push(['FUEL R TK PUMPS OFF', AMBER]);
+    for (const [m, level] of s.alerts.notices)
+      w.push([m, level === 'warning' ? RED : level === 'caution' ? AMBER : CYAN]);
     if (f.onGround && sy.eng[0].run && sy.eng[1].run && !w.length) {
       const m = (ok: boolean, a: string, b: string) => w.push([ok ? `${a} ${b}` : `${a} .... ${b}`, ok ? GREEN : CYAN]);
       m(sy.sw.autobrk === 3, 'AUTO BRK', 'MAX');

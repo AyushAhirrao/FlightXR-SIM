@@ -4,6 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.9.0]
+### Added
+- New sound: recorded piston, turbofan and fighter engines blended by engine speed, cabin air, landing gear, wheels on the
+  runway slabs, tyres, flap and gear motors, afterburner, stall buffet, switches and levers. Sounds are placed around the
+  pilot's head and change outside the aircraft. `O` turns sound off.
+- Spoken calls: heights, V1 / rotate, minimums, retard, stall, and ground proximity warnings (sink rate, pull up, terrain,
+  gear, flaps, glideslope, bank angle). The tower clears you for take-off and landing.
+- A320: working master warning and master caution lights, take-off configuration and overspeed warnings.
+- Desktop: slight head movement on the runway, in rough air and in a stall (never in VR).
+- `src/sim/alerts.ts`, `src/audio/bank.ts`, `tools/bake_audio.py`.
+
+### Fixed
+- A320: rear wall, floor, side ledges and glareshield stuck out through the fuselage; ceiling panels hung across the side
+  windows; stray shadow outlines on the roof; a slot beside the autopilot panel showed the outside.
+- F-22: opening under the glareshield; side walls crossed the skin in front.
+- Cessna: slit between the two instrument panels.
+
 ## [0.8.0]
 ### Added
 - Mumbai region: Chhatrapati Shivaji (VABB, runway 27), Juhu (VAJJ, 08) and Navi Mumbai (VANM, 08) on one map. Choose the

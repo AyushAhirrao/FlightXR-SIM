@@ -217,7 +217,7 @@ export class Flight {
 
   constructor(
     protected heightAt: HeightFn,
-    protected isPaved: PavedFn,
+    readonly isPaved: PavedFn,
   ) {
     this.reset('runway');
   }

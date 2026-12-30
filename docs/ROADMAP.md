@@ -9,8 +9,8 @@
 - [ ] Measure and tune frame rate on Quest 2 / 3
 - [x] Compressed (KTX2) ground textures
 - [x] Streamed terrain tiles
-- [ ] Recorded engine sound
-- [ ] Turn on TypeScript `strict`; (only `Sound` still has an index signature)
+- [x] Recorded engine sound
+- [ ] Turn on TypeScript `strict`;
 - [ ] Hand-tracking support (pinch to grab)
 
 ## Next
