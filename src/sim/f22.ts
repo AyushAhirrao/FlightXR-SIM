@@ -150,13 +150,14 @@ export class Jet extends Flight {
       this.n2 = clamp(need / (2 * thrustAt(0, this.pos.y, 0.22)), 0.06, 1);
       c.thr = this.n2ToLever(this.n2);
     } else {
-      this.pos.set(0, RWY.elev + UNDER.restH, RWY.thrZ - 40);
+      this.pos.set(0, RWY.elev + UNDER.restH, RWY.startZ);
       this.vel.set(0, 0, 0);
       this.onGround = true;
       c.thr = 0;
       c.park = true;
       this.n2 = 0.06;
     }
+    this.placeOnRunway();
     this.update();
   }
 

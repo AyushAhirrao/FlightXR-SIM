@@ -43,6 +43,18 @@ On the ground the nose holds its heading while you leave the rudder alone.
 | R / T | Runway / ILS final |
 | Mouse drag | Look |
 
+## Flight guide
+
+Touch or click the white **GUIDE** card, click the **left thumbstick**, press **U**, or choose FLIGHT GUIDE on the panel (X).
+The guide opens beside you, turns to the right page for each phase of flight and ticks off what is done. BACK and NEXT
+turn pages by hand; AUTO follows the flight again.
+
+## Airports
+
+Choose Santa Barbara, Mumbai, Juhu or Navi Mumbai on the start card. In flight, NEXT AIRPORT on the panel points the ILS
+and the map at the next airport of the region so you can fly there; on the ground it moves you to it. Juhu's runway is
+1,130 m long: fine for the Cessna, too short for the A320.
+
 ## Swap sides
 
 Open the panel (X) and press **STICK LEFT** in the F-22, or **RIGHT SEAT** in the Cessna. Keyboard: Z. The choice is

@@ -178,7 +178,7 @@ try {
     );
     await wait(150);
   };
-  const row = (i) => 0.27 * (1032 / 832) * (0.5 - (238 + 132.33 * (i + 0.5)) / 1032);
+  const row = (i) => 0.27 * (1165 / 832) * (0.5 - (238 + 132.43 * (i + 0.5)) / 1165);
   await finger(-0.067, row(1), 0.05);
   await finger(-0.067, row(1), -0.01);
   await wait(3500);
@@ -536,11 +536,11 @@ try {
   await press('right', 'squeeze', 0);
   await wait(400);
   // flap lever: two notches back from 2 to FULL
-  await place('right', dk(0.152, -0.455, -0.12 + 2 * 0.027));
+  await place('right', dk(0.17, -0.455, -0.07 + 2 * 0.027));
   await wait();
   await press('right', 'squeeze', 1);
   await wait();
-  await place('right', dk(0.152, -0.455, -0.12 + 4.2 * 0.027));
+  await place('right', dk(0.17, -0.455, -0.07 + 4.2 * 0.027));
   await wait();
   a3 = await bus();
   assert.ok(a3.R === 'flaps' && a3.flaps === 4, `flaps FULL: ${JSON.stringify(a3)}`);

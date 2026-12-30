@@ -40,7 +40,7 @@ describe('Cessna 172S handbook performance', () => {
     const f = make();
     f.ctl.thr = 1;
     for (let i = 0; i < 600; i++) f.step(DT);
-    console.log('static rpm', f.rpm.toFixed(0), 'moved', (RWY.thrZ - 40 - f.pos.z).toFixed(1));
+    console.log('static rpm', f.rpm.toFixed(0), 'moved', (RWY.startZ - f.pos.z).toFixed(1));
     expect(f.rpm).toBeGreaterThan(2280);
     expect(f.rpm).toBeLessThan(2420);
   });

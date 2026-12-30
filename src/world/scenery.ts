@@ -1,11 +1,9 @@
 // Things standing on the terrain: OpenStreetMap buildings, trees found in the aerial photo, runway, lights, PAPI.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { RWY } from '../sim/flight';
-import { buffer, json, LOW_MEMORY, texture } from './assets';
-import { heightAt } from './terrain';
-
-const DIR = 'scenery/ksba/';
+import { airportsIn, frame, fromRunway, type Runway, toRunway } from '../sim/places';
+import { buffer, json, LOW_MEMORY, sceneryDir, texture } from './assets';
+import { heightAt, heightAt as groundAt } from './terrain';
 
 function canvas(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, repeat = true) {
   const c = document.createElement('canvas');
@@ -24,7 +22,7 @@ const rand = (i: number) => {
 };
 
 export async function buildBuildings(scene: THREE.Scene, aerial: THREE.Texture[]) {
-  const list = await json<number[][]>(DIR + 'buildings.json');
+  const list = await json<number[][]>(sceneryDir() + 'buildings.json');
   const facade = canvas(256, 256, (g) => {
     g.fillStyle = '#e9e4da';
     g.fillRect(0, 0, 256, 256);
@@ -55,6 +53,8 @@ export async function buildBuildings(scene: THREE.Scene, aerial: THREE.Texture[]
   });
   const roofMats = aerial.map((map) => new THREE.MeshStandardMaterial({ map, roughness: 0.95, envMapIntensity: 0.5 }));
   const tones = [0xffffff, 0xf3e6cf, 0xe6d6c0, 0xd9d9d6, 0xf7f0e4, 0xcdb9a4].map((c) => new THREE.Color(c));
+  // roofs beyond the sharp photo have no picture of their own: plain concrete
+  roofMats.push(new THREE.MeshStandardMaterial({ color: 0x8f8b85, roughness: 0.95, envMapIntensity: 0.5 }));
   const cells = new Map<string, { P: number[]; N: number[]; U: number[]; C: number[]; RP: number[]; RU: number[] }>();
   list.forEach((b, bi) => {
     const pts: THREE.Vector2[] = [];
@@ -112,13 +112,25 @@ export async function buildBuildings(scene: THREE.Scene, aerial: THREE.Texture[]
     r.setAttribute('position', new THREE.Float32BufferAttribute(c.RP, 3));
     r.setAttribute('uv', new THREE.Float32BufferAttribute(c.RU, 2));
     r.computeVertexNormals();
-    scene.add(new THREE.Mesh(w, wallMat), new THREE.Mesh(r, roofMats[key.startsWith('-') ? 0 : 1]));
+    scene.add(
+      new THREE.Mesh(w, wallMat),
+      new THREE.Mesh(
+        r,
+        roofMats[
+          Math.abs(+key.split('_')[0] + 0.5) > 2 || Math.abs(+key.split('_')[1] + 0.5) > 2
+            ? 2
+            : key.startsWith('-')
+              ? 0
+              : 1
+        ],
+      ),
+    );
   }
 }
 
 export async function buildTrees(scene: THREE.Scene) {
   const [bin, a, b] = await Promise.all([
-    buffer(DIR + 'trees.bin'),
+    buffer(sceneryDir() + 'trees.bin'),
     texture('textures/tree_a.webp'),
     texture('textures/tree_b.webp'),
   ]);
@@ -204,12 +216,29 @@ export async function buildTrees(scene: THREE.Scene) {
 }
 
 /** Runway 07/25: scanned asphalt, FAA precision markings, tyre rubber, lights and PAPI. */
-export async function buildRunway(scene: THREE.Scene) {
-  const [d, n, r] = await Promise.all([
+export async function buildRunways(scene: THREE.Scene) {
+  const maps = await Promise.all([
     texture('textures/asphalt_d.webp', { repeat: true, aniso: 16 }),
     texture('textures/asphalt_n.webp', { repeat: true, srgb: false }),
     texture('textures/asphalt_r.webp', { repeat: true, srgb: false }),
   ]);
+  const all = airportsIn(frame.region).map((r) => {
+    // built along its own axis, then turned into place
+    const g = new THREE.Group();
+    g.position.set(r.x, 0, r.z);
+    g.rotation.y = -r.rot;
+    scene.add(g);
+    return { r, papi: buildRunway(g, r, maps) };
+  });
+  return {
+    update(p: THREE.Vector3) {
+      for (const a of all) a.papi.update(...toRunway(a.r, p.x, p.z), p.y);
+    },
+  };
+}
+
+function buildRunway(scene: THREE.Object3D, RWY: Runway, [d, n, r]: THREE.Texture[]) {
+  const heightAt = (x: number, z: number) => groundAt(...fromRunway(RWY, x, z));
   const y = RWY.elev,
     L = RWY.len + 4,
     W = RWY.width + 1.5;
@@ -261,11 +290,17 @@ export async function buildRunway(scene: THREE.Scene) {
     hw = RWY.width / 2;
   for (const s of [-1, 1]) q(s * (hw - 0.9), 0, 0.9, RWY.len);
   for (let z = -H + 100; z < H - 100; z += 61) q(0, z, 0.9, 36.6);
+  const shift = (e: number) => (e > 0 ? RWY.displaced : 0);
   for (const e of [-1, 1]) {
-    const at = (dist: number) => e * (H - dist); // e = +1 is the runway 07 end
-    for (let i = 0; i < 6; i++) for (const s of [-1, 1]) q(s * (2.7 + i * 3.5), at(6 + 22.9), 1.75, 45.7);
+    const at = (dist: number) => e * (H - shift(e) - dist); // e = +1 is the landing end
+    const bars = Math.floor((hw - 3) / 3.5);
+    for (let i = 0; i < bars; i++) for (const s of [-1, 1]) q(s * (2.7 + i * 3.5), at(6 + 22.9), 1.75, 45.7);
     q(0, at(1), RWY.width, 1.5);
     for (const s of [-1, 1]) {
+      if (RWY.len < 1500) {
+        q(s * 6, at(160), 4, 30);
+        continue;
+      }
       q(s * (hw - 11), at(311 + 22.9), 9.1, 45.7); // aiming point
       for (const [dist, bars] of [
         [152, 3],
@@ -323,8 +358,8 @@ export async function buildRunway(scene: THREE.Scene) {
     scene.add(p);
   };
   for (const [num, e] of [
-    ['07', 1],
-    ['25', -1],
+    [RWY.id, 1],
+    [RWY.back, -1],
   ] as [string, number][])
     decal(
       canvas(
@@ -342,7 +377,7 @@ export async function buildRunway(scene: THREE.Scene) {
       14,
       18.3,
       0,
-      e * (H - 66),
+      e * (H - shift(e) - 66),
       e > 0 ? 0 : Math.PI,
       1,
     );
@@ -364,8 +399,9 @@ export async function buildRunway(scene: THREE.Scene) {
     },
     false,
   );
-  decal(rubber, 26, 720, 0, H - 480, 0, 2);
-  decal(rubber, 26, 620, 0, -H + 420, Math.PI, 2, 0.8);
+  const rl = Math.min(720, RWY.len * 0.36);
+  decal(rubber, 26, rl, 0, H - RWY.displaced - rl * 0.66, 0, 2);
+  decal(rubber, 26, rl * 0.86, 0, -H + rl * 0.58, Math.PI, 2, 0.8);
 
   // ---- lights (emissive lenses on low fixtures) ----
   const lens = new THREE.SphereGeometry(0.11, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2),
@@ -397,8 +433,8 @@ export async function buildRunway(scene: THREE.Scene) {
     app: [number, number][] = [];
   for (let z = -H; z <= H; z += 60) for (const s of [-1, 1]) edge.push([s * (hw + 2.2), z]);
   for (let i = -5; i <= 5; i++) {
-    thr.push([i * 4.3, H + 3]);
-    end.push([i * 4.3, -H - 3]);
+    thr.push([i * (hw / 5.3), H - RWY.displaced + 3]);
+    end.push([i * (hw / 5.3), -H - 3]);
   }
   for (let k = 1; k <= 7; k++) for (let i = -2; i <= 2; i++) app.push([i * 1.1, H + 61 * k]);
   for (let i = -6; i <= 6; i++) if (Math.abs(i) > 2) app.push([i * 2.6, H + 305]);
@@ -436,8 +472,8 @@ export async function buildRunway(scene: THREE.Scene) {
     papi.push({ m: mat, a: ang });
   });
   return {
-    update(p: THREE.Vector3) {
-      const ang = THREE.MathUtils.radToDeg(Math.atan2(p.y - y - 0.7, Math.max(1, p.z - RWY.tdzZ)));
+    update(_across: number, along: number, height: number) {
+      const ang = THREE.MathUtils.radToDeg(Math.atan2(height - y - 0.7, Math.max(1, along - RWY.tdzZ)));
       for (const l of papi) l.m.color.setHex(ang > l.a ? 0xffffff : 0xff1a08);
     },
   };
@@ -461,8 +497,9 @@ function glowTex() {
 }
 
 export function buildWindsock(scene: THREE.Scene, wind: THREE.Vector3) {
-  const x = -75,
-    z = RWY.thrZ - 330,
+  const main = airportsIn(frame.region)[0], // the region's frame is centred on it
+    x = -75,
+    z = main.thrZ - 330,
     y = heightAt(x, z);
   const pole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.06, 0.09, 6, 8),

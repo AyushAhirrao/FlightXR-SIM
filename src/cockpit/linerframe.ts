@@ -125,6 +125,66 @@ function shell(m: THREE.MeshStandardMaterial, key: string, body: string) {
   return m;
 }
 
+/** Outlines of the six flight-deck windows on the lining, for frames. Same corners as cockpit() in the shader. */
+export function windowLoops(inset: number): THREE.Vector3[][] {
+  const half = (st: number, y: number) => {
+    const [, w, yc, yt] = at(BODY, st),
+      k = (y - yc) / Math.max(0.01, yt - yc - inset);
+    return Math.abs(k) >= 1 ? 0 : (w - inset) * Math.sqrt(1 - k * k);
+  };
+  const outline = (c: [number, number][]) => {
+    const mx = c.reduce((q, p) => q + p[0], 0) / c.length,
+      my = c.reduce((q, p) => q + p[1], 0) / c.length,
+      out: [number, number][] = [];
+    c.forEach((p, i) => {
+      const n = c[(i + 1) % c.length];
+      for (const t of [0.09, 0.3, 0.5, 0.7, 0.91]) {
+        const x = p[0] + (n[0] - p[0]) * t,
+          y = p[1] + (n[1] - p[1]) * t;
+        out.push([x + Math.sign(x - mx) * 0.004, y + Math.sign(y - my) * 0.004]);
+      }
+    });
+    return out;
+  };
+  const loops: THREE.Vector3[][] = [];
+  for (const s of [-1, 1]) {
+    loops.push(
+      outline([
+        [0.045, 0.575],
+        [0.8, 0.5],
+        [0.7, 1.02],
+        [0.045, 1.085],
+      ]).map(([x, y]) => {
+        // the station where the body is x wide at height y
+        let lo = 1.1,
+          hi = 3.2;
+        for (let i = 0; i < 24; i++) {
+          const m = (lo + hi) / 2;
+          if (half(m, y) < x) lo = m;
+          else hi = m;
+        }
+        return V(s * x, y, hi);
+      }),
+    );
+    for (const c of [
+      [
+        [2.17, 0.47],
+        [2.92, 0.47],
+        [2.98, 1.05],
+        [2.47, 1.06],
+      ],
+      [
+        [3.0, 0.52],
+        [3.52, 0.66],
+        [3.46, 0.98],
+        [3.06, 1.05],
+      ],
+    ] as [number, number][][])
+      loops.push(outline(c).map(([st, y]) => V(s * half(st, y), y, st)));
+  }
+  return loops;
+}
+
 export interface LinerParts {
   ail: THREE.Object3D[]; // left, right
   flaps: THREE.Object3D[]; // left inner, left outer, right inner, right outer

@@ -2,18 +2,26 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { Flight } from '../sim/flight';
-import { RWY, WIND } from '../sim/flight';
+import { WIND } from '../sim/flight';
+import { airportsIn, frame, toRunway } from '../sim/places';
 import { buffer, initTextures, LOW_MEMORY, texture } from './assets';
-import { buildBuildings, buildRunway, buildTrees, buildWindsock } from './scenery';
+import { buildBuildings, buildRunways, buildTrees, buildWindsock } from './scenery';
 import type { OuterTerrain } from './outer';
 import { buildSun } from './shadows';
 import { buildTerrain, heightAt } from './terrain';
 
 export { heightAt };
 
-export const isPaved = (x: number, z: number) =>
-  (Math.abs(x) < RWY.width / 2 + 1 && Math.abs(z) < RWY.len / 2 + 60) ||
-  (x > 100 && x < 135 && Math.abs(z) < RWY.len / 2);
+/** Runways everywhere; at Santa Barbara the parallel taxiway, elsewhere the levelled strip beside the runway. */
+export function isPaved(x: number, z: number) {
+  for (const r of airportsIn(frame.region)) {
+    const [u, v] = toRunway(r, x, z);
+    if (Math.abs(v) > r.len / 2 + 60) continue;
+    if (Math.abs(u) < r.width / 2 + 1) return true;
+    if (r.airport === 'ksba' ? u > 100 && u < 135 : Math.abs(u) > 90 && Math.abs(u) < 420) return true;
+  }
+  return false;
+}
 
 /** Towards the sun, matching the sun position in the sky photograph. */
 export const SUN_DIR = new THREE.Vector3(0.55, 0.743, 0.38).normalize();
@@ -107,7 +115,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
 
   const [terrain, cabinEnv] = await Promise.all([buildTerrain(scene, renderer), buildSky(scene, renderer)]);
   const [runway, , trees] = await Promise.all([
-    buildRunway(scene),
+    buildRunways(scene),
     buildBuildings(scene, terrain.nearMaps),
     buildTrees(scene),
   ]);

@@ -36,7 +36,7 @@
         text-align: center;
       }
       h1 {
-        margin: 0 0 4px;
+        margin: 0 0 16px;
         font-size: 28px;
         letter-spacing: 0.04em;
       }
@@ -120,6 +120,10 @@
         font-size: 16px;
         opacity: 0.65;
       }
+      .pick.four button {
+        padding: 9px 4px;
+        font-size: 14px;
+      }
       .pick button[aria-pressed='true'] {
         background: #2c4278;
         opacity: 1;
@@ -169,10 +173,15 @@
     <div id="ui">
       <div id="card">
         <h1>SKYFORGE XR</h1>
-        <p class="sub">Santa Barbara</p>
         <div id="load">
           <div id="track"><i id="bar"></i></div>
           <div id="stage" role="status">Loading</div>
+        </div>
+        <div class="pick four">
+          <button data-airport="ksba" aria-pressed="true">Santa Barbara</button
+          ><button data-airport="vabb" aria-pressed="false">Mumbai</button
+          ><button data-airport="vajj" aria-pressed="false">Juhu</button
+          ><button data-airport="vanm" aria-pressed="false">Navi Mumbai</button>
         </div>
         <div class="pick" id="pick">
           <button data-plane="c172" aria-pressed="true">Cessna 172</button
@@ -183,7 +192,7 @@
           <button id="btnVR" disabled>Enter VR</button><button id="btnDesktop" disabled>Desktop</button>
         </div>
         <small
-          >Imagery USGS · Buildings ©
+          >Imagery USGS, Copernicus Sentinel-2 · Map ©
           <a href="https://www.openstreetmap.org/copyright" style="color: inherit">OpenStreetMap</a></small
         >
       </div>

@@ -8,16 +8,20 @@ from PIL import Image
 Image.MAX_IMAGE_PIXELS = None
 CACHE = sys.argv[1]
 os.makedirs(CACHE, exist_ok=True)
-OUT = os.path.join(os.path.dirname(__file__), '..', 'public', 'scenery', 'ksba')
+# runway ends (landing end first) that define the local frame, and the output folder
+PLACES = {
+    'ksba': ((34.427508, -119.854663), (34.427925, -119.834600)),  # OurAirports, runway 07
+    'mumbai': ((19.0888772, 72.88067), (19.0884168, 72.8476987)),  # OpenStreetMap, VABB runway 27
+}
+PLACE = os.environ.get('PLACE', 'ksba')
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'public', 'scenery', PLACE)
 os.makedirs(OUT, exist_ok=True)
 SHEETS = os.path.join(CACHE, 'sheets')  # full-size photos, input for encode_ktx2.mjs
 os.makedirs(SHEETS, exist_ok=True)
 
-# KSBA runway 07/25 ends (OurAirports)
-A = (34.427508, -119.854663)  # 07 threshold end
-B = (34.427925, -119.834600)  # 25 threshold end
+A, B = PLACES[PLACE]
 LAT0, LON0 = (A[0] + B[0]) / 2, (A[1] + B[1]) / 2
-MLAT = 110925.0
+MLAT = 111132.95 - 559.85 * math.cos(2 * math.radians(LAT0)) if PLACE != 'ksba' else 110925.0
 MLON = 111320.0 * math.cos(math.radians(LAT0)) * 1.0017
 HDG = math.atan2((B[1] - A[1]) * MLON, (B[0] - A[0]) * MLAT)  # true heading, rad
 RWY_LEN = math.hypot((B[1] - A[1]) * MLON, (B[0] - A[0]) * MLAT)
@@ -45,7 +49,7 @@ def fetch(url, name, data=None):
     if os.path.exists(p) and os.path.getsize(p) > 0:
         return p
     for k in range(5):
-        cmd = ['curl', '-sSL', '-f', '-m', '180', '-A', 'scenery-bake/1.0', '-o', p, url]
+        cmd = ['curl', '-sSL', '-f', '-m', '180', '-A', 'scenery-bake/1.0', '-H', 'Accept: */*', '-o', p, url]
         if data:
             cmd += ['--data-urlencode', data]
         if subprocess.run(cmd).returncode == 0:

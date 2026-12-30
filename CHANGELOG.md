@@ -3,6 +3,19 @@
 Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
+
+## [0.8.0]
+### Added
+- Mumbai region: Chhatrapati Shivaji (VABB, runway 27), Juhu (VAJJ, 08) and Navi Mumbai (VANM, 08) on one map. Choose the
+  airport on the start card; in flight the panel sets the next one as destination.
+- Flight guide in every cockpit: turns to the page for the current phase, shows live speed, height, pitch and angle of
+  attack, and ticks items off. Card in the cockpit, left thumbstick click, U key, or the panel.
+- `src/sim/places.ts`: runways with their own position and heading.
+
+### Changed
+- A320 flight deck rebuilt: engraved panels with seams, fasteners and contact shadows, framed displays with glass, full
+  pedestal with keyboards, radios and engine panel, window frames, shaped seats, ceiling panels.
+
 ### Fixed
 - Cessna: lowering flaps now raises the nose, as on the real aircraft; it used to dive.
 - A320: with the stick released it returns to its flight path and bank after flap changes, gusts and thrust changes. It

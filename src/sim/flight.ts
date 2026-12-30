@@ -17,6 +17,7 @@ import {
   PROP_CP,
   PROP_CT,
 } from './c172';
+import { frame, fromRunway, RWY, toRunway } from './places';
 import { lookup, lookup2 } from './tables';
 
 export const KT = 1.943844,
@@ -25,21 +26,7 @@ export const KT = 1.943844,
 export const FLAP_DEG = [0, 10, 20, 30];
 export const WIND = new THREE.Vector3(0.6, 0, 2.4); // steady wind, m/s (light headwind on runway 07)
 
-/** Santa Barbara (KSBA) runway 07, from OurAirports; frame origin is the runway centre. */
-export const RWY = {
-  id: '07',
-  ident: 'I-SBA',
-  freq: '110.30',
-  len: 1843,
-  width: 45.7,
-  thrZ: 921,
-  endZ: -921,
-  tdzZ: 621,
-  locZ: -1230,
-  gsAngle: 3,
-  elev: 3,
-  hdgMag: 77, // true 88.6, variation 11.5 E
-};
+export { RWY };
 
 /** Height of the CG above level ground at rest. */
 export const REST_H = 1.3;
@@ -272,7 +259,7 @@ export class Flight {
       c.park = false;
       this.trimFor(spd, gam);
     } else {
-      this.pos.set(0, RWY.elev + REST_H, RWY.thrZ - 40);
+      this.pos.set(0, RWY.elev + REST_H, RWY.startZ);
       this.vel.set(0, 0, 0);
       this.onGround = true;
       this.q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.05);
@@ -283,7 +270,19 @@ export class Flight {
       c.trim = 0;
       this.rpm = 700;
     }
+    this.placeOnRunway();
     this.update();
+  }
+
+  /** reset() works in the frame of the runway in use; this moves the result to where that runway really is. */
+  protected placeOnRunway() {
+    if (!RWY.rot && !RWY.x && !RWY.z) return;
+    const turn = T.dq.setFromAxisAngle(UP, -RWY.rot);
+    [this.pos.x, this.pos.z] = fromRunway(RWY, this.pos.x, this.pos.z);
+    this.vel.sub(this.wind).applyQuaternion(turn);
+    this.wind.copy(WIND).applyQuaternion(turn); // always a light headwind
+    if (this.vel.lengthSq() > 1) this.vel.add(this.wind);
+    this.q.premultiply(turn);
   }
 
   /** Solve attitude, trim and throttle for steady flight at airspeed V on flight-path angle gam. */
@@ -610,7 +609,7 @@ export class Flight {
       a = this.aero,
       deg = THREE.MathUtils.radToDeg;
     const e = T.e.setFromQuaternion(q, 'YXZ');
-    t.hdg = (((deg(-e.y) + RWY.hdgMag) % 360) + 360) % 360;
+    t.hdg = (((deg(-e.y) + frame.hdgMag) % 360) + 360) % 360;
     t.ias =
       T.vAir.copy(this.vel).sub(this.wind).sub(this.gust).length() * Math.sqrt(airDensity(this.pos.y) / 1.225) * KT;
     t.gs = Math.hypot(this.vel.x, this.vel.z) * KT;
@@ -640,14 +639,15 @@ export class Flight {
     t.ab = 0;
     t.gear = 1;
     // ILS: localizer antenna past the far end, glideslope at the touchdown zone
-    const dz = this.pos.z - RWY.locZ,
-      dg = this.pos.z - RWY.tdzZ;
-    t.locDeg = deg(Math.atan2(this.pos.x, Math.max(1, dz)));
+    const [across, along] = toRunway(RWY, this.pos.x, this.pos.z),
+      dz = along - RWY.locZ,
+      dg = along - RWY.tdzZ;
+    t.locDeg = deg(Math.atan2(across, Math.max(1, dz)));
     t.gsDeg = deg(Math.atan2(this.pos.y - restH - RWY.elev, Math.max(1, dg)));
     t.ilsValid = dg > 30 && dz < 37000 && Math.abs(t.locDeg) < 25 && t.gsDeg > 0 && t.gsDeg < 12;
     t.loc = clamp(-t.locDeg / 2.5, -1.2, 1.2);
     t.gs_dev = clamp(-(t.gsDeg - RWY.gsAngle) / 0.7, -1.2, 1.2);
-    t.dme = Math.hypot(this.pos.x, this.pos.y - RWY.elev, this.pos.z - RWY.thrZ) / 1852;
+    t.dme = Math.hypot(across, this.pos.y - RWY.elev, along - RWY.thrZ) / 1852;
     return t;
   }
 }

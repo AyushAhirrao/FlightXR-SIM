@@ -72,6 +72,16 @@ node tools/encode_ktx2.mjs <cache>/sheets/far.webp public/scenery/ksba/far.ktx2 
 python3 tools/bake_tiles.py <cache> && node tools/encode_ktx2.mjs <cache>
 ```
 
+### Regions and airports
+
+`sim/places.ts` lists airports. A region is one square of scenery (`public/scenery/<region>`) in the frame of its main
+runway; other runways have a position and rotation in it. `RWY` is the runway in use and is updated in place by
+`useAirport()`. Changing region reloads the page. To add an airport to a region: an entry there, one in the bake
+script's airport list, and a button in `index.html`.
+
+Mumbai is baked by `PLACE=mumbai python tools/bake_mumbai.py <cache>` (also needs rasterio) from Sentinel-2 and
+OpenStreetMap, then compressed with `PLACE=mumbai node tools/encode_ktx2.mjs <cache> --region`.
+
 Never read data back through a canvas: some browsers (Brave) alter the pixels on purpose.
 
 ## Shell shader
