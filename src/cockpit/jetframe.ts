@@ -222,7 +222,7 @@ function paint(m: THREE.MeshStandardMaterial, key: string, body: string) {
 
 /** Canopy outline: station limits and half width of the opening. */
 const CAN = { a: 2.75, b: 6.35 };
-const canopyHalf = (st: number) => {
+export const canopyHalf = (st: number) => {
   const t = (st - CAN.a) / (CAN.b - CAN.a);
   return 0.545 * Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(t, 0.82))), 0.62);
 };
@@ -582,6 +582,12 @@ export function buildJetframe() {
       });
       add(skin(rail, [1]), pale);
     }
+    // the two halves meet at the nose of the canopy
+    const st = CAN.a + 0.02,
+      w = canopyHalf(st) + 0.06,
+      cap = add(new THREE.BoxGeometry(w * 2, 0.05, 0.05), pale);
+    cap.position.copy(V(0, deckY(st, w * 0.5) + 0.004, st));
+    cap.rotation.x = 0.35;
   }
 
   // ---------- landing gear ----------

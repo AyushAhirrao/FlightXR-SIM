@@ -14,6 +14,26 @@
 | Aerodynamic tables | [JSBSim](https://github.com/JSBSim-Team/jsbsim) `c172p`, `prop_75in2f` | LGPL 2.1 |
 | Performance targets | Cessna 172S Information Manual; USAF F-22 fact sheet; published A320 dimensions, weights and limits | figures only |
 
+## Sound
+
+`public/audio/bank.bin` holds excerpts of these recordings. They were cut, filtered, levelled and looped
+(`tools/bake_audio.py`). Because two of the licences require it, **the sound bank as a whole is shared under
+[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) / [4.0](https://creativecommons.org/licenses/by-sa/4.0)**, not
+under the MIT licence of the code.
+
+| Used for | Recording | Author | Licence |
+|---|---|---|---|
+| Cessna, inside and engine start | [Saab Safir](https://commons.wikimedia.org/wiki/File:Saab_Saphir,_starten,_opstijgen_en_vliegen_-_SoundCloud_-_Beeld_en_Geluid.ogg) | Beeld en Geluid | CC BY-SA 3.0 |
+| Cessna, outside | [Cessna 172 landing](https://commons.wikimedia.org/wiki/File:Groningen_Airport_Eelde,_landen_van_een_Cessna_172_-_SoundCloud_-_Beeld_en_Geluid.ogg) | Beeld en Geluid | CC BY-SA 3.0 |
+| A320 cabin, idle, roll-out | [Boeing 737](https://commons.wikimedia.org/wiki/File:Boeing_737,_vliegen,_landen,_taxi%C3%ABn_en_motoren_afzetten_-_SoundCloud_-_Beeld_en_Geluid.ogg) | Beeld en Geluid | CC BY-SA 3.0 |
+| A320 take-off thrust, inside | [Cessna Citation](https://commons.wikimedia.org/wiki/File:Cessna_Citation_-_SoundCloud_-_Beeld_en_Geluid.ogg) | Beeld en Geluid | CC BY-SA 3.0 |
+| A320 outside, reverse thrust | [Airbus A320 take-off](https://commons.wikimedia.org/wiki/File:Start_einer_Airbus_A320_(Air_Berlin).oga) | Huhu Uet | CC BY 3.0 |
+| F-22 | [Saab J 35 Draken](https://commons.wikimedia.org/wiki/File:WWS_SaabJ35DDrakenstartengineandtaxiing.ogg) | Work With Sounds / Torsten Nilsson | CC BY 4.0 |
+| Spoken calls | [Piper](https://github.com/OHF-Voice/piper1-gpl) voices "ljspeech" and "norman" | Bryce Beattie | trained on public-domain speech |
+
+Everything else in the bank (switches, chimes, tyres, warnings, afterburner) is synthesised by the same script. No recording of
+a real F-22 or of Airbus or Honeywell warning voices is included.
+
 The F-22 is original geometry built from published dimensions and checked against photographs. Its real aerodynamic data
 and cockpit details are not public: the flight model uses textbook methods, and the cockpit follows published
 descriptions. Markings are invented.

@@ -122,3 +122,11 @@ START ENGINE on the panel does all of it for you.
 
 Parking brake off, flaps 10°, full throttle. Pull gently at 55 kt, climb at 74 kt, flaps up.
 Approach at 65 kt with flaps, two white and two red PAPI lights, power idle over the threshold, then flare.
+
+## Sound and warnings
+
+- **O** turns the sound off and on. In VR use the headset's volume buttons.
+- A320: a new failure flashes the red **MASTER WARNING** or lights the amber **MASTER CAUTION** left of the autopilot panel.
+  Push the light to silence it; the reason is on the upper centre display.
+- "Pull up", "sink rate" or "terrain": level the wings, raise the nose, add power.
+- "Retard": close the thrust levers, you are about to touch down.

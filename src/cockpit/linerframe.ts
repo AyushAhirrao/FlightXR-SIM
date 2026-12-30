@@ -44,6 +44,24 @@ function ring(st: number, inset = 0, K = 26) {
   }
   return r;
 }
+/** Inset that keeps cockpit parts just inside the lining. */
+const INSIDE = 0.06;
+/** Pull a point (aircraft frame) back inside the fuselage if it lies outside. */
+export function insideHull(p: THREE.Vector3, inset = INSIDE) {
+  const [, w, yc, yt, yb] = at(BODY, p.z + A320_CG),
+    x = p.x / (w - inset),
+    y = (p.y - yc) / ((p.y > yc ? yt - yc : yc - yb) - inset),
+    k = Math.hypot(x, y);
+  if (k > 1) p.set(p.x / k, yc + (p.y - yc) / k, p.z);
+  return p;
+}
+/** Height of the ceiling at a point, aircraft frame. */
+export function ceilingAt(x: number, z: number, inset = INSIDE) {
+  const [, w, yc, yt] = at(BODY, z + A320_CG);
+  return yc + (yt - yc - inset) * Math.sqrt(Math.max(0, 1 - (x / (w - inset)) ** 2));
+}
+/** Cross-section of the cockpit at a station, for the rear wall. */
+export const hullSection = (z: number) => ring(z + A320_CG, 0.045);
 const steps = (a: number, b: number, d: number) => {
   const n = Math.max(1, Math.round((b - a) / d));
   return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
@@ -108,7 +126,7 @@ const LINER = /* glsl */ `
   float w = cockpit(vB);
   if (w < -0.004) discard;
   vec3 col = mix(vec3(0.16, 0.18, 0.20), vec3(0.30, 0.315, 0.33), smoothstep(0.2, 1.2, vB.y));
-  col = mix(vec3(0.012), col, smoothstep(0.012, 0.016, w));
+  col = mix(vec3(0.028, 0.038, 0.046), col, smoothstep(0.02, 0.024, w)); // same colour as the padded frame
   diffuseColor.rgb = col * (0.75 + 0.5 * diffuseColor.g);
 `;
 

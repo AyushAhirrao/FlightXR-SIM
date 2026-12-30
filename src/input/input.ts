@@ -112,6 +112,7 @@ export type Action =
   | 'side'
   | 'cold'
   | 'guide'
+  | 'sound'
   | 'airport';
 /** Everything the input code needs from the aircraft being flown. */
 export interface Plane {
@@ -251,6 +252,7 @@ export class Input {
       g: 'gear',
       z: 'side',
       u: 'guide',
+      o: 'sound',
     };
     if (act[k]) this.o.onAction(act[k]);
     if (k.startsWith('Arrow') || k === ' ') e.preventDefault();

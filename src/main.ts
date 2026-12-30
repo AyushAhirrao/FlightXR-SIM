@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { fetchBank } from './audio/bank';
 import { Sound } from './audio/sound';
 import { buildAircraft } from './cockpit/aircraft';
+import { Alerts } from './sim/alerts';
 import { buildInstruments, type PanelState } from './cockpit/instruments';
 import { buildJet } from './cockpit/jet';
 import { buildLiner } from './cockpit/liner';
@@ -275,7 +277,12 @@ async function boot() {
     plane = planes.c172,
     flight = plane.flight;
   await step(0.95, 'Preparing graphics');
-  const sound = new Sound();
+  const sound = new Sound(),
+    alerts = new Alerts(),
+    turnIn = new THREE.Quaternion(),
+    look = new THREE.Vector3(),
+    up = new THREE.Vector3();
+  sound.muted = stored('muted') === '1';
   const S = { view: 'cockpit', radarRange: 8, time: 0, recenterIn: 0, yaw: 0, pitch: -0.12, frozen: false };
 
   const last: Record<string, number> = {};
@@ -285,6 +292,7 @@ async function boot() {
     camera,
     panels,
     onTurn: (id, by) => {
+      sound.click(id);
       const a = (flight as Airliner).ap,
         k = id.slice(5);
       if (k === 'spd') a.spd = THREE.MathUtils.clamp(a.spd + by, 100, 350);
@@ -308,8 +316,17 @@ async function boot() {
       const now = performance.now();
       if (now - (last[id] ?? -1e9) < 350) return;
       last[id] = now;
+      if (/^(sw|ap):|^(park|lights|range|master)$/.test(id)) sound.click(id);
+      if (id === 'master') return alerts.acknowledge();
+      if (id === 'sound') {
+        sound.muted = !sound.muted;
+        store('muted', sound.muted ? '1' : '0');
+        return banner(sound.muted ? 'SOUND OFF' : 'SOUND ON', '#cfe3ff', 1.5);
+      }
       if (id === 'rwy' || id === 'final') {
         flight.reset(id === 'rwy' ? 'runway' : 'final');
+        alerts.reset();
+        sound.reset(id === 'rwy');
         input.lights = id === 'final';
         menu.toggle(false);
         banner(
@@ -407,6 +424,8 @@ async function boot() {
     plane = planes[id];
     flight = plane.flight;
     flight.reset('runway');
+    alerts.reset();
+    sound.reset(true);
     for (const p of Object.values(planes)) p.model.root.visible = p === plane;
     plane.ac.rig.add(camera);
     plane.model.cabin.root.add(ac.hands.left, ac.hands.right);
@@ -497,6 +516,7 @@ async function boot() {
     $('btns').hidden = false;
     btnDesktop.disabled = false;
     btnVR.disabled = !vr;
+    fetchBank().catch(() => {}); // start() reports a failure
   };
 
   const clock = new THREE.Timer(),
@@ -512,9 +532,11 @@ async function boot() {
     if (!S.frozen) flight.step(dt);
     for (const e of flight.events) {
       if (e.type === 'touchdown') {
+        sound.touchdown(-e.vs, isPaved(flight.pos.x, flight.pos.z));
         const fpm = Math.round(-e.vs * 196.85);
         banner(`${fpm} fpm`, fpm < 200 ? '#9f9' : fpm < 450 ? '#fd0' : '#f84', 3);
       } else {
+        sound.crash();
         msgT = 0;
         menu.toggle(true);
       }
@@ -538,10 +560,10 @@ async function boot() {
         radarRange: S.radarRange,
         flight,
         heightAt,
+        alerts,
       },
       dt,
     );
-    sound.update(t, flight.running, S.time, plane.jet);
 
     if (xr) {
       if (S.recenterIn > 0 && --S.recenterIn === 0) input.recenter();
@@ -554,8 +576,36 @@ async function boot() {
       if (S.view === 'chase') {
         const d = plane.chaseSpan;
         camera.position.set(Math.sin(S.yaw) * d, 0, (Math.cos(S.yaw) - 1) * d);
-      } else camera.position.set(0, 0, 0);
+      } else {
+        // the head moves a little with rough air, a rolling runway and a stalling wing; never in VR, where it would sicken
+        const k = 0.0016 * flight.shake + (t.onGround ? 0.00035 * Math.min(1, t.gs / 90) : 0),
+          s = S.time;
+        camera.position.set(
+          k * Math.sin(s * 61) * Math.sin(s * 7.3),
+          k * Math.sin(s * 83 + 1) - THREE.MathUtils.clamp((t.g - 1) * 0.006, -0.012, 0.02),
+          0,
+        );
+      }
       hud.textContent = `${t.ias.toFixed(0)} kt   ${t.altFt.toFixed(0)} ft   ${t.vsFpm.toFixed(0)} fpm   ${(t.power * 100).toFixed(0)}%${plane.liner ? `   flaps ${['0', '1', '2', '3', 'FULL'][flight.ctl.flaps]}   gear ${t.gear > 0.5 ? 'down' : 'up'}${flight.ctl.rev > 0 ? '   REVERSE' : ''}${flight.ctl.spoiler > 0 ? '   SPEED BRAKE' : ''}` : plane.jet ? `${t.ab > 0.03 ? ' AB' : ''}   M ${t.mach.toFixed(2)}   ${t.g.toFixed(1)} g   gear ${t.gear > 0.5 ? 'down' : 'up'}` : `   flaps ${t.flapDeg.toFixed(0)}°`}${flight.ctl.park ? '   PARK BRAKE (P)' : ''}`;
+    }
+    {
+      // hearing: which way the head points, in the aircraft's own axes
+      const kind = plane.liner ? 'a320' : plane.jet ? 'f22' : 'c172'; // `choice` runs ahead while loading
+      const eyes = xr ? renderer.xr.getCamera() : camera;
+      turnIn.copy(flight.q).invert();
+      eyes.getWorldDirection(look).applyQuaternion(turnIn);
+      up.setFromMatrixColumn(eyes.matrixWorld, 1).normalize().applyQuaternion(turnIn);
+      if (!S.frozen) sound.say(alerts.step(dt, flight, kind, clearance(flight)));
+      sound.update({
+        flight,
+        kind,
+        outside: S.view === 'chase',
+        look,
+        up,
+        dt,
+        stall: alerts.stall,
+        chime: alerts.chime,
+      });
     }
     // messages that stay until the situation is resolved
     const want = flight.crashed
@@ -603,6 +653,8 @@ async function boot() {
     renderer,
     world,
     menu,
+    sound,
+    alerts,
     planes,
     fly,
     get flight() {
@@ -612,6 +664,14 @@ async function boot() {
       return plane.model;
     },
   };
+}
+
+/** Smallest height above the terrain over the next 14 seconds on the present path, m. */
+function clearance(f: Flight) {
+  let c = 1e4;
+  for (const s of [4, 8, 14])
+    c = Math.min(c, f.pos.y + f.vel.y * s - heightAt(f.pos.x + f.vel.x * s, f.pos.z + f.vel.z * s));
+  return c;
 }
 
 /** A few parked aircraft on the ramp, reusing the exterior model. */

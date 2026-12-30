@@ -2,6 +2,7 @@
 // depth in VR and costs no canvas redraws. Only the glass displays are redrawn, a few times a second.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { Alerts } from '../sim/alerts';
 import type { Flight, Telemetry } from '../sim/flight';
 import { RWY } from '../sim/flight';
 import { airportsIn, frame, fromRunway, type Runway } from '../sim/places';
@@ -21,6 +22,7 @@ export interface PanelState {
   radarRange: number;
   flight: Flight;
   heightAt: (x: number, z: number) => number;
+  alerts: Alerts;
 }
 
 // ---------- drawing helpers (512 px dial, centre 256) ----------

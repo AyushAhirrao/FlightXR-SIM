@@ -4,10 +4,11 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Telemetry } from '../sim/flight';
-import { F22 } from '../sim/f22';
+import { F22, F22_CG } from '../sim/f22';
 import type { PokeTarget } from './cabin';
 import type { Ctx, PanelState } from './instruments';
 import { drawMap } from './instruments';
+import { canopyHalf, deckY } from './jetframe';
 import { JET, JET_EYE } from './layout';
 import type { CabinMaterials } from './materials';
 import { boxUV, detail } from './materials';
@@ -57,14 +58,41 @@ export function buildJetpit(M: CabinMaterials) {
   // ---------- tub: floor, side walls, rear deck ----------
   box(0.94, 0.02, 1.9, 0.004, M.blackMatt, 0, -1.12, -0.1);
   for (const s of [-1, 1]) {
-    const wall = box(0.03, 0.9, 1.75, 0.01, tub, s * 0.475, -0.7, -0.12);
-    wall.rotation.z = s * -0.03;
-    box(0.055, 0.035, 1.7, 0.014, M.pad, s * 0.462, -0.262, -0.12); // canopy sill roll
+    // side wall and sill roll follow the edge of the canopy opening, so nothing crosses the skin
+    const N = 28,
+      z0 = -1.3,
+      z1 = 0.76,
+      P: number[] = [],
+      U: number[] = [],
+      I: number[] = [],
+      line: THREE.Vector3[] = [];
+    for (let i = 0; i <= N; i++) {
+      const z = z0 + ((z1 - z0) * i) / N,
+        st = z + JET_EYE.z + F22_CG,
+        x = canopyHalf(st) - 0.03,
+        y = deckY(st, x) - JET_EYE.y;
+      line.push(new THREE.Vector3(s * (x - 0.012), y + 0.004, z));
+      P.push(s * (x - 0.004), y, z, s * Math.min(x, 0.475), y - 0.12, z, s * 0.47, -1.13, z);
+      for (const v of [y, y - 0.12, -1.13]) U.push(z * 5, v * 5);
+      if (i)
+        for (const k of [0, 1]) {
+          const a = (i - 1) * 3 + k;
+          I.push(a, a + 1, a + 3, a + 1, a + 4, a + 3);
+        }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    g.setIndex(I);
+    g.computeVertexNormals();
+    tub.side = THREE.DoubleSide;
+    mesh(g, tub);
+    mesh(boxUV(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line), 48, 0.022, 10), 9), M.pad);
     // consoles
     box(0.175, 0.34, 1.0, 0.012, grey, s * 0.365, -0.69, -0.12);
     box(0.165, 0.004, 0.96, 0.002, M.black, s * 0.365, -0.519, -0.12);
   }
-  box(0.94, 0.9, 0.03, 0.01, tub, 0, -0.7, -0.98);
+  box(0.94, 0.78, 0.03, 0.01, tub, 0, -0.76, -0.98);
   box(0.94, 0.62, 0.05, 0.01, tub, 0, -0.62, 0.6);
   box(0.8, 0.05, 0.5, 0.02, M.blackMatt, 0, -0.27, 0.86);
 
@@ -97,6 +125,24 @@ export function buildJetpit(M: CabinMaterials) {
     const pad = M.pad.clone();
     pad.side = THREE.DoubleSide;
     mesh(boxUV(g, 6), pad);
+    // bulkhead behind the panel, up to the hood and out to the sills
+    const top: THREE.Vector2[] = [];
+    for (let i = 0; i <= N; i++) {
+      const t = (i / N) * 2 - 1;
+      top.push(new THREE.Vector2(t * 0.372, -0.2 + 0.052 * (1 - Math.pow(Math.abs(t), 2.6))));
+    }
+    const back = new THREE.Shape([
+      new THREE.Vector2(-0.48, -1.1),
+      new THREE.Vector2(-0.48, -0.255),
+      new THREE.Vector2(-0.44, -0.212),
+      ...top,
+      new THREE.Vector2(0.44, -0.212),
+      new THREE.Vector2(0.48, -0.255),
+      new THREE.Vector2(0.48, -1.1),
+    ]);
+    const bm = M.blackMatt.clone();
+    bm.side = THREE.DoubleSide;
+    mesh(new THREE.ShapeGeometry(back), bm).position.z = -0.735;
   }
   const panel = new THREE.Group();
   panel.position.set(0, -0.435, -0.635);
@@ -479,7 +525,7 @@ export function buildJetpit(M: CabinMaterials) {
   // canopy bow handles seen beside the pilot
   for (const s of [-1, 1]) {
     const h = mesh(new THREE.TorusGeometry(0.035, 0.005, 8, 20, Math.PI), M.blackMatt);
-    h.position.set(s * 0.455, -0.235, -0.38);
+    h.position.set(s * 0.455, -0.27, -0.38);
     h.rotation.y = Math.PI / 2;
   }
 
