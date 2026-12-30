@@ -12,7 +12,12 @@ const bytes = (dir: string): number =>
 
 export default defineConfig({
   base: './',
-  define: { __ASSET_BYTES__: ['scenery', 'textures', 'models'].reduce((n, d) => n + bytes(`public/${d}`), 0) },
+  define: {
+    __ASSET_BYTES__: Object.fromEntries([
+      ['shared', bytes('public/textures') + bytes('public/models')],
+      ...readdirSync('public/scenery').map((r) => [r, bytes(`public/scenery/${r}`)]),
+    ]),
+  },
   server: { port: 5173 },
   build: { target: 'es2022', sourcemap: true, chunkSizeWarningLimit: 1200 },
   test: { include: ['tests/**/*.test.ts'], environment: 'node' },

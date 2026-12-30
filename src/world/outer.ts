@@ -1,7 +1,7 @@
 // Terrain beyond the detailed 16 km square: 5 km tiles, 64 m elevation grid. Each tile draws with fewer triangles the
 // further away it is, and 5 m aerial photos are streamed in around the aircraft and dropped again behind it.
 import * as THREE from 'three';
-import { compressed, LOW_MEMORY } from './assets';
+import { compressed, LOW_MEMORY, sceneryDir } from './assets';
 import type { Level, TileUniforms } from './terrain';
 import { terrainMaterial } from './terrain';
 
@@ -48,7 +48,7 @@ interface Tile {
   dist: number;
 }
 interface Slot {
-  mat: THREE.Material;
+  mat: THREE.MeshStandardMaterial;
   u: TileUniforms;
   tile: Tile | null;
   loading: boolean;
@@ -57,7 +57,7 @@ interface Slot {
 export class OuterTerrain {
   private tiles: Tile[] = [];
   private slots: Slot[] = [];
-  private base: THREE.Material;
+  private base: THREE.MeshStandardMaterial;
   private busy = 0;
   private failed = new Set<Tile>();
   private frame = 0;
@@ -244,11 +244,13 @@ export class OuterTerrain {
     s.tile = t;
     t.slot = s;
     try {
-      const tex = await compressed(`scenery/ksba/tiles/${t.i}_${t.j}.ktx2`, { aniso: 8, count: false });
+      const tex = await compressed(`${sceneryDir()}tiles/${t.i}_${t.j}.ktx2`, { aniso: 8, count: false });
       this.renderer.initTexture(tex);
       s.u.uTile.value = tex;
       s.u.uRect.value.set(t.x, t.z, this.index.size);
       s.u.uFade.value = 0;
+      // the scene hands out reflections at start-up, before these materials are on any mesh
+      s.mat.envMap = this.base.envMap;
       t.mesh.material = s.mat;
     } catch (e) {
       // offline or missing: the base map stays

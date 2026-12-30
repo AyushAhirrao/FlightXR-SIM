@@ -5,12 +5,32 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Airliner } from '../sim/a320';
 import { A320, CONF } from '../sim/a320';
 import type { Telemetry } from '../sim/flight';
+import { RWY } from '../sim/places';
 import type { PokeTarget } from './cabin';
 import type { Ctx, PanelState } from './instruments';
 import { drawMap } from './instruments';
 import { DECK, LINER } from './layout';
 import type { CabinMaterials } from './materials';
 import { boxUV, detail } from './materials';
+import {
+  art,
+  base,
+  button,
+  centrePanel,
+  contact,
+  fcuPanel,
+  mcduPanel,
+  pedestalTop,
+  plate,
+  quadrantScale,
+  scale,
+  seatCloth,
+  shieldEnd,
+  sidePanel,
+  wingPanel,
+  word,
+} from './deckart';
+import { windowLoops } from './linerframe';
 import { buildOverhead } from './overhead';
 
 const D2R = Math.PI / 180,
@@ -63,46 +83,193 @@ export function buildLinerpit(M: CabinMaterials) {
     if (from !== pit) pos.applyMatrix4(from.matrix);
     targets.push({ id, label, pos: pos.add(DECK), r, hot: 0, turn });
   };
-  const blue = M.plastic(0x5f6d74, 0.6), // the Airbus blue-grey
-    dark = M.plastic(0x2c3235, 0.7),
-    trim = M.plastic(0x4a5358, 0.65);
-  for (const m of [blue, dark, trim]) m.envMapIntensity = 1.5;
+  const blue = M.plastic(0x46545e, 0.62), // the Airbus blue-grey
+    dark = M.plastic(0x23292c, 0.72),
+    trim = M.plastic(0x3b464d, 0.68);
+  for (const m of [blue, dark, trim]) m.envMapIntensity = 1.35;
+  const painted = (map: THREE.Texture, rough = 0.6) =>
+    new THREE.MeshStandardMaterial({
+      map,
+      roughness: rough,
+      envMapIntensity: 1.35,
+      normalMap: M.grain,
+      normalScale: new THREE.Vector2(0.05, 0.05),
+    });
+  /** textured plate, millimetres */
+  const face = (w: number, h: number, m: THREE.Material, p: THREE.Object3D, x = 0, y = 0, z = 0) => {
+    const o = mesh(new THREE.PlaneGeometry(w / 1000, h / 1000), m, p);
+    o.position.set(x, y, z);
+    return o;
+  };
+  const lathe = (pts: [number, number][], m: THREE.Material, p: THREE.Object3D, n = 28) =>
+    mesh(
+      new THREE.LatheGeometry(
+        pts.map(([r, y]) => new THREE.Vector2(r, y)),
+        n,
+      ),
+      m,
+      p,
+    );
+  const knobM = M.plastic(0x9aa3a7, 0.38),
+    inkM = M.plastic(0x101315, 0.4);
+  /** rotary knob facing +z, with skirt and pointer line */
+  const rotary = (x: number, y: number, z: number, r: number, p: THREE.Object3D, col = knobM) => {
+    const k = new THREE.Group();
+    k.position.set(x, y, z);
+    k.rotation.x = Math.PI / 2;
+    p.add(k);
+    lathe(
+      [
+        [r * 1.22, 0],
+        [r * 1.22, r * 0.22],
+        [r * 1.02, r * 0.42],
+        [r * 0.94, r * 1.5],
+        [r * 0.8, r * 1.72],
+        [0, r * 1.74],
+      ],
+      col,
+      k,
+    );
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2,
+        f = mesh(new THREE.CylinderGeometry(r * 0.075, r * 0.085, r * 1.05, 6), col, k);
+      f.position.set(Math.cos(a) * r * 0.97, r * 0.95, Math.sin(a) * r * 0.97);
+    }
+    const l = mesh(new THREE.BoxGeometry(r * 0.14, r * 0.05, r * 0.7), inkM, k);
+    l.position.set(0, r * 1.74, -r * 0.45);
+    return k;
+  };
 
   // ---------- floor, walls, consoles ----------
   box(2.7, 0.03, 2.4, 0.005, M.carpet, 0, -1.2, -0.35);
-  box(2.9, 2.3, 0.05, 0.01, trim, 0, -0.1, 0.72);
-  box(0.72, 1.75, 0.03, 0.02, dark, 0, -0.3, 0.69); // door
+  const wallM = painted(
+    art(290, 230, 3, (g) => {
+      base(g, 290, 230, '#4c5963', 0.35);
+      plate(g, 104, 26, 82, 202, false);
+      plate(g, 108, 30, 74, 90, true);
+      plate(g, 108, 124, 74, 102, true);
+      for (const x of [10, 198]) for (const y of [20, 92, 160]) plate(g, x, y, 82, 64, true);
+      button(g, 176, 128, 6, 12);
+      word(g, 'PUSH', 145, 118, 4);
+    }),
+    0.75,
+  );
+  face(2900, 2300, wallM, pit, 0, -0.1, 0.7).rotation.y = Math.PI;
+  const consoleM = painted(
+    art(360, 1500, 1.5, (g) => {
+      base(g, 360, 1500, '#3f4b54', 0.1);
+      plate(g, 8, 8, 344, 330);
+      plate(g, 8, 346, 344, 360);
+      plate(g, 8, 714, 344, 380);
+      plate(g, 8, 1102, 344, 390);
+      contact(g, 180, 180, 150, 150, 75, 16);
+      word(g, 'STEERING', 180, 290, 11);
+      contact(g, 180, 580, 176, 196, 60, 18);
+      plate(g, 60, 760, 240, 150, true, 'rgba(0,0,0,.22)');
+      g.fillStyle = '#b3261d';
+      g.fillRect(76, 790, 208, 40);
+      word(g, 'OXYGEN MASK', 180, 811, 20, '#fff', 700);
+      word(g, 'PRESS TO TEST AND RESET', 180, 856, 10);
+      word(g, 'STOWAGE', 180, 1300, 13);
+    }),
+  );
   for (const s of [-1, 1]) {
-    box(0.42, 0.6, 1.5, 0.03, trim, s * 1.04, -0.83, -0.2);
-    box(0.4, 0.012, 1.46, 0.005, M.blackMatt, s * 1.04, -0.527, -0.2);
-    box(0.1, 0.05, 0.3, 0.022, M.pad, s * 0.9, -0.47, 0.02); // arm rest
-    // sliding window handle and sill
-    box(0.05, 0.03, 0.75, 0.012, dark, s * 1.17, -0.33, -0.48);
-    box(0.03, 0.03, 0.14, 0.01, M.steel, s * 1.12, -0.28, -0.5);
-    // pedals
-    for (const q of [-1, 1])
-      box(0.09, 0.15, 0.02, 0.008, M.steel, s * LINER.seatX + q * 0.1, -0.98, -1.02).rotation.x = -0.4;
+    const P: [number, number][] = [
+      [0.8, -1.18],
+      [0.8, -0.575],
+      [0.812, -0.545],
+      [0.838, -0.53],
+      [1.17, -0.53],
+      [1.29, -0.44],
+      [1.36, -0.44],
+      [1.36, -1.18],
+    ];
+    const sh = new THREE.Shape(P.map(([x, y]) => new THREE.Vector2(s * x, y))),
+      g = new THREE.ExtrudeGeometry(sh, { depth: 1.52, bevelEnabled: false });
+    const c = mesh(boxUV(g, 7), trim);
+    c.position.z = -0.95;
+    const t = face(360, 1500, consoleM, pit, s * 1.0, -0.5285, -0.2);
+    t.rotation.x = -Math.PI / 2;
+    // steering hand wheel
+    const w = new THREE.Group();
+    w.position.set(s * 1.0, -0.5, -0.77);
+    w.rotation.set(0.25, 0, s * -0.15);
+    pit.add(w);
+    const ringT = mesh(new THREE.TorusGeometry(0.052, 0.0085, 12, 36), M.blackMatt, w);
+    ringT.rotation.x = Math.PI / 2;
+    ringT.position.y = 0.045;
+    for (let i = 0; i < 3; i++) {
+      const b = box(0.05, 0.008, 0.014, 0.003, M.blackMatt, 0, 0.042, 0, w);
+      b.rotation.y = (i * Math.PI * 2) / 3;
+      b.position.set(Math.cos(b.rotation.y) * 0.026, 0.042, -Math.sin(b.rotation.y) * 0.026);
+    }
+    lathe(
+      [
+        [0.03, -0.03],
+        [0.026, 0],
+        [0.016, 0.02],
+        [0.014, 0.05],
+        [0, 0.052],
+      ],
+      M.steel,
+      w,
+    );
+    // cup holder, arm rest on its hinge
+    const cup = mesh(new THREE.TorusGeometry(0.041, 0.005, 10, 32), M.steel);
+    cup.rotation.x = Math.PI / 2;
+    cup.position.set(s * 0.93, -0.523, 0.06);
+    box(0.095, 0.045, 0.3, 0.022, M.pad, s * 0.89, -0.455, 0.06);
+    box(0.03, 0.08, 0.05, 0.01, M.steel, s * 0.89, -0.5, 0.16);
+    // side wall lining under the windows: two stepped rails, grab rail, map light
+    box(0.05, 0.075, 1.05, 0.02, trim, s * 1.255, -0.335, -0.42);
+    box(0.07, 0.03, 1.0, 0.012, dark, s * 1.225, -0.285, -0.42);
+    box(0.024, 0.024, 0.2, 0.01, M.steel, s * 1.2, -0.24, -0.38);
+    for (const q of [-1, 1]) box(0.02, 0.04, 0.02, 0.006, M.steel, s * 1.205, -0.255, -0.38 + q * 0.085);
+    // pedals with ribs
+    for (const q of [-1, 1]) {
+      const p = new THREE.Group();
+      p.position.set(s * LINER.seatX + q * 0.1, -0.96, -1.0);
+      p.rotation.x = -0.42;
+      pit.add(p);
+      box(0.092, 0.17, 0.014, 0.006, M.steel, 0, 0, 0, p);
+      for (let i = 0; i < 6; i++) box(0.082, 0.007, 0.008, 0.002, M.blackMatt, 0, -0.06 + i * 0.024, 0.009, p);
+      box(0.03, 0.3, 0.02, 0.005, dark, 0, 0.18, -0.03, p);
+    }
+    box(0.36, 0.05, 0.5, 0.02, dark, s * LINER.seatX, -1.17, -0.75);
   }
-  // structure under the panel
   box(2.2, 0.55, 0.04, 0.01, M.blackMatt, 0, -0.95, -1.1);
+
+  // window frames: padded surrounds following the openings
+  {
+    const frameM = M.plastic(0x2c353b, 0.75);
+    frameM.envMapIntensity = 1.3;
+    for (const loop of windowLoops(0.055)) {
+      const pts = loop.map((v) => v.sub(DECK));
+      const c = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.25);
+      mesh(new THREE.TubeGeometry(c, pts.length * 3, 0.021, 8, true), frameM);
+    }
+  }
 
   // ---------- glareshield with the autopilot panel ----------
   {
     const P: number[] = [],
       I: number[] = [],
-      N = 28;
-    for (const [z, w, y] of [
-      [-0.655, 1.0, -0.2],
-      [-0.67, 1.02, -0.192],
-      [-0.95, 1.0, -0.19],
-      [-1.35, 0.72, -0.215],
+      N = 36;
+    const rows: [number, number, number][] = [
+      [-0.648, 0.99, -0.212],
+      [-0.642, 1.0, -0.202],
+      [-0.65, 1.01, -0.193],
+      [-0.675, 1.02, -0.188],
+      [-0.95, 1.0, -0.187],
+      [-1.35, 0.72, -0.212],
       [-1.75, 0.4, -0.27],
-    ])
+    ];
+    for (const [z, w, y] of rows)
       for (let i = 0; i <= N; i++) {
         const t = (i / N) * 2 - 1;
-        P.push(t * w, y - 0.03 * Math.pow(Math.abs(t), 4), z + 0.16 * Math.pow(Math.abs(t), 2.2));
+        P.push(t * w, y - 0.03 * Math.pow(Math.abs(t), 4), z + 0.15 * Math.pow(Math.abs(t), 2.4));
       }
-    for (let j = 0; j < 4; j++)
+    for (let j = 0; j < rows.length - 1; j++)
       for (let i = 0; i < N; i++) {
         const a = j * (N + 1) + i;
         I.push(a, a + 1, a + N + 1, a + 1, a + N + 2, a + N + 1);
@@ -113,7 +280,7 @@ export function buildLinerpit(M: CabinMaterials) {
     g.computeVertexNormals();
     const pad = M.pad.clone();
     pad.side = THREE.DoubleSide;
-    pad.color.setHex(0x15181a);
+    pad.color.setHex(0x181b1d);
     pad.envMapIntensity = 0.75;
     pad.roughnessMap = null;
     pad.roughness = 0.92;
@@ -121,13 +288,28 @@ export function buildLinerpit(M: CabinMaterials) {
     mesh(boxUV(g, 5), pad);
   }
   const shield = new THREE.Group();
-  shield.position.set(0, -0.242, -0.662);
+  shield.position.set(0, -0.246, -0.662);
   shield.rotation.x = -0.12;
   pit.add(shield);
-  box(0.8, 0.088, 0.05, 0.006, blue, 0, 0, -0.026, shield);
+  box(0.8, 0.09, 0.05, 0.006, blue, 0, 0, -0.0265, shield);
+  face(800, 88, painted(fcuPanel()), shield, 0, 0, 0);
+  const endM = painted(shieldEnd());
   for (const s of [-1, 1]) {
-    const w = box(0.52, 0.085, 0.05, 0.006, blue, s * 0.655, 0, 0.018, shield);
-    w.rotation.y = s * -0.28;
+    const e = new THREE.Group();
+    e.position.set(s * 0.655, 0, 0.036);
+    e.rotation.y = s * -0.28;
+    shield.add(e);
+    box(0.52, 0.09, 0.05, 0.006, blue, 0, 0, -0.0265, e);
+    face(520, 86, endM, e);
+    for (const [x, c] of [
+      [-0.139, 0x8c1b14],
+      [-0.095, 0x9a6410],
+    ] as const) {
+      const l = M.plastic(c, 0.3);
+      l.emissive.setHex(c);
+      l.emissiveIntensity = 0.12;
+      box(0.025, 0.018, 0.008, 0.002, l, x, -0.004, 0.003, e);
+    }
   }
 
   interface Screen {
@@ -208,9 +390,7 @@ export function buildLinerpit(M: CabinMaterials) {
       ['vs', 'V/S knob', 0.152],
     ];
     for (const [id, name, x] of knobs) {
-      const k = cyl(0.0115, 0.0135, 0.022, M.steel, shield, 28);
-      k.rotation.x = Math.PI / 2;
-      k.position.set(x, -0.016, 0.011);
+      rotary(x, -0.016, 0, 0.0115, shield);
       target('turn:' + id, name, new THREE.Vector3(x, -0.016, 0.026), 0.02, shield, true);
     }
     const buttons: [string, string, string, number, number][] = [
@@ -243,22 +423,13 @@ export function buildLinerpit(M: CabinMaterials) {
     const o = mesh(new THREE.PlaneGeometry(0.0204 * 10, 0.049), lamp, shield);
     // canvas is 1024 px wide for 0.204 m; button columns fall on 256 and 798 px
     o.position.set(-0.005 + (512 - 256) * (0.204 / 1024), -0.018, 0.0086);
-    for (const s of [-1, 1])
-      for (let i = 0; i < 5; i++) {
-        box(0.014, 0.01, 0.006, 0.0015, M.black, s * (0.235 + i * 0.026), 0.022, 0.003, shield);
-        if (i < 2) {
-          const k = cyl(0.0105, 0.0125, 0.016, M.steel, shield);
-          k.rotation.x = Math.PI / 2;
-          k.position.set(s * (0.262 + i * 0.062), -0.014, 0.008);
-        }
-      }
-    target('range', 'MAP RANGE', new THREE.Vector3(-0.324, -0.014, 0.02), 0.02, shield);
-    for (const s of [-1, 1])
-      for (const [i, c] of [
-        [0, M.red],
-        [1, M.black],
-      ] as const)
-        box(0.024, 0.017, 0.008, 0.002, c, s * (0.53 + i * 0.03), 0.005, 0.034 + i * 0.006, shield);
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 5; i++)
+        box(0.014, 0.01, 0.006, 0.0015, M.black, s * (0.235 + i * 0.026), 0.0225, 0.003, shield);
+      for (let i = 0; i < 2; i++) rotary(s * (0.262 + i * 0.062), -0.014, 0, 0.0088, shield, inkM);
+      rotary(s * 0.372, -0.012, 0, 0.0085, shield);
+    }
+    target('range', 'MAP RANGE', new THREE.Vector3(-0.262, -0.014, 0.02), 0.022, shield);
   }
 
   // ---------- main instrument panel ----------
@@ -266,20 +437,86 @@ export function buildLinerpit(M: CabinMaterials) {
   panel.position.set(0, -0.5, -0.745);
   panel.rotation.x = -0.19;
   pit.add(panel);
-  box(2.02, 0.4, 0.02, 0.006, blue, 0, 0, -0.012, panel);
+  box(1.6, 0.36, 0.02, 0.006, blue, 0, 0, -0.0105, panel);
+  box(0.565, 0.425, 0.03, 0.006, blue, 0, -0.005, -0.004, panel);
+  face(560, 420, painted(centrePanel()), panel, 0, -0.005, 0.0115);
+  const sideM = painted(sidePanel()),
+    wingM = painted(wingPanel());
+  for (const s of [-1, 1]) {
+    face(520, 340, sideM, panel, s * 0.531, 0.01, 0.0002);
+    // outer panel, turned towards the pilot, lower corner cut away for the knees
+    const w = new THREE.Group();
+    w.position.set(s * 0.789, 0.01, 0);
+    w.rotation.y = s * -0.62;
+    panel.add(w);
+    const P: [number, number][] = [
+        [0, 0.17],
+        [0.23, 0.17],
+        [0.23, -0.04],
+        [0.13, -0.17],
+        [0, -0.17],
+      ],
+      sh = new THREE.Shape(P.map(([x, y]) => new THREE.Vector2(s * x, y))),
+      g = new THREE.ShapeGeometry(sh),
+      at = g.attributes.position,
+      uv = g.attributes.uv;
+    for (let i = 0; i < at.count; i++)
+      uv.setXY(i, s > 0 ? at.getX(i) / 0.23 : 1 + at.getX(i) / 0.23, at.getY(i) / 0.34 + 0.5);
+    mesh(g, wingM, w);
+    const back = mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.02, bevelEnabled: false }), blue, w);
+    back.position.z = -0.0205;
+  }
   const DU = 0.163;
-  const unit = (x: number, y: number, mat: THREE.Material) => {
-    box(DU + 0.026, DU + 0.026, 0.018, 0.008, M.black, x, y, 0.002, panel);
-    mesh(new THREE.PlaneGeometry(DU, DU), mat, panel).position.set(x, y, 0.0115);
+  // display frame: one extruded ring with rounded corners, slightly bevelled
+  const frameG = (() => {
+    const rr = (sh: THREE.Shape | THREE.Path, h: number, r: number) => {
+      sh.moveTo(-h + r, -h);
+      sh.lineTo(h - r, -h);
+      sh.quadraticCurveTo(h, -h, h, -h + r);
+      sh.lineTo(h, h - r);
+      sh.quadraticCurveTo(h, h, h - r, h);
+      sh.lineTo(-h + r, h);
+      sh.quadraticCurveTo(-h, h, -h, h - r);
+      sh.lineTo(-h, -h + r);
+      sh.quadraticCurveTo(-h, -h, -h + r, -h);
+    };
+    const o = new THREE.Shape();
+    rr(o, DU / 2 + 0.012, 0.014);
+    const hole = new THREE.Path();
+    rr(hole, DU / 2 - 0.001, 0.011);
+    o.holes.push(hole);
+    return new THREE.ExtrudeGeometry(o, {
+      depth: 0.008,
+      bevelEnabled: true,
+      bevelSize: 0.0018,
+      bevelThickness: 0.002,
+      bevelSegments: 2,
+      curveSegments: 6,
+    });
+  })();
+  const bezelM = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.42, envMapIntensity: 1.2 });
+  const glassM = new THREE.MeshStandardMaterial({
+    color: 0x000000,
+    roughness: 0.07,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    envMapIntensity: 0.38,
+  });
+  const unit = (x: number, y: number, mat: THREE.Material, z = 0) => {
+    const f = mesh(frameG, bezelM, panel);
+    f.position.set(x, y, z);
+    face(DU * 1000 + 1, DU * 1000 + 1, mat, panel, x, y, z + 0.0035);
+    face(DU * 1000, DU * 1000, glassM, panel, x, y, z + 0.0078).renderOrder = 4;
     for (const [a, b] of [
       [-1, -1],
       [1, -1],
       [-1, 1],
       [1, 1],
     ]) {
-      const s = cyl(0.0032, 0.0032, 0.003, M.steel, panel, 10);
+      const s = cyl(0.003, 0.003, 0.002, M.steel, panel, 10);
       s.rotation.x = Math.PI / 2;
-      s.position.set(x + a * (DU / 2 + 0.007), y + b * (DU / 2 + 0.007), 0.0115);
+      s.position.set(x + a * (DU / 2 + 0.0065), y + b * (DU / 2 + 0.0065), z + 0.0105);
     }
   };
   const pfd = surface(512, 512, 18, powered(drawPfd)),
@@ -289,21 +526,16 @@ export function buildLinerpit(M: CabinMaterials) {
   for (const s of [-1, 1]) {
     unit(s * 0.632, 0.07, pfd);
     unit(s * 0.432, 0.07, nd);
-    // sliding table and foot rests below
-    box(0.42, 0.035, 0.03, 0.012, trim, s * 0.53, -0.1, 0.014, panel);
-    box(0.36, 0.008, 0.012, 0.004, M.steel, s * 0.53, -0.068, 0.012, panel);
-    for (let i = 0; i < 3; i++) box(0.13, 0.05, 0.05, 0.02, dark, s * 0.53 + (i - 1) * 0.14, -0.165, 0.01, panel);
-    for (let i = 0; i < 4; i++) {
-      const k = cyl(0.0085, 0.0095, 0.012, M.black, panel);
-      k.rotation.x = Math.PI / 2;
-      k.position.set(s * (0.79 + (i % 2) * 0.045), 0.1 - Math.floor(i / 2) * 0.05, 0.006);
-    }
-    cyl(0.032, 0.032, 0.004, M.blackMatt, panel, 28)
-      .rotateX(Math.PI / 2)
-      .position.set(s * 0.87, -0.05, 0.001); // speaker
+    // chrome table rail and the padded flaps below it
+    const rail = cyl(0.0065, 0.0065, 0.42, M.chrome, panel, 16);
+    rail.rotation.z = Math.PI / 2;
+    rail.position.set(s * 0.531, -0.064, 0.006);
+    for (const q of [-1, 1]) box(0.014, 0.02, 0.014, 0.004, dark, s * 0.531 + q * 0.2, -0.064, 0.003, panel);
+    for (let i = 0; i < 3; i++)
+      box(0.142, 0.052, 0.045, 0.018, trim, s * 0.531 + (i - 1) * 0.151, -0.128, 0.008, panel);
   }
-  unit(-0.02, 0.104, ewd);
-  unit(-0.02, -0.086, sd);
+  unit(-0.02, 0.099, ewd, 0.012);
+  unit(-0.02, -0.091, sd, 0.012);
   // standby instruments
   const stby = surface(256, 384, 5, (g, t, s) => {
     blank(g, 256, 384);
@@ -328,12 +560,25 @@ export function buildLinerpit(M: CabinMaterials) {
     text(g, 'kt', 124, 52, 22, DIM);
     text(g, t.altFt.toFixed(0), 220, 336, 46, WHITE, 'right');
   });
-  box(0.088, 0.128, 0.016, 0.006, M.black, -0.178, 0.09, 0.002, panel);
-  mesh(new THREE.PlaneGeometry(0.076, 0.114), stby, panel).position.set(-0.178, 0.09, 0.0105);
-  for (const y of [-0.03, -0.12]) {
-    const k = cyl(0.034, 0.034, 0.012, M.black, panel, 32);
+  box(0.088, 0.128, 0.016, 0.008, M.black, -0.178, 0.085, 0.012, panel);
+  mesh(new THREE.PlaneGeometry(0.076, 0.114), stby, panel).position.set(-0.178, 0.085, 0.0204);
+  for (const y of [-0.035, -0.125]) {
+    const k = new THREE.Group();
+    k.position.set(-0.178, y, 0.0115);
     k.rotation.x = Math.PI / 2;
-    k.position.set(-0.178, y, 0.002);
+    panel.add(k);
+    lathe(
+      [
+        [0.036, 0],
+        [0.036, 0.004],
+        [0.033, 0.009],
+        [0.0295, 0.0095],
+        [0.0285, 0.004],
+      ],
+      M.black,
+      k,
+      36,
+    );
   }
   const clockM = surface(256, 256, 2, (g, t, s) => {
     blank(g, 256, 256);
@@ -345,7 +590,7 @@ export function buildLinerpit(M: CabinMaterials) {
     text(g, `${(s.flight.fuel / 1000).toFixed(1)} t`, 128, 200, 34, WHITE, 'center');
     void t;
   });
-  mesh(new THREE.CircleGeometry(0.029, 32), clockM, panel).position.set(-0.178, -0.03, 0.0085);
+  mesh(new THREE.CircleGeometry(0.029, 32), clockM, panel).position.set(-0.178, -0.035, 0.0165);
   const brk = surface(256, 256, 4, (g, t, s) => {
     blank(g, 256, 256);
     const f = L(s);
@@ -363,12 +608,12 @@ export function buildLinerpit(M: CabinMaterials) {
     }
     void t;
   });
-  mesh(new THREE.CircleGeometry(0.029, 32), brk, panel).position.set(-0.178, -0.12, 0.0085);
+  mesh(new THREE.CircleGeometry(0.029, 32), brk, panel).position.set(-0.178, -0.125, 0.0165);
 
   // right of the centre displays: gear lights, autobrake, gear lever
   const gearM = surface(256, 256, 4, (g, t, s) => {
     blank(g, 256, 256);
-    g.fillStyle = '#55656e';
+    g.fillStyle = '#4b5963';
     g.fillRect(0, 0, 256, 256);
     const f = L(s),
       dc = f.sys.dc,
@@ -407,18 +652,66 @@ export function buildLinerpit(M: CabinMaterials) {
       'center',
     );
   });
-  mesh(new THREE.PlaneGeometry(0.11, 0.11), gearM, panel).position.set(0.175, 0.125, 0.0006);
-  target('sw:autobrk', 'AUTOBRAKE', new THREE.Vector3(0.175, 0.112, 0.004), 0.032, panel);
+  mesh(new THREE.PlaneGeometry(0.11, 0.11), gearM, panel).position.set(0.175, 0.121, 0.0122);
+  target('sw:autobrk', 'AUTOBRAKE', new THREE.Vector3(0.175, 0.11, 0.016), 0.032, panel);
 
   // ---------- pedestal ----------
-  box(0.46, 0.62, 0.75, 0.012, blue, 0, -0.86, -0.055);
-  box(0.46, 0.5, 0.26, 0.012, blue, 0, -0.9, -0.55);
+  const top = -0.548,
+    PZ = (mm: number) => -0.415 + mm / 1000; // front edge of the top plate at 0 mm
+  {
+    // sides slope in towards the floor
+    const sh = new THREE.Shape(
+      [
+        [-0.232, top],
+        [0.232, top],
+        [0.232, top - 0.05],
+        [0.2, -1.18],
+        [-0.2, -1.18],
+        [-0.232, top - 0.05],
+      ].map(([x, y]) => new THREE.Vector2(x, y)),
+    );
+    const g = mesh(boxUV(new THREE.ExtrudeGeometry(sh, { depth: 0.76, bevelEnabled: false }), 7), blue);
+    g.position.z = -0.415;
+    const f = face(460, 760, painted(pedestalTop()), pit, 0, top + 0.0006, PZ(380));
+    f.rotation.x = -Math.PI / 2;
+  }
+  box(0.44, 0.5, 0.26, 0.012, blue, 0, -0.9, -0.55);
   {
     const f = new THREE.Group(); // sloping front with the two flight-management keyboards
     f.position.set(0, -0.605, -0.555);
     f.rotation.x = -1.24;
     pit.add(f);
-    box(0.46, 0.24, 0.05, 0.01, blue, 0, 0, -0.028, f);
+    box(0.46, 0.245, 0.05, 0.01, blue, 0, 0, -0.026, f);
+    face(
+      158,
+      240,
+      painted(
+        art(158, 240, 2.6, (g) => {
+          base(g, 158, 240, '#4b5963', 0.2);
+          plate(g, 1, 1, 156, 238);
+          word(g, 'SWITCHING', 79, 14, 4.6);
+          ['ATT HDG', 'AIR DATA', 'EIS DMC', 'ECAM/ND'].forEach((t, i) => {
+            scale(g, 22 + i * 38, 44, 10, ['CAPT', 'NORM', 'F/O'], -1, 1, 3);
+            word(g, t, 22 + i * 38, 66, 3.6);
+          });
+          word(g, 'ECAM', 79, 92, 5);
+          word(g, 'UPPER DISPLAY\nLOWER DISPLAY', 40, 104, 3.2);
+          ['ENG', 'BLEED', 'PRESS', 'ELEC', 'HYD', 'FUEL', 'APU', 'COND', 'DOOR', 'WHEEL', 'F/CTL', 'ALL'].forEach(
+            (t, i) =>
+              button(g, 60 + (i % 4) * 26, 132 + Math.floor(i / 4) * 20, 22, 14, t, i === 9 ? '#3cf07a' : '#dfe5e7'),
+          );
+          ['CLR', 'STS', 'RCL', 'CLR'].forEach((t, i) => button(g, 24 + i * 36, 206, 26, 15, t));
+          button(g, 24, 134, 22, 16, 'T.O\nCONFIG');
+          button(g, 24, 164, 22, 18, 'EMER', '#ff7566');
+        }),
+      ),
+      f,
+      0,
+      0,
+      0.0004,
+    );
+    for (let i = 0; i < 4; i++) rotary(-0.057 + i * 0.038, 0.076, 0, 0.0068, f);
+    const keysM = painted(mcduPanel());
     const mcdu = surface(320, 240, 1, (g, t, s) => {
       blank(g, 320, 240);
       if (!L(s).sys.ac) return;
@@ -428,76 +721,106 @@ export function buildLinerpit(M: CabinMaterials) {
         text(g, a, 10, y, 17, WHITE);
         text(g, b, 310, y, 20, c, 'right');
       };
-      row(52, 'DEST', 'KSBA / 07', CYAN);
-      row(82, 'ILS', 'ISBA 110.30', CYAN);
+      row(52, 'DEST', `${RWY.icao} / ${RWY.id}`, CYAN);
+      row(82, 'ILS', `${RWY.ident} ${RWY.freq}`, CYAN);
       row(112, 'GW', `${(v.mass() / 1000).toFixed(1)} t`);
       row(142, 'VLS', `${v.vls.toFixed(0)} kt`);
       row(172, 'VAPP', `${(v.vls + 5).toFixed(0)} kt`, CYAN);
       row(202, 'DIST', `${t.dme.toFixed(1)} nm`);
     });
     for (const s of [-1, 1]) {
-      box(0.148, 0.2, 0.012, 0.004, dark, s * 0.135, 0, 0.002, f);
-      mesh(new THREE.PlaneGeometry(0.1, 0.072), mcdu, f).position.set(s * 0.135, 0.056, 0.0086);
-      const keys = new THREE.InstancedMesh(new THREE.BoxGeometry(0.0125, 0.0095, 0.005), M.black, 54),
-        m = new THREE.Matrix4();
-      for (let i = 0; i < 54; i++)
-        keys.setMatrixAt(
-          i,
-          m.makeTranslation(s * 0.135 + ((i % 9) - 4) * 0.0152, 0.004 - Math.floor(i / 9) * 0.0165, 0.01),
-        );
-      keys.frustumCulled = false;
-      f.add(keys);
-    }
-    // display brightness knobs between them
-    for (let i = 0; i < 3; i++) {
-      const k = cyl(0.009, 0.0105, 0.012, M.steel, f);
-      k.rotation.x = Math.PI / 2;
-      k.position.set(0, 0.07 - i * 0.05, 0.006);
+      face(150, 240, keysM, f, s * 0.155, 0, 0.0006);
+      box(0.108, 0.084, 0.006, 0.004, M.black, s * 0.155, 0.068, 0.001, f);
+      face(98, 73, mcdu, f, s * 0.155, 0.068, 0.0045);
+      face(98, 73, glassM, f, s * 0.155, 0.068, 0.0052).renderOrder = 4;
     }
   }
-  const top = -0.548;
-  box(0.44, 0.008, 0.74, 0.003, dark, 0, top, -0.04);
   // thrust lever quadrant
   const q = LINER.thrust;
-  const quad = cyl(0.098, 0.098, 0.12, blue, pit, 40);
-  quad.rotation.z = Math.PI / 2;
-  quad.position.set(0, q.y - 0.01, q.z);
+  const drum = (r: number, w: number, m: THREE.Material, x: number, open = false) => {
+    const d = mesh(new THREE.CylinderGeometry(r, r, w, 48, 1, open).rotateZ(Math.PI / 2), m);
+    d.position.set(x, q.y - 0.01, q.z);
+    return d;
+  };
+  drum(0.097, 0.13, dark, 0);
   const levers = new THREE.Group();
   levers.position.set(0, q.y, q.z);
   pit.add(levers);
+  const scaleM = painted(quadrantScale(), 0.5);
   for (const s of [-1, 1]) {
-    box(0.014, 0.12, 0.024, 0.004, M.steel, s * 0.021, 0.062, 0, levers);
-    box(0.036, 0.03, 0.046, 0.012, M.blackMatt, s * 0.021, q.len, 0, levers);
-    box(0.008, 0.045, 0.02, 0.004, M.blackMatt, s * 0.021, q.len - 0.03, 0.03, levers); // reverser latch
-    // trim wheels
-    const w = cyl(0.115, 0.115, 0.022, M.blackMatt, pit, 44);
-    w.rotation.z = Math.PI / 2;
+    // printed scale wrapped over the drum
+    const g = new THREE.CylinderGeometry(0.0978, 0.0978, 0.026, 30, 1, true, -1.25, 2.5),
+      uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, s > 0 ? uv.getY(i) : 1 - uv.getY(i), 1 - uv.getX(i));
+    // cylinder angle 0 is +z; turn it so the strip is centred on top with its start in front
+    g.rotateY(Math.PI)
+      .rotateZ(Math.PI / 2)
+      .rotateX(Math.PI / 2);
+    const st = mesh(g, scaleM);
+    st.position.set(s * 0.0525, q.y - 0.01, q.z);
+    // lever: arm, barrel grip with the red disconnect button, reverser latch
+    const arm = new THREE.Shape(
+      [
+        [-0.011, 0.02],
+        [0.013, 0.02],
+        [0.011, 0.085],
+        [0.016, 0.118],
+        [-0.012, 0.118],
+        [-0.014, 0.085],
+      ].map(([z, y]) => new THREE.Vector2(z, y)),
+    );
+    const a = mesh(
+      new THREE.ExtrudeGeometry(arm, {
+        depth: 0.026,
+        bevelEnabled: true,
+        bevelSize: 0.002,
+        bevelThickness: 0.002,
+        bevelSegments: 2,
+      }),
+      M.blackMatt,
+      levers,
+    );
+    a.rotation.y = -Math.PI / 2;
+    a.position.x = s * 0.0215 + 0.013;
+    const head = mesh(new THREE.CapsuleGeometry(0.0185, 0.022, 8, 22).rotateZ(Math.PI / 2), M.blackMatt, levers);
+    head.position.set(s * 0.0215, q.len, 0);
+    head.scale.set(1, 1, 1.18);
+    for (const k of [-0.008, 0.008]) {
+      const ringK = mesh(new THREE.TorusGeometry(0.0187, 0.0012, 6, 28).rotateY(Math.PI / 2), M.gloss, levers);
+      ringK.position.set(s * 0.0215 + k, q.len, 0);
+      ringK.scale.z = 1.18;
+    }
+    const red = cyl(0.0072, 0.0072, 0.005, M.red, levers);
+    red.rotation.z = Math.PI / 2;
+    red.position.set(s * 0.0505, q.len, 0);
+    box(0.012, 0.05, 0.007, 0.003, M.steel, s * 0.0215, q.len - 0.032, -0.026, levers);
+    // trim wheels with white index marks
+    const w = new THREE.Group();
     w.position.set(s * 0.082, q.y - 0.02, q.z);
-    const ringG = cyl(0.1155, 0.1155, 0.007, M.white, pit, 44);
-    ringG.rotation.z = Math.PI / 2;
-    ringG.position.copy(w.position);
-  }
-  // detent labels beside the levers
-  {
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 512;
-    const g = c.getContext('2d');
-    g.fillStyle = '#55656e';
-    g.fillRect(0, 0, 128, 512);
-    for (const [y, t] of [
-      [40, 'TO GA'],
-      [140, 'FLX MCT'],
-      [215, 'CL'],
-      [400, 'IDLE'],
-      [475, 'REV'],
-    ] as const)
-      text(g, t, 64, y, 26, WHITE, 'center');
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    const m = mesh(new THREE.PlaneGeometry(0.03, 0.17), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(0.113, top + 0.0052, q.z);
+    pit.add(w);
+    const tyre = mesh(
+      new THREE.LatheGeometry(
+        [
+          [0.07, -0.011],
+          [0.112, -0.0125],
+          [0.118, -0.009],
+          [0.1195, 0],
+          [0.118, 0.009],
+          [0.112, 0.0125],
+          [0.07, 0.011],
+        ].map(([r, y]) => new THREE.Vector2(r, y)),
+        52,
+      ).rotateZ(Math.PI / 2),
+      M.blackMatt,
+      w,
+    );
+    void tyre;
+    for (let i = 0; i < 26; i++) {
+      const t = (i / 26) * Math.PI * 2,
+        rib = mesh(new THREE.BoxGeometry(0.019, 0.0012, 0.003), i % 13 ? M.gloss : M.white, w);
+      rib.position.set(0, Math.cos(t) * 0.1191, Math.sin(t) * 0.1191);
+      rib.rotation.x = t;
+    }
   }
   // speed brake and flap levers
   const spoiler = new THREE.Group(),
@@ -507,30 +830,40 @@ export function buildLinerpit(M: CabinMaterials) {
     [spoiler, LINER.spoiler, 'SPEED BRAKE'],
     [flaps, LINER.flaps, 'FLAPS'],
   ] as const) {
-    box(0.075, 0.012, 0.19, 0.004, blue, l.x, top + 0.006, l.z + 0.054);
-    box(0.008, 0.006, 0.15, 0.002, M.blackMatt, l.x, top + 0.0125, l.z + 0.054);
-    box(0.007, 0.075, 0.012, 0.003, M.steel, 0, -0.04, 0, g);
-    box(0.044, 0.018, 0.026, 0.007, n === 'FLAPS' ? M.white : M.blackMatt, 0, 0, 0, g);
-    const c = document.createElement('canvas');
-    c.width = 96;
-    c.height = 512;
-    const k = c.getContext('2d');
-    k.fillStyle = '#55656e';
-    k.fillRect(0, 0, 96, 512);
+    box(0.016, 0.012, 0.15, 0.004, dark, l.x, top + 0.003, l.z + 0.054);
+    box(0.007, 0.006, 0.136, 0.002, M.blackMatt, l.x, top + 0.0075, l.z + 0.054);
+    box(0.0075, 0.085, 0.012, 0.003, M.steel, 0, -0.045, 0, g);
+    const h = mesh(
+      new THREE.CapsuleGeometry(0.0095, n === 'FLAPS' ? 0.026 : 0.03, 6, 18).rotateZ(Math.PI / 2),
+      n === 'FLAPS' ? M.white : M.blackMatt,
+      g,
+    );
+    h.scale.z = 1.3;
     const marks = n === 'FLAPS' ? ['0', '1', '2', '3', 'FULL'] : ['RET', '', '1/2', '', 'FULL'];
-    marks.forEach((t, i) => text(k, t, 48, 76 + i * 90, t.length > 2 ? 30 : 44, WHITE, 'center'));
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    const m = mesh(new THREE.PlaneGeometry(0.028, 0.154), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));
+    const m = face(
+      26,
+      150,
+      painted(
+        art(26, 150, 5, (c) => {
+          c.fillStyle = '#54636e';
+          c.fillRect(0, 0, 26, 150);
+          marks.forEach((t, i) => word(c, t, 14, 21 + i * 27, t.length > 2 ? 7.5 : 12));
+          c.fillStyle = '#e9eef0';
+          for (let i = 0; i < 5; i++) c.fillRect(0, 20.4 + i * 27, 4, 1.2);
+        }),
+      ),
+      pit,
+      l.x + (n === 'FLAPS' ? -0.027 : 0.027),
+      top + 0.0014,
+      l.z + 0.054,
+    );
     m.rotation.x = -Math.PI / 2;
-    m.position.set(l.x + (n === 'FLAPS' ? 0.022 : -0.022), top + 0.0126, l.z + 0.054);
   }
   // engine master switches and mode selector
   const masters: THREE.Object3D[] = [];
   const eng = new THREE.Group();
-  eng.position.set(0, top + 0.008, 0.06);
+  eng.position.set(0, top - 0.002, PZ(402) - 0.006);
   pit.add(eng);
-  box(0.2, 0.012, 0.1, 0.004, blue, 0, 0, 0, eng);
   for (const s of [-1, 1]) {
     const g = new THREE.Group();
     g.position.set(s * 0.055, 0.006, 0.006);
@@ -547,57 +880,31 @@ export function buildLinerpit(M: CabinMaterials) {
       eng,
     );
   }
-  const mode = cyl(0.014, 0.016, 0.016, M.steel, eng, 28);
-  mode.position.set(0, 0.014, 0.006);
-  box(0.008, 0.009, 0.03, 0.003, M.steel, 0, 0.025, 0.006, eng);
+  const mode = rotary(0, 0.003, 0.006, 0.0115, eng);
+  mode.rotation.x = 0;
   // parking brake
   const park = new THREE.Group();
-  park.position.set(0.11, top + 0.012, 0.2);
+  park.position.set(0.163, top + 0.004, PZ(560));
   park.userData.dyn = true;
   pit.add(park);
-  box(0.085, 0.01, 0.085, 0.004, blue, 0.11, top + 0.005, 0.2);
   cyl(0.013, 0.015, 0.014, M.steel, park).position.y = 0.005;
   box(0.05, 0.013, 0.014, 0.005, M.blackMatt, 0, 0.017, 0, park);
-  target('sw:park', 'PARKING BRAKE', new THREE.Vector3(0.11, top + 0.03, 0.2), 0.03);
-  box(0.085, 0.01, 0.085, 0.004, blue, -0.11, top + 0.005, 0.2);
-  box(0.03, 0.012, 0.03, 0.004, M.black, -0.11, top + 0.012, 0.2);
-  target('sw:spoilArm', 'GROUND SPOILERS', new THREE.Vector3(-0.11, top + 0.02, 0.2), 0.026);
-  // radio and audio panels filling the rest
-  for (const s of [-1, 1])
-    for (let j = 0; j < 2; j++) {
-      const z = -0.4 + j * 0.14 + (j ? 0.62 : 0);
-      if (j) continue;
-      box(0.11, 0.01, 0.12, 0.003, blue, s * 0.165, top + 0.004, z);
-      for (let i = 0; i < 8; i++)
-        box(
-          0.012,
-          0.006,
-          0.01,
-          0.002,
-          M.black,
-          s * 0.165 + ((i % 4) - 1.5) * 0.022,
-          top + 0.011,
-          z - 0.02 + Math.floor(i / 4) * 0.032,
-        );
-    }
-
+  target('sw:park', 'PARKING BRAKE', new THREE.Vector3(0.163, top + 0.02, PZ(560)), 0.03);
+  box(0.03, 0.012, 0.03, 0.004, M.black, -0.163, top + 0.005, PZ(560));
+  target('sw:spoilArm', 'GROUND SPOILERS', new THREE.Vector3(-0.163, top + 0.014, PZ(560)), 0.026);
   // ---------- side sticks ----------
+  const bellows = M.plastic(0x596066, 0.8);
   const sticks = [-1, 1].map((s) => {
     const g = new THREE.Group();
     g.position.set(s * LINER.stick.x, LINER.stick.y, LINER.stick.z);
     g.userData.dyn = true;
     pit.add(g);
-    for (let i = 0; i < 4; i++)
-      box(
-        0.1 - i * 0.016,
-        0.012,
-        0.12 - i * 0.02,
-        0.006,
-        M.blackMatt,
-        g.position.x,
-        LINER.stick.y - 0.022 + i * 0.0095,
-        LINER.stick.z,
-      );
+    // rubber bellows, then the grip
+    for (let i = 0; i < 6; i++) {
+      const b = mesh(new THREE.TorusGeometry(0.062 - i * 0.0072, 0.0072, 10, 30).rotateX(Math.PI / 2), bellows);
+      b.scale.z = 1.2;
+      b.position.set(g.position.x, LINER.stick.y - 0.024 + i * 0.0085, LINER.stick.z);
+    }
     const prof: [number, number][] = [
       [0, 0.022],
       [0.012, 0.022],
@@ -640,33 +947,110 @@ export function buildLinerpit(M: CabinMaterials) {
   }
 
   // ---------- seats ----------
-  const sheep = M.fabric.clone();
-  sheep.color.set(0x39445a);
+  const cloth = new THREE.MeshStandardMaterial({ map: seatCloth(), roughness: 0.95, envMapIntensity: 1.2 }),
+    shellM = M.plastic(0x2a3136, 0.55);
+  /** cushion with a crowned top and rolled edges */
+  const cushion = (
+    w: number,
+    h: number,
+    d: number,
+    bulge: number,
+    p: THREE.Object3D,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    const g = new RoundedBoxGeometry(w, h, d, 5, Math.min(w, h, d) * 0.42),
+      a = g.attributes.position;
+    for (let i = 0; i < a.count; i++) {
+      const u = (a.getX(i) / w) * 2,
+        v = (a.getZ(i) / d) * 2,
+        q2 = (a.getY(i) / h) * 2;
+      if (h < d && a.getY(i) > 0)
+        a.setY(i, a.getY(i) + bulge * (1 - u * u) * (1 - v * v) - bulge * 0.8 * Math.max(0, 1 - Math.abs(u) * 2.2));
+      if (h > d && a.getZ(i) < 0) a.setZ(i, a.getZ(i) - bulge * (1 - u * u) * (1 - q2 * q2));
+    }
+    g.computeVertexNormals();
+    const o = mesh(boxUV(g, 6), cloth, p);
+    o.position.set(x, y, z);
+    return o;
+  };
   for (const s of [-1, 1]) {
     const x = s * LINER.seatX;
-    box(0.5, 0.13, 0.5, 0.05, sheep, x, -0.79, 0.02);
+    cushion(0.36, 0.13, 0.48, 0.02, pit, x, -0.775, 0.0);
+    for (const k of [-1, 1]) cushion(0.09, 0.15, 0.46, 0.008, pit, x + k * 0.215, -0.765, 0.01);
     const b = new THREE.Group();
     b.position.set(x, -0.72, 0.27);
     b.rotation.x = 0.16;
     pit.add(b);
-    box(0.48, 0.66, 0.12, 0.05, sheep, 0, 0.33, 0, b);
-    box(0.28, 0.2, 0.09, 0.04, sheep, 0, 0.78, 0, b);
+    cushion(0.36, 0.64, 0.11, 0.025, b, 0, 0.33, 0);
     for (const k of [-1, 1]) {
-      box(0.035, 0.5, 0.01, 0.004, M.seatDark, k * 0.1, 0.4, -0.063, b);
-      if (k !== s) box(0.05, 0.05, 0.34, 0.02, M.pad, k * 0.27, 0.24, -0.2, b);
+      const c = cushion(0.09, 0.56, 0.13, 0.01, b, k * 0.215, 0.31, -0.02);
+      c.rotation.y = k * -0.25;
     }
-    box(0.36, 0.3, 0.4, 0.02, dark, x, -1.02, 0.05);
+    cushion(0.27, 0.19, 0.09, 0.012, b, 0, 0.79, -0.01);
+    box(0.54, 0.74, 0.05, 0.03, shellM, 0, 0.36, 0.075, b);
+    for (const k of [-1, 1]) {
+      box(0.014, 0.12, 0.014, 0.004, M.steel, k * 0.07, 0.69, 0.02, b);
+      box(0.038, 0.52, 0.007, 0.003, M.blackMatt, k * 0.095, 0.42, -0.09, b).rotation.z = k * -0.06;
+      box(0.05, 0.03, 0.012, 0.004, M.steel, k * 0.1, 0.2, -0.095, b);
+      if (k !== s) {
+        const a = box(0.058, 0.05, 0.33, 0.024, M.pad, k * 0.285, 0.24, -0.2, b);
+        a.rotation.x = -0.14;
+        box(0.03, 0.06, 0.06, 0.012, shellM, k * 0.285, 0.235, -0.03, b);
+      }
+    }
+    box(0.4, 0.06, 0.46, 0.02, shellM, x, -0.86, 0.02);
+    box(0.3, 0.28, 0.34, 0.02, shellM, x, -1.02, 0.05);
+    for (const k of [-1, 1]) box(0.03, 0.02, 0.8, 0.004, M.steel, x + k * 0.13, -1.175, 0.05);
   }
 
   // ---------- ceiling ----------
   const overhead = buildOverhead(M, targets, toDeck);
   pit.add(overhead.root);
+  // panels closing the ceiling beside the overhead panel
+  const ceilM = painted(
+    art(420, 760, 1.4, (g) => {
+      base(g, 420, 760, '#46525b', 0.2);
+      plate(g, 6, 6, 408, 240);
+      plate(g, 6, 252, 408, 250);
+      plate(g, 6, 508, 408, 246);
+      contact(g, 200, 380, 150, 150, 75, 14);
+      g.fillStyle = '#171c1f';
+      for (let i = -14; i <= 14; i++)
+        for (let k = -14; k <= 14; k++) if (i * i + k * k < 190) g.fillRect(199 + i * 4.8, 379 + k * 4.8, 2.4, 2.4);
+      contact(g, 210, 120, 190, 70, 34, 12);
+      word(g, 'READING LT', 210, 185, 10);
+      word(g, 'LOUDSPEAKER', 200, 476, 10);
+    }),
+    0.75,
+  );
   for (const s of [-1, 1]) {
-    // map lights, grab handles and window posts trim
-    box(0.18, 0.02, 0.5, 0.01, dark, s * 0.56, 0.62, -0.1);
-    const h = mesh(new THREE.TorusGeometry(0.07, 0.009, 8, 24, Math.PI), M.blackMatt);
-    h.position.set(s * 0.78, 0.36, -0.42);
-    h.rotation.set(Math.PI, s * 0.5, 0);
+    const c = new THREE.Group();
+    c.position.set(s * 0.6, 0.445, -0.1);
+    c.quaternion.copy(overhead.root.quaternion);
+    c.rotateY(s * -0.45);
+    pit.add(c);
+    box(0.44, 0.78, 0.03, 0.012, trim, 0, 0, -0.018, c);
+    face(420, 760, ceilM, c, 0, 0, -0.0025);
+    const lens = cyl(0.03, 0.03, 0.012, M.white, c, 28);
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(0, 0.26, 0.002);
+    // grab handle
+    const h = mesh(new THREE.TorusGeometry(0.07, 0.009, 10, 26, Math.PI), M.blackMatt);
+    h.position.set(s * 0.93, 0.33, -0.36);
+    h.rotation.set(Math.PI, s * 1.1, 0);
+  }
+  // frame around the overhead panel
+  {
+    const f = new THREE.Group();
+    f.position.copy(overhead.root.position);
+    f.quaternion.copy(overhead.root.quaternion);
+    pit.add(f);
+    for (const k of [-1, 1]) {
+      box(0.03, 0.76, 0.05, 0.012, trim, k * 0.42, 0, -0.012, f);
+      box(0.87, 0.035, 0.055, 0.014, trim, 0, k * 0.37, -0.012, f);
+    }
   }
   // standby compass on the centre post
   box(0.05, 0.04, 0.04, 0.01, M.black, 0, 0.335, -0.78);
@@ -721,7 +1105,7 @@ export function buildLinerpit(M: CabinMaterials) {
           ? 'MCT'
           : 'MAN THR';
     const ver = !a.on ? '' : a.ver === 'GS' ? 'G/S' : a.ver === 'VS' ? 'V/S' : a.ver;
-    text(g, thr, 54, 24, 23, GREEN, 'center');
+    text(g, thr, 58, 24, 20, GREEN, 'center');
     text(g, ver, 172, 24, 23, GREEN, 'center');
     text(g, a.on ? a.lat : '', 288, 24, 23, GREEN, 'center');
     text(g, a.appr ? 'LAND' : '', 390, 24, 23, a.lat === 'LOC' ? GREEN : CYAN, 'center');
@@ -964,7 +1348,7 @@ export function buildLinerpit(M: CabinMaterials) {
         g.lineTo(x - 9, y);
         g.fill();
       }
-      text(g, `ISBA ${t.dme.toFixed(1)} NM`, 8, 500, 20, MAG);
+      text(g, `${RWY.ident} ${t.dme.toFixed(1)} NM`, 8, 500, 20, MAG);
     }
   }
 
@@ -973,7 +1357,7 @@ export function buildLinerpit(M: CabinMaterials) {
     text(g, `GS ${t.gs.toFixed(0)}`, 10, 52, 24, GREEN);
     text(g, `TAS ${(t.mach * 661).toFixed(0)}`, 104, 52, 24, GREEN);
     if (t.ilsValid) {
-      text(g, 'ILS07', 502, 52, 24, MAG, 'right');
+      text(g, `${RWY.icao} ${RWY.id}`, 502, 52, 24, MAG, 'right');
       text(g, `${t.dme.toFixed(1)} NM`, 502, 80, 24, GREEN, 'right');
     }
     const a = L(s).ap,

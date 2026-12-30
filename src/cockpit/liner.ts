@@ -101,7 +101,7 @@ export function buildLiner(shared: CabinMaterials, hands: Aircraft['hands']) {
     parts.strobes.forEach((o) => (o.visible = strobe && (on(0, 0.05) || on(0.13, 0.05))));
     parts.beacons.forEach((o) => (o.visible = !!(s.dc && s.sw.beacon) && t % 1.1 < 0.14));
     parts.navs.forEach((o) => (o.visible = !!(s.dc && s.sw.nav)));
-    const land = s.ac ? (s.sw.landL + s.sw.landR) * 3600 + (g > 0.9 ? s.sw.nose * 1200 : 0) : 0;
+    const land = s.ac ? (s.sw.landL + s.sw.landR) * 1700 + (g > 0.9 ? s.sw.nose * 600 : 0) : 0;
     parts.landing[0].intensity = land;
   }
   return { root, rig, ext, cabin, hands, parts, materials: M, animate };

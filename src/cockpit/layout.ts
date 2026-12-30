@@ -86,9 +86,9 @@ export const LINER = {
   seatX: 0.53,
   stick: { x: 0.93, y: -0.5, z: -0.37 },
   thrust: { y: -0.535, z: -0.2, len: 0.135, idle: -0.32, full: 0.72 },
-  flaps: { x: 0.152, y: -0.455, z: -0.12, step: 0.027 },
-  spoiler: { x: -0.152, y: -0.455, z: -0.12, travel: 0.108 },
-  gear: { x: 0.205, yUp: -0.4, yDown: -0.47, z: -0.69 },
+  flaps: { x: 0.17, y: -0.455, z: -0.07, step: 0.027 },
+  spoiler: { x: -0.17, y: -0.455, z: -0.07, travel: 0.108 },
+  gear: { x: 0.205, yUp: -0.492, yDown: -0.565, z: -0.715 },
 };
 export const deckEye = (out: THREE.Vector3) => out.set(LINER.side * LINER.seatX, 0, 0).add(DECK);
 export function deckStickGrip(roll: number, pitch: number, out = new THREE.Vector3()) {

@@ -1,6 +1,7 @@
 // Compress images to KTX2 (Basis ETC1S): they stay compressed in GPU memory, which saves memory, bandwidth and heat on
 // standalone headsets. Usage: node tools/encode_ktx2.mjs <in.png> <out.ktx2> [quality 1-255] [crop] [size]
 //                         or: node tools/encode_ktx2.mjs <cache-dir>   (all baked terrain tiles)
+//                         or: PLACE=mumbai node tools/encode_ktx2.mjs <cache-dir> --region   (sheets and tiles)
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -37,10 +38,19 @@ export async function encode(src, dst, quality = 160, crop = '', size = '') {
 }
 
 const [a, b, q, crop, size] = process.argv.slice(2);
-if (b) console.log(b, ((await encode(a, b, +(q ?? 160), crop, size)) / 1e6).toFixed(2), 'MB');
+const region = `public/scenery/${process.env.PLACE ?? 'ksba'}`;
+if (b === '--region') {
+  // every sheet of a region: the sharpest one in two halves because of the encoder's size limit
+  const S = join(a, 'sheets');
+  await encode(join(S, 'near.png'), join(region, 'near_l.ktx2'), 230, '0,0,2048,4096');
+  await encode(join(S, 'near.png'), join(region, 'near_r.ktx2'), 230, '2048,0,4096,4096');
+  for (const f of readdirSync(S).filter((x) => x.endsWith('.png') && x !== 'near.png'))
+    console.log(f, await encode(join(S, f), join(region, f.replace('.png', '.ktx2')), 228));
+}
+if (b && b !== '--region') console.log(b, ((await encode(a, b, +(q ?? 160), crop, size)) / 1e6).toFixed(2), 'MB');
 else {
   const from = join(a, 'tiles'),
-    to = 'public/scenery/ksba/tiles';
+    to = `${region}/tiles`;
   mkdirSync(to, { recursive: true });
   let n = 0,
     sum = 0;

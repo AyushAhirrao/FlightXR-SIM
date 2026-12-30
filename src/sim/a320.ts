@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { isa } from './f22';
 import type { Undercarriage } from './flight';
 import { clamp, Flight, FT, G, KT, RWY, T } from './flight';
+import { toRunway } from './places';
 import { Systems } from './systems';
 
 const D = Math.PI / 180;
@@ -181,7 +182,7 @@ export class Airliner extends Flight {
       this.ap.alt = 2000;
       this.sys.sw.autobrk = 2;
     } else {
-      this.pos.set(0, RWY.elev + UNDER.restH, RWY.thrZ - 40);
+      this.pos.set(0, RWY.elev + UNDER.restH, RWY.startZ);
       this.vel.set(0, 0, 0);
       this.onGround = true;
       c.thr = 0;
@@ -193,6 +194,7 @@ export class Airliner extends Flight {
       this.sys.sw.autobrk = 3;
     }
     this.sys.sw.park = c.park ? 1 : 0;
+    this.placeOnRunway();
     this.update();
   }
 
@@ -255,6 +257,11 @@ export class Airliner extends Flight {
       stickR = clamp(c.ail, -1, 1);
     // moving the stick firmly takes over from the autopilot
     if (a.on && Math.max(Math.abs(stickP), Math.abs(stickR)) > 0.3) a.on = false;
+    const [across, along] = toRunway(RWY, this.pos.x, this.pos.z),
+      cr = Math.cos(RWY.rot),
+      sr = Math.sin(RWY.rot),
+      drift = this.vel.x * cr + this.vel.z * sr, // speed across and towards the runway
+      closing = this.vel.x * sr - this.vel.z * cr;
     let bankCmd: number | null = null,
       vsCmd: number | null = null;
     if (a.on) {
@@ -266,13 +273,12 @@ export class Airliner extends Flight {
       }
       if (a.lat === 'LOC') {
         // track back to the centre line: intercept angle from the offset, damped by the drift towards it
-        const want = clamp(-this.pos.x * 0.028 - this.vel.x * 0.05, -25, 25),
-          trk = Math.atan2(this.vel.x, -this.vel.z) / D;
+        const want = clamp(-across * 0.028 - drift * 0.05, -25, 25),
+          trk = Math.atan2(drift, closing) / D;
         bankCmd = clamp((want - trk) * 1.5, -25, 25);
       } else bankCmd = clamp(wrap(a.hdg - t.hdg) * 1.3, -25, 25);
       if (a.ver === 'GS') {
-        const err =
-          this.pos.y - UNDER.restH - RWY.elev - Math.max(0, this.pos.z - RWY.tdzZ) * Math.tan(RWY.gsAngle * D);
+        const err = this.pos.y - UNDER.restH - RWY.elev - Math.max(0, along - RWY.tdzZ) * Math.tan(RWY.gsAngle * D);
         vsCmd = -this.vel.clone().setY(0).length() * Math.tan(RWY.gsAngle * D) - clamp(err * 0.18, -3, 3);
         if (t.agl < 15) a.ver = 'FLARE';
       } else if (a.ver === 'FLARE') vsCmd = -Math.max(0.55, t.agl * 0.16);
@@ -281,7 +287,7 @@ export class Airliner extends Flight {
         if (a.ver === 'VS' && Math.abs(err) < Math.max(40, Math.abs(this.vel.y) * 9)) a.ver = 'ALT';
         vsCmd = a.ver === 'ALT' ? clamp(err * 0.11, -9, 9) : a.vs / 196.85;
       }
-      if (a.ver === 'FLARE' && t.agl < 5) bankCmd = clamp(-this.vel.x * 1.5, -3, 3);
+      if (a.ver === 'FLARE' && t.agl < 5) bankCmd = clamp(-drift * 1.5, -3, 3);
     }
 
     // ---- pitch: load factor demand, compensated for bank up to 33 degrees ----

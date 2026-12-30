@@ -1,10 +1,10 @@
 // Real terrain in three nested levels (4 km / 16 km / 82 km) draped with aerial photography.
 // Water is part of the same mesh: a mask switches the material to a rippled reflective surface.
 import * as THREE from 'three';
-import { buffer, compressed, json, texture } from './assets';
+import { frame } from '../sim/places';
+import { buffer, compressed, json, sceneryDir, texture } from './assets';
 import { decodeHeights, OuterTerrain, type TileIndex } from './outer';
 
-const DIR = 'scenery/ksba/';
 type LevelName = 'near' | 'mid' | 'far';
 export interface Level {
   size: number;
@@ -344,9 +344,63 @@ function skirt(l: Level, mat: THREE.Material) {
   return m;
 }
 
+/** Sharp ground around the other airports of a region, laid over the base terrain. */
+interface PatchInfo {
+  id: string;
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+interface RegionMeta {
+  patches?: PatchInfo[];
+}
+function patchMesh(p: PatchInfo, map: THREE.Texture, water: { map: THREE.Texture; span: number }) {
+  // vertices fall on the 64 m grid of the terrain below, so both surfaces are the same shape
+  const w = Math.round((p.x1 - p.x0) / 64),
+    d = Math.round((p.z1 - p.z0) / 64),
+    P: number[] = [],
+    N: number[] = [],
+    U: number[] = [],
+    I: number[] = [];
+  for (let j = 0; j <= d; j++)
+    for (let i = 0; i <= w; i++) {
+      const x = p.x0 + i * 64,
+        z = p.z0 + j * 64,
+        n = new THREE.Vector3(
+          heightAt(x - 64, z) - heightAt(x + 64, z),
+          128,
+          heightAt(x, z - 64) - heightAt(x, z + 64),
+        ).normalize();
+      P.push(x, heightAt(x, z), z);
+      N.push(n.x, n.y, n.z);
+      U.push(i / w, j / d);
+      if (i < w && j < d) {
+        const a = j * (w + 1) + i;
+        I.push(a, a + w + 1, a + 1, a + 1, a + w + 1, a + w + 2);
+      }
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  g.setIndex(I);
+  const mat = terrainMaterial(map, water, 1, new THREE.Vector2(3.6 / (p.x1 - p.x0), 3.6 / (p.z1 - p.z0)));
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = -1;
+  mat.polygonOffsetUnits = -2;
+  const m = new THREE.Mesh(g, mat);
+  m.receiveShadow = true;
+  m.matrixAutoUpdate = false;
+  return m;
+}
+
 export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
+  const DIR = sceneryDir(),
+    // the sharpest strip covers the main runway: 3 km long at Santa Barbara, 4 km at Mumbai
+    fieldLen = frame.region === 'ksba' ? 3072 : 4096;
   const names: LevelName[] = ['near', 'mid', 'far'];
-  const [bins, maps, masks, field, grass, approach, outerH, tiles] = await Promise.all([
+  const [bins, maps, masks, field, grass, approach, outerH, tiles, meta] = await Promise.all([
     Promise.all(['near', 'mid'].map((k) => buffer(`${DIR}${k}_h.bin`))),
     Promise.all(['near_l', 'near_r', 'mid', 'far'].map((k) => compressed(`${DIR}${k}.ktx2`, { aniso: 16 }))),
     Promise.all(names.map((k) => texture(`${DIR}${k}_water.png`, { srgb: false, aniso: 2 }))),
@@ -355,6 +409,7 @@ export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRend
     compressed(`${DIR}approach.ktx2`, { aniso: 16 }),
     buffer(`${DIR}outer_h.z`),
     json<TileIndex>(`${DIR}tiles.json`),
+    json<RegionMeta>(`${DIR}meta.json`),
   ]);
   const sizes = { near: [4096, 129], mid: [16384, 257] } as const;
   (['near', 'mid'] as const).forEach((k, i) => {
@@ -394,10 +449,16 @@ export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRend
     nearMaps = [nearL, nearR],
     midMat = terrainMaterial(midMap, { map: masks[1], span: 16384 }, 1, tx(3072, 3072));
   const g = new THREE.Group();
-  const inField = inBox(512, 1536);
+  const inField = inBox(512, fieldLen / 2);
   const inApproach = (x: number, z: number) => Math.abs(x) < 1024 && z > 2048 && z < 6144;
   g.add(
-    meshLevel(near, terrainMaterial(field, null, 1, tx(2048, 6144)), uvFor(1024, 3072), (x, z) => !inField(x, z), 4),
+    meshLevel(
+      near,
+      terrainMaterial(field, null, 1, tx(2048, 6144)),
+      uvFor(1024, fieldLen),
+      (x, z) => !inField(x, z),
+      4,
+    ),
     // the sharpest photo comes in a left and a right half
     ...[0, 1].map((k) =>
       meshLevel(
@@ -419,6 +480,12 @@ export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRend
     meshLevel(mid, midMat, uvFor(16384), (x, z) => inBox(2048)(x, z) || inApproach(x, z), 8),
     skirt(mid, midMat),
   );
+  const patches = await Promise.all(
+    (meta.patches ?? []).map(async (p) =>
+      patchMesh(p, await compressed(`${DIR}patch_${p.id}.ktx2`, { aniso: 16 }), { map: masks[2], span: 81920 }),
+    ),
+  );
+  if (patches.length) g.add(...patches);
   scene.add(g);
   const outer = new OuterTerrain(scene, renderer, far, tiles, farMap, masks[2], mid.size / 2);
   return {

@@ -5,13 +5,16 @@ import { buildInstruments, type PanelState } from './cockpit/instruments';
 import { buildJet } from './cockpit/jet';
 import { buildLiner } from './cockpit/liner';
 import { DECK, deckEye, EYE, JET, JET_EYE, LINER, setSeat } from './cockpit/layout';
+import { Guide } from './cockpit/guide';
 import { type Kind, Menu, NEXT } from './cockpit/menu';
-import { PointerLabels } from './cockpit/pointer';
+import type { Touch } from './cockpit/panel';
+import { GuideCard, PointerLabels } from './cockpit/pointer';
 import { mergeStatic, staticCopy } from './cockpit/merge';
 import { Input, type Plane } from './input/input';
 import { Airliner } from './sim/a320';
 import { Jet } from './sim/f22';
 import { Flight, type Telemetry } from './sim/flight';
+import { type AirportId, AIRPORTS, airportsIn, frame, RWY, useAirport } from './sim/places';
 import type { SwitchId } from './sim/systems';
 import { onProgress } from './world/assets';
 import { CAST_CABIN, CAST_GROUND } from './world/shadows';
@@ -122,6 +125,30 @@ for (const b of pick)
   };
 showChoice(choice);
 
+// where to fly; another region needs its scenery loaded, so it reloads the page
+const places = [...document.querySelectorAll<HTMLButtonElement>('[data-airport]')];
+const wantAirport = new URLSearchParams(location.search).get('airport') ?? stored('airport');
+useAirport(wantAirport && wantAirport in AIRPORTS ? (wantAirport as AirportId) : 'ksba');
+let onAirport = () => {};
+function goTo(id: AirportId) {
+  store('airport', id);
+  if (AIRPORTS[id].region !== frame.region) {
+    const u = new URL(location.href);
+    u.searchParams.set('airport', id);
+    u.searchParams.set('plane', choice);
+    location.href = u.href;
+    return;
+  }
+  useAirport(id);
+  showAirport();
+  onAirport();
+}
+function showAirport() {
+  for (const b of places) b.setAttribute('aria-pressed', String(b.dataset.airport === RWY.airport));
+}
+for (const b of places) b.onclick = () => goTo(b.dataset.airport as AirportId);
+showAirport();
+
 async function boot() {
   const progress = (f: number, text: string) => {
     bar.style.transform = `scaleX(${f})`;
@@ -157,7 +184,7 @@ async function boot() {
   useCabinLight(ac.parts.liner);
   liner.cabin.root.traverse(useCabinLight);
   useCabinLight(liner.parts.liner);
-  const parked = parkAircraft(ac.ext);
+  const parked = frame.region === 'ksba' ? parkAircraft(ac.ext) : [];
   mergeStatic(ac.ext);
   mergeStatic(ac.cabin.root);
   mergeStatic(jet.ext);
@@ -176,7 +203,9 @@ async function boot() {
     tag(p.ext, true);
     tag(p.cabin.root, false);
   }
-  const menu = new Menu();
+  const menu = new Menu(),
+    guide = new Guide(),
+    panels = [menu, guide];
   const labels = new PointerLabels();
 
   interface Craft extends Plane {
@@ -239,9 +268,10 @@ async function boot() {
     ranges: [10, 20, 40],
     shade: [DECK.clone().add(new THREE.Vector3(0, -0.1, -0.2)), 21, new THREE.Vector3(0, 0.5, 0.5), 1.55],
   };
+  const cards = new GuideCard((['c172', 'f22', 'a320'] as const).map((k) => planes[k].targets));
   for (const p of Object.values(planes)) p.flight.turbulence = 1;
   let wanted = choice;
-  let frame = 0,
+  let ticks = 0,
     plane = planes.c172,
     flight = plane.flight;
   await step(0.95, 'Preparing graphics');
@@ -253,7 +283,7 @@ async function boot() {
     ...plane,
     renderer,
     camera,
-    menu,
+    panels,
     onTurn: (id, by) => {
       const a = (flight as Airliner).ap,
         k = id.slice(5);
@@ -282,12 +312,21 @@ async function boot() {
         flight.reset(id === 'rwy' ? 'runway' : 'final');
         input.lights = id === 'final';
         menu.toggle(false);
-        banner(id === 'rwy' ? 'Runway 07' : `ILS 07 · ${plane.liner ? 6 : 4} miles`, '#cfe3ff', 2.5);
+        banner(
+          id === 'rwy'
+            ? `${RWY.name}  ·  runway ${RWY.id}`
+            : `${RWY.name}  ·  runway ${RWY.id}, ${plane.liner ? 6 : 4} miles`,
+          '#cfe3ff',
+          2.5,
+        );
       } else if (id === 'view') {
         S.view = S.view === 'cockpit' ? 'chase' : 'cockpit';
         applyView();
       } else if (id === 'center') applyView();
       else if (id === 'menu') menu.toggle();
+      else if (id === 'guide') guide.toggle();
+      else if (id.startsWith('g:')) guide.act(id);
+      else if (id === 'airport') nextAirport();
       else if (id === 'start') flight.start();
       else if (id === 'park') {
         if (plane.liner) (flight as Airliner).sys.press('park', flight.onGround);
@@ -334,20 +373,36 @@ async function boot() {
   function swapSides(on: boolean) {
     store(sideKey(), on ? '1' : '0');
     input.letGo();
-    const wasOpen = menu.open;
+    const wasOpen = panels.map((p) => p.open);
     if (plane.liner) {
       LINER.side = on ? 1 : -1;
       deckEye(plane.eye);
     } else if (plane.jet) JET.side = on ? -1 : 1;
     else setSeat(on, plane.eye);
     menu.place(plane.model.cabin.root, plane.eye, choice, on);
-    menu.toggle(wasOpen);
+    guide.place(plane.model.cabin.root, plane.eye, choice, on);
+    cards.place(plane.model.cabin.root, plane.eye, choice, on);
+    panels.forEach((p, i) => p.toggle(wasOpen[i]));
     applyView();
+  }
+  /** On the ground: move to the next airport. In the air: aim the ILS and map at it and fly there. */
+  function nextAirport() {
+    const list = airportsIn(frame.region);
+    if (list.length < 2) {
+      banner('Loading Mumbai…', '#cfe3ff', 9);
+      goTo('vabb');
+      return;
+    }
+    const to = list[(list.findIndex((a) => a.airport === RWY.airport) + 1) % list.length];
+    useAirport(to.airport);
+    store('airport', to.airport);
+    if (flight.onGround || flight.crashed) input.act('rwy');
+    else banner(`Destination ${to.name}  ·  runway ${to.id}`, '#cfe3ff', 3);
   }
   /** Change aircraft: starts on the runway, ready to go. */
   function fly(id: PlaneId) {
-    if (frame === 1) wanted = choice;
-    if (frame >= 5) showChoice(id);
+    if (ticks === 1) wanted = choice;
+    if (ticks >= 5) showChoice(id);
     else choice = id;
     plane = planes[id];
     flight = plane.flight;
@@ -362,7 +417,7 @@ async function boot() {
     swapSides(swapped());
     world.fitShadows(...plane.shade);
     applyView();
-    if (frame >= 5) store('plane', id);
+    if (ticks >= 5) store('plane', id);
     if (ui.style.display === 'none') banner(plane.name, '#cfe3ff', 2.5);
   }
 
@@ -375,15 +430,13 @@ async function boot() {
       camera,
     );
     toCabin.copy(plane.model.cabin.root.matrixWorld).invert();
-    const r = menu.ray(
-      'mouse',
-      caster.ray.origin.applyMatrix4(toCabin),
-      caster.ray.direction.transformDirection(toCabin),
-      click,
-    );
+    const o = caster.ray.origin.applyMatrix4(toCabin),
+      d = caster.ray.direction.transformDirection(toCabin);
+    let r: Touch = { over: false, tick: false, pressed: null };
+    for (const p of panels) if (p.open && !r.over) r = p.ray('mouse', o, d, click);
     if (r.pressed) input.act(r.pressed);
     // then the switches themselves
-    const t = r.over || S.view !== 'cockpit' ? null : input.pick(caster.ray.origin, caster.ray.direction);
+    const t = r.over || S.view !== 'cockpit' ? null : input.pick(o, d);
     input.aims.mouse = t;
     renderer.domElement.style.cursor = r.over || t ? 'pointer' : '';
     if (t && click) {
@@ -473,6 +526,7 @@ async function boot() {
     world.update(flight, S.time);
     for (const p of parked) p.visible = p.position.distanceToSquared(flight.pos) < 1.4e6;
     labels.update(input.aims, plane.model.cabin.root, plane.eye);
+    guide.update(flight, xr, dt);
     menu.update({ t, running: flight.running, park: flight.ctl.park, lights: input.lights }, dt);
     plane.panel.update(
       t,
@@ -530,14 +584,15 @@ async function boot() {
       }
     }
     // draw both aircraft once behind the loading card, so switching later does not stall
-    if (frame === 1) fly('f22');
-    if (frame === 3) fly('a320');
-    if (frame === 5) {
+    if (ticks === 1) fly('f22');
+    if (ticks === 3) fly('a320');
+    if (ticks === 5) {
       fly(wanted);
       onChoice = fly;
+      onAirport = () => fly(choice);
     }
     renderer.render(scene, camera);
-    if (frame < 8 && ++frame === 8) ready();
+    if (ticks < 8 && ++ticks === 8) ready();
   });
   (window as any).__sim = {
     S,

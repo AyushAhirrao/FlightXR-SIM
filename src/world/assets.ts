@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { frame } from '../sim/places';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 
 const BASE = import.meta.env?.BASE_URL ?? './';
@@ -8,8 +9,11 @@ export const url = (p: string) => BASE + p;
 export const LOW_MEMORY = typeof navigator !== 'undefined' && /OculusBrowser|Quest|Android/i.test(navigator.userAgent);
 
 /** Size of everything under public/, filled in by vite.config.ts. */
-declare const __ASSET_BYTES__: number;
-const TOTAL = typeof __ASSET_BYTES__ === 'undefined' ? 1 : __ASSET_BYTES__;
+declare const __ASSET_BYTES__: Record<string, number>;
+const SIZES: Record<string, number> = typeof __ASSET_BYTES__ === 'undefined' ? { shared: 1 } : __ASSET_BYTES__;
+/** Folder of the region being flown in. */
+export const sceneryDir = () => `scenery/${frame.region}/`;
+const total = () => SIZES.shared + (SIZES[frame.region] ?? 0);
 let got = 0;
 let listener: (loaded: number, total: number) => void = () => {};
 export const onProgress = (fn: (loaded: number, total: number) => void) => (listener = fn);
@@ -28,7 +32,7 @@ export async function buffer(path: string, count = true): Promise<ArrayBuffer> {
     n += value.length;
     if (!count) continue;
     got += value.length;
-    listener(Math.min(got, TOTAL), TOTAL);
+    listener(Math.min(got, total()), total());
   }
   const out = new Uint8Array(n);
   let at = 0;

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { KT, RWY } from '../src/sim/flight';
 import { Airliner } from '../src/sim/a320';
 import { isa } from '../src/sim/f22';
+import { toRunway, useAirport } from '../src/sim/places';
 
 const DT = 1 / 60;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
@@ -275,6 +276,33 @@ describe('A320 autopilot', () => {
     expect(vs).toBeGreaterThan(-420);
     expect(RWY.thrZ - f.pos.z).toBeLessThan(RWY.len);
     expect(f.tel.gs).toBeLessThan(25);
+  });
+  it('lands itself at Navi Mumbai, a runway pointing another way', () => {
+    useAirport('vanm');
+    try {
+      const f = make();
+      f.reset('final');
+      const [u0, v0] = toRunway(RWY, f.pos.x, f.pos.z);
+      expect(Math.abs(u0)).toBeLessThan(5);
+      expect(v0).toBeGreaterThan(8000);
+      expect(Math.abs(f.tel.hdg - RWY.hdgMag)).toBeLessThan(3);
+      expect(f.tel.ilsValid).toBe(true);
+      f.ap.athr = true;
+      f.ctl.thr = 0.65;
+      f.ap.appr = true;
+      f.toggleAp();
+      let u = 99;
+      run(f, 260, () => {
+        if (f.onGround && u === 99) u = toRunway(RWY, f.pos.x, f.pos.z)[0];
+      });
+      expect(f.crashReason).toBe('');
+      expect(Math.abs(u)).toBeLessThan(8);
+      expect(f.tel.gs).toBeLessThan(25);
+      f.reset('runway');
+      expect(toRunway(RWY, f.pos.x, f.pos.z)[1]).toBeCloseTo(RWY.startZ, 0);
+    } finally {
+      useAirport('ksba');
+    }
   });
 });
 

@@ -5,7 +5,7 @@ import type { Aircraft } from '../cockpit/aircraft';
 import type { PokeTarget } from '../cockpit/cabin';
 import type { ControlId } from '../cockpit/layout';
 import type { Hand } from '../cockpit/hands';
-import type { Menu } from '../cockpit/menu';
+import type { Panel, Touch } from '../cockpit/panel';
 import {
   deckFlapsGrip,
   deckGearGrip,
@@ -110,7 +110,9 @@ export type Action =
   | 'gear'
   | 'plane'
   | 'side'
-  | 'cold';
+  | 'cold'
+  | 'guide'
+  | 'airport';
 /** Everything the input code needs from the aircraft being flown. */
 export interface Plane {
   /** side stick and jet throttles (F-22 and A320) */
@@ -128,7 +130,8 @@ export interface Plane {
 interface Options extends Plane {
   renderer: THREE.WebGLRenderer;
   camera: THREE.Camera;
-  menu: Menu;
+  /** pop-up panels, topmost first */
+  panels: Panel[];
   onAction: (id: string) => void;
   onTurn: (id: string, by: number) => void;
 }
@@ -247,6 +250,7 @@ export class Input {
       x: 'menu',
       g: 'gear',
       z: 'side',
+      u: 'guide',
     };
     if (act[k]) this.o.onAction(act[k]);
     if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
@@ -358,7 +362,7 @@ export class Input {
       thumbRud = 0,
       brake = 0;
     this.readSources();
-    this.o.menu.beginFrame();
+    for (const p of this.o.panels) p.beginFrame();
 
     for (const side of SIDES) {
       const h = this.hands[side],
@@ -416,6 +420,7 @@ export class Input {
           this.pulse(h, 0.4, 30);
         }
         if (upper) this.o.onAction('center');
+        if (stickClick) this.o.onAction('guide');
         thumbRud += sx;
         push -= sy;
       }
@@ -728,11 +733,11 @@ export class Input {
   }
 
   private useMenu(h: HandState, click: boolean) {
-    const m = this.o.menu;
     h.onMenu = false;
-    if (!m.open || h.held) return;
-    let r = m.finger(h.side, h.tip);
-    if (!r.over) r = m.ray(h.side, h.rayO, h.rayD, click);
+    if (h.held) return;
+    let r: Touch = { over: false, tick: false, pressed: null };
+    for (const m of this.o.panels) if (m.open && !r.over) r = m.finger(h.side, h.tip);
+    if (!r.over) for (const m of this.o.panels) if (m.open && !r.over) r = m.ray(h.side, h.rayO, h.rayD, click);
     h.onMenu = r.over;
     if (r.tick) this.pulse(h, 0.15, 12);
     if (r.pressed) {

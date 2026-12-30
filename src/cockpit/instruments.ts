@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Flight, Telemetry } from '../sim/flight';
 import { RWY } from '../sim/flight';
+import { airportsIn, frame, fromRunway, type Runway } from '../sim/places';
 import type { PokeTarget } from './cabin';
 import { PANEL_Z, px, PX, py } from './layout';
 import type { CabinMaterials } from './materials';
@@ -764,7 +765,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
     screen(root, px(613), py(346), z + 0.0003, 92 * PX, 27 * PX, 368, 108, 3, (g, t) => {
       g.fillStyle = '#04120a';
       g.fillRect(0, 0, 368, 108);
-      seg(g, 'KSBA  RWY 07', 10, 20, 24, '#56e08a');
+      seg(g, `${RWY.icao}  RWY ${RWY.id}`, 10, 20, 24, '#56e08a');
       seg(g, `DIS ${t.dme.toFixed(1)}nm`, 10, 54, 24, '#56e08a');
       seg(g, `GS ${t.gs.toFixed(0)}kt`, 210, 54, 24, '#56e08a');
       seg(g, `ALT ${(Math.round(t.altFt / 10) * 10).toFixed(0)}ft`, 10, 88, 24, '#56e08a');
@@ -862,7 +863,7 @@ export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
     cx = W / 2,
     cy = H * 0.74,
     k = (H * 0.68) / range,
-    hd = (t.hdg - RWY.hdgMag) * D2R,
+    hd = (t.hdg - frame.hdgMag) * D2R,
     sin = Math.sin(hd),
     cos = Math.cos(hd),
     C = 11;
@@ -898,20 +899,33 @@ export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
       dz = z - P.z;
     return [cx + (dx * cos + dz * sin) * k, cy - (dx * sin - dz * cos) * k];
   };
+  /** a point on a runway: metres right of and along it */
+  const on = (r: Runway, u: number, v: number) => S(...fromRunway(r, u, v));
   g.lineWidth = 2;
   g.strokeStyle = '#e24be0';
   g.setLineDash([9, 6]);
   g.beginPath();
-  g.moveTo(...S(0, RWY.thrZ));
-  g.lineTo(...S(0, RWY.thrZ + 18520));
+  g.moveTo(...on(RWY, 0, RWY.thrZ));
+  g.lineTo(...on(RWY, 0, RWY.thrZ + 18520));
   g.stroke();
   g.setLineDash([]);
   g.lineWidth = Math.max(4, RWY.width * k);
   g.strokeStyle = '#f2f2f2';
   g.beginPath();
-  g.moveTo(...S(0, RWY.thrZ));
-  g.lineTo(...S(0, RWY.endZ));
+  for (const r of airportsIn(frame.region)) {
+    g.moveTo(...on(r, 0, r.len / 2));
+    g.lineTo(...on(r, 0, r.endZ));
+  }
   g.stroke();
+  if (airportsIn(frame.region).length > 1) {
+    g.font = 'bold 17px Arial';
+    g.fillStyle = '#fff';
+    g.textAlign = 'left';
+    for (const r of airportsIn(frame.region)) {
+      const [x, y] = on(r, 0, 0);
+      if (x > 0 && x < W && y > 40 && y < H) g.fillText(r.icao, x + 10, y);
+    }
+  }
   g.strokeStyle = 'rgba(255,255,255,.5)';
   g.lineWidth = 1.5;
   for (const f of [0.5, 1]) {
