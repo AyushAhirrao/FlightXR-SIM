@@ -20,6 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
   windows; stray shadow outlines on the roof; a slot beside the autopilot panel showed the outside.
 - F-22: opening under the glareshield; side walls crossed the skin in front.
 - Cessna: slit between the two instrument panels.
+- Cessna: the compass floated above the glareshield; it is now bolted to it, with a proper housing and a curved card.
 
 ## [0.8.0]
 ### Added

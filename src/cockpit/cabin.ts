@@ -611,16 +611,77 @@ export function buildCabin(M: CabinMaterials) {
     yokes.push({ slide, wheel, shaft });
   }
 
-  // ---------- compass on the windshield centre strip ----------
+  // ---------- magnetic compass, bolted to the top of the glareshield ----------
+  const CX = px(530),
+    CR = 0.0395, // the card is a drum
+    ARC = 0.27; // share of it that is drawn, wider than the window so it can be read from both seats
+  const deckTop =
+    archShape(0.018)
+      .getSpacedPoints(240)
+      .filter((q) => q.y > 0)
+      .reduce((m, q) => (Math.abs(q.x - CX) < Math.abs(m.x - CX) ? q : m)).y + 0.01;
+  const bowl = new THREE.Group();
+  bowl.position.set(CX, deckTop + 0.052, -0.795);
+  root.add(bowl);
   {
-    const g = new THREE.Group();
-    g.position.set(px(530), 0.292, -0.775);
-    root.add(g);
-    rbox(0.066, 0.056, 0.05, 0.014, M.plastic(0x4b4b48, 0.7), 0, 0, 0, g);
-    rbox(0.05, 0.03, 0.004, 0.002, M.gloss, 0, 0.004, 0.025, g);
-    rbox(0.012, 0.09, 0.012, 0.004, M.black, 0, 0.06, -0.02, g).rotation.x = -0.5;
+    const shell = M.plastic(0x17181a, 0.5);
+    // housing: a short barrel behind a square face, closed at the back by a shallow dome
+    const barrel = mesh(new THREE.CylinderGeometry(0.031, 0.029, 0.034, 36).rotateX(Math.PI / 2), shell, bowl);
+    barrel.position.z = -0.012;
+    const dome = mesh(new THREE.SphereGeometry(0.029, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), shell, bowl);
+    dome.rotation.x = -Math.PI / 2;
+    dome.scale.y = 0.45;
+    dome.position.z = -0.029;
+    const rect = (q: THREE.Shape | THREE.Path, w: number, h: number, r: number) => {
+      q.moveTo(-w + r, -h);
+      q.lineTo(w - r, -h);
+      q.quadraticCurveTo(w, -h, w, -h + r);
+      q.lineTo(w, h - r);
+      q.quadraticCurveTo(w, h, w - r, h);
+      q.lineTo(-w + r, h);
+      q.quadraticCurveTo(-w, h, -w, h - r);
+      q.lineTo(-w, -h + r);
+      q.quadraticCurveTo(-w, -h, -w + r, -h);
+    };
+    const face = new THREE.Shape(),
+      hole = new THREE.Path();
+    rect(face, 0.034, 0.029, 0.009);
+    rect(hole, 0.0245, 0.0125, 0.003);
+    face.holes.push(hole);
+    const bezel = mesh(
+      new THREE.ExtrudeGeometry(face, {
+        depth: 0.013,
+        bevelEnabled: true,
+        bevelSize: 0.0015,
+        bevelThickness: 0.0015,
+        bevelSegments: 2,
+        curveSegments: 8,
+      }),
+      shell,
+      bowl,
+    );
+    bezel.position.z = 0.004;
+    for (const [x, y] of [
+      [-0.027, 0.022],
+      [0.027, 0.022],
+      [-0.027, -0.022],
+      [0.027, -0.022],
+    ]) {
+      const k = cyl(0.0022, 0.0022, 0.002, M.steel, bowl, 12);
+      k.rotation.x = Math.PI / 2;
+      k.position.set(x, y, 0.0188);
+    }
+    // small cover of the two adjusting screws under the window
+    rbox(0.026, 0.0065, 0.003, 0.0012, M.black, 0, -0.0195, 0.0185, bowl);
+    // bracket: foot screwed to the deck, short neck into the housing
+    rbox(0.05, 0.005, 0.044, 0.002, M.black, 0, -0.05, -0.006, bowl);
+    rbox(0.024, 0.03, 0.02, 0.004, M.black, 0, -0.037, -0.006, bowl);
+    for (const x of [-0.019, 0.019]) cyl(0.0028, 0.0028, 0.002, M.steel, bowl, 12).position.set(x, -0.047, -0.006);
   }
-  const compass = textPlane(0.044, 0.022, () => {});
+  const compass = new THREE.Mesh(
+    new THREE.CylinderGeometry(CR, CR, 0.027, 32, 1, true, -ARC * Math.PI, 2 * ARC * Math.PI),
+    new THREE.MeshStandardMaterial({ roughness: 0.7, envMapIntensity: 0.85 }),
+  );
   {
     const c = document.createElement('canvas');
     c.width = 1440;
@@ -639,14 +700,13 @@ export function buildCabin(M: CabinMaterials) {
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = THREE.RepeatWrapping;
-    t.repeat.set(0.19, 1);
-    const m = compass.material as THREE.MeshStandardMaterial;
+    t.repeat.set(ARC, 1);
+    const m = compass.material;
     m.map = t;
-    m.transparent = false;
     m.emissive.set(0x222018);
-    compass.position.set(px(530), 0.296, -0.7475);
-    root.add(compass);
-    const lub = rbox(0.0009, 0.022, 0.001, 0.0004, M.red, px(530), 0.296, -0.7468);
+    compass.position.z = 0.0125 - CR; // the front of the drum lies just behind the window
+    bowl.add(compass);
+    const lub = rbox(0.0009, 0.0232, 0.001, 0.0004, M.red, 0, 0, 0.0142, bowl);
     lub.castShadow = false;
   }
 

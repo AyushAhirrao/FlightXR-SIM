@@ -72,7 +72,7 @@ export async function buildAircraft() {
     cabin.root.userData.key.rotation.z = f.starting > 0 ? -1.9 : f.running ? -1.35 : 0.3;
     cabin.pedals.forEach((o, i) => (o.position.z = -0.93 + (i % 2 ? -1 : 1) * c.rud * 0.045));
     ((cabin.compass.material as THREE.MeshStandardMaterial).map as THREE.Texture).offset.x =
-      1 - f.tel.hdg / 360 - 0.095;
+      1 - f.tel.hdg / 360 - 0.135; // half of the drawn arc
 
     // exterior
     // trailing edges: flaps down, elevator up for nose up, right aileron up for right roll, rudder towards the turn
