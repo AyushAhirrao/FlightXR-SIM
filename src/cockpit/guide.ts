@@ -268,7 +268,7 @@ const A320: Page[] = [
     rows: [
       ['Gear and flaps', 'DOWN, FULL', '', '', (f) => T(f).gear > 0.98 && f.ctl.flaps === 4],
       ['Speed', 'about 140 kt', '', '', (f) => between(T(f).ias, 126, 148)],
-      ['Nose', '2-4° up', '', '', (f) => between(T(f).pitch, 0, 7)],
+      ['Nose', '1-2° up', '', '', (f) => between(T(f).pitch, 0, 7)],
       ['At 30 ft', 'Raise nose 2-3°', 'Arrow down', 'Wrist back'],
       ['At 20 ft', 'Thrust IDLE', 'S', 'Stick down', (f) => f.ctl.thr < 0.03],
       ['On the ground', 'Reverse', 'S again', 'Down again', (f) => f.ctl.rev > 0.3],
