@@ -7,6 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 ## [0.10.2]
 ### Fixed
 - A320: opening the speed brake could trigger automatic full power and speed the aircraft up; it now slows it down.
+- A320: with autothrust on, levers beyond CL now give the thrust they are set to, and pulling them to idle switches
+  autothrust off. Before, autothrust kept holding the selected speed.
 - A320: less thrust at idle in flight, so it slows down better.
 - A320: automatic power near the stall (A.FLOOR) is now shown on the displays. A message says when the aircraft is too
   slow for its flaps and lowers its nose by itself.
