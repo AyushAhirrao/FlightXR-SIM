@@ -30,7 +30,7 @@ function headset(o: { features?: string[]; broken?: boolean } = {}) {
   const own = new THREE.MeshBasicMaterial(),
     root = new THREE.Group(),
     rig = new THREE.Group(),
-    screens = Array.from({ length: 12 }, (_, i) => {
+    screens = Array.from({ length: 18 }, (_, i) => {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.1), own);
       mesh.position.set(i, 1, -2);
       root.add(mesh);
@@ -95,7 +95,7 @@ describe('sharp screens', () => {
     expect(h.screens.every((x) => x.mesh.material === h.own)).toBe(true);
     const b = headset({ broken: true });
     b.start();
-    b.panes.update(b.root, b.rig);
+    for (let i = 0; i < 4; i++) b.panes.update(b.root, b.rig);
     expect(b.session.renderState.layers).toEqual([b.base]);
     expect(b.screens.every((x) => x.mesh.material === b.own)).toBe(true);
     expect(b.panes.why).toContain('not working');
@@ -105,5 +105,20 @@ describe('sharp screens', () => {
     h.start();
     h.panes.update(h.root, h.rig);
     expect(h.panes.count).toBe(0);
+  });
+});
+
+describe('when the headset takes only a few layers', () => {
+  it('tries again with fewer before giving up', () => {
+    const h = headset(),
+      set = h.session.updateRenderState.bind(h.session);
+    h.session.updateRenderState = (s) => {
+      if (s.layers.length > 10) throw new Error('too many layers');
+      set(s);
+    };
+    h.start();
+    for (let i = 0; i < 20; i++) h.panes.update(h.root, h.rig);
+    expect(h.panes.count).toBe(8);
+    expect(h.panes.why).toBe('');
   });
 });

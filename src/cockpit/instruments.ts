@@ -106,6 +106,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
 
   const panes: Pane[] = [],
     dials: Pane[] = [],
+    small: Pane[] = [],
     /** how bright the dial faces look, for the headset's own layers */
     level = { value: 0.8 };
   const bezelGeo = new THREE.LatheGeometry(
@@ -141,7 +142,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       f.position.z = 0.0008;
       f.receiveShadow = true;
       g.add(f);
-      if (r === R0) pane(dials, f, face, { size: [r * 1.94, r * 1.94], level });
+      pane(r === R0 ? dials : small, f, face, { size: [r * 1.94, r * 1.94], level });
     }
     const gl = new THREE.Mesh(disc, glassMat);
     gl.scale.setScalar(r * 0.95);
@@ -433,6 +434,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
   });
   const card = (p: G, k = 0.97, z = 0.0009) => {
     const m = new THREE.Mesh(disc, faceMat(cardTex));
+    pane(dials, m, cardTex, { size: [p.r * k * 2, p.r * k * 2], level });
     m.scale.setScalar(p.r * k);
     m.position.z = z;
     m.userData.dyn = true;
@@ -865,7 +867,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
   return {
     targets,
     /** speed, height, climb and engine dials, then the map and the radios */
-    panes: () => [...dials.filter((_, i) => i !== 2), ...panes],
+    panes: () => [...dials, ...panes.filter((p) => p.size === undefined).slice(0, 3), ...small, ...panes.slice(3)],
     update(t: Telemetry, s: PanelState, dt: number) {
       for (const u of updaters) u(t, s, dt);
       level.value = mood.night > 0.5 ? Math.min(0.85, 0.5 * glow.dials.value) : 0.8 - 0.25 * mood.night;

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { airportsIn, frame, fromRunway, type Runway, toRunway } from '../sim/places';
 import { buffer, json, LOW_MEMORY, sceneryDir, texture } from './assets';
+import { LEAN } from './lean';
 import { sky } from './mood';
 import { heightAt, heightAt as groundAt } from './terrain';
 
@@ -180,7 +181,7 @@ export async function buildBuildings(
   }
 }
 
-export async function buildTrees(scene: THREE.Scene) {
+export async function buildTrees(scene: THREE.Object3D) {
   const [bin, a, b] = await Promise.all([
     buffer(sceneryDir() + 'trees.bin'),
     texture('textures/tree_a.webp'),
@@ -269,7 +270,7 @@ export async function buildTrees(scene: THREE.Scene) {
 
 /** Runway 07/25: scanned asphalt, FAA precision markings, tyre rubber, lights and PAPI. */
 let asphalt: Promise<THREE.Texture[]>;
-export async function buildRunways(scene: THREE.Scene, list: Runway[], env: THREE.Texture | null = null) {
+export async function buildRunways(scene: THREE.Object3D, list: Runway[], env: THREE.Texture | null = null) {
   const maps = await (asphalt ??= Promise.all([
     texture('textures/asphalt_d.webp', { repeat: true, aniso: 16 }),
     texture('textures/asphalt_n.webp', { repeat: true, srgb: false }),
@@ -314,6 +315,7 @@ function buildRunway(scene: THREE.Object3D, RWY: Runway, [d, n, r]: THREE.Textur
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -4,
   });
+  if (LEAN) surf.defines = { ...surf.defines, LEAN_GLOSS: '' }; // keeps the glare of a low sun
   surf.onBeforeCompile = (s) => {
     // large-scale tone variation hides the texture repeat
     s.fragmentShader = s.fragmentShader.replace(
@@ -646,7 +648,7 @@ function glowTex() {
   ));
 }
 
-export function buildWindsock(scene: THREE.Scene, wind: THREE.Vector3) {
+export function buildWindsock(scene: THREE.Object3D, wind: THREE.Vector3) {
   const main = airportsIn(frame.region)[0], // the region's frame is centred on it
     x = -75,
     z = main.thrZ - 330,
@@ -670,6 +672,7 @@ export function buildWindsock(scene: THREE.Scene, wind: THREE.Vector3) {
     }),
   );
   sock.position.set(x, y + 5.9, z);
+  sock.userData.moves = true;
   scene.add(pole, sock);
   return (t: number) => {
     sock.rotation.set(

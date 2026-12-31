@@ -8,6 +8,9 @@ export const url = (p: string) => BASE + p;
 /** Standalone headsets get half-resolution ground textures to stay inside GPU memory. */
 export const LOW_MEMORY = typeof navigator !== 'undefined' && /OculusBrowser|Quest|Android/i.test(navigator.userAgent);
 
+/** Sharpness of slanted textures; every step costs a headset several samples per pixel. */
+const MAX_ANISO = 4;
+
 /** Size of everything under public/, filled in by vite.config.ts. */
 declare const __ASSET_BYTES__: Record<string, number>;
 const SIZES: Record<string, number> = typeof __ASSET_BYTES__ === 'undefined' ? { shared: 1 } : __ASSET_BYTES__;
@@ -18,29 +21,63 @@ let got = 0;
 let listener: (loaded: number, total: number) => void = () => {};
 export const onProgress = (fn: (loaded: number, total: number) => void) => (listener = fn);
 
-/** Download with byte-level progress. */
+/** Start counting again, for the loading screen of another region. */
+export function restartProgress(fn: typeof listener) {
+  got = 0;
+  listener = fn;
+}
+/** Textures made while this is set belong to one region and are freed with it. */
+export const made: { bag: Set<THREE.Texture> | null } = { bag: null };
+
+const STALL = 20000,
+  TRIES = 3;
+/** Download with byte-level progress. A connection that goes quiet is dropped and tried again. */
 export async function buffer(path: string, count = true): Promise<ArrayBuffer> {
-  const r = await fetch(url(path));
-  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
-  const reader = r.body.getReader(),
-    parts: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value);
-    n += value.length;
-    if (!count) continue;
-    got += value.length;
-    listener(Math.min(got, total()), total());
+  for (let k = 1; ; k++) {
+    const before = got;
+    try {
+      return await once(path, count);
+    } catch (e) {
+      if (count) got = Math.min(got, before);
+      if (k >= TRIES || (e as { final?: boolean }).final) throw e;
+      await new Promise((r) => setTimeout(r, 600 * k));
+    }
   }
-  const out = new Uint8Array(n);
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
+}
+async function once(path: string, count: boolean): Promise<ArrayBuffer> {
+  const stop = new AbortController();
+  let timer = setTimeout(() => stop.abort(), STALL);
+  const alive = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stop.abort(), STALL);
+  };
+  try {
+    const r = await fetch(url(path), { signal: stop.signal });
+    // missing files do not appear by asking again
+    if (!r.ok) throw Object.assign(new Error(`${path}: HTTP ${r.status}`), { final: r.status < 500 });
+    const reader = r.body.getReader(),
+      parts: Uint8Array[] = [];
+    let n = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      alive();
+      parts.push(value);
+      n += value.length;
+      if (!count) continue;
+      got += value.length;
+      listener(Math.min(got, total()), total());
+    }
+    const out = new Uint8Array(n);
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out.buffer;
+  } finally {
+    clearTimeout(timer);
   }
-  return out.buffer;
 }
 export const json = async <T>(path: string): Promise<T> => JSON.parse(new TextDecoder().decode(await buffer(path)));
 
@@ -71,8 +108,9 @@ export async function texture(path: string, o: TexOptions = {}): Promise<THREE.T
   t.flipY = false;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = aniso;
+  t.anisotropy = LOW_MEMORY ? Math.min(aniso, MAX_ANISO) : aniso;
   t.needsUpdate = true;
+  made.bag?.add(t);
   return t;
 }
 
@@ -89,6 +127,7 @@ export async function compressed(path: string, o: { aniso?: number; count?: bool
   const data = await buffer(path, o.count ?? true);
   const t = await new Promise<THREE.Texture>((ok, fail) => ktx.parse(data, ok, fail));
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = o.aniso ?? 8;
+  t.anisotropy = LOW_MEMORY ? Math.min(o.aniso ?? 8, MAX_ANISO) : (o.aniso ?? 8);
+  made.bag?.add(t);
   return t;
 }

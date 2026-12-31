@@ -21,8 +21,9 @@ interface Slot extends Pane {
   shown: boolean;
   at: THREE.Matrix4;
 }
-/** The headset allows a limited number of layers, and each one costs a little. */
-export const MAX_PANES = 9;
+/** The headset allows about sixteen layers; one is the 3D picture. */
+export const MAX_PANES = 15;
+const FEWER = 8;
 
 const inv = new THREE.Matrix4(),
   m4 = new THREE.Matrix4(),
@@ -35,6 +36,7 @@ export class Panes {
   private wanted: Pane[] = [];
   private binding: XRWebGLBinding | null = null;
   private session: XRSession | null = null;
+  private limit = MAX_PANES;
   private holes = new Map<{ value: number }, THREE.ShaderMaterial>();
   /** why it is not in use, for the settings page */
   why = 'off';
@@ -100,7 +102,7 @@ export class Panes {
     this.wanted = list;
     if (!this.binding) return;
     const room = (this.session as XRSession & { maxRenderLayers?: number }).maxRenderLayers ?? 16,
-      keep = list.slice(0, Math.min(MAX_PANES, room - 1)),
+      keep = list.slice(0, Math.min(this.limit, room - 1)),
       old = this.slots;
     this.guard(() => {
       this.slots = keep.map((n) => old.find((x) => x.mesh === n.mesh) ?? this.make(n));
@@ -155,6 +157,13 @@ export class Panes {
       work();
     } catch (e) {
       console.warn('sharp screens', e);
+      if (this.limit > FEWER && this.session) {
+        // perhaps only too many at once
+        const s = this.session;
+        this.limit = FEWER;
+        this.stop();
+        return this.start(s, true);
+      }
       this.stop();
       this.why = 'not working on this headset';
     }

@@ -4,6 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.14.0]
+### Added
+- Mumbai and California can be exchanged during a flight and from the start page without reloading the page or leaving VR,
+  with progress shown. Downloads that stall are tried again; if a region cannot be loaded, the flight returns to the last one.
+- Everything around the airport is loaded before the start, so the first seconds are smooth.
+- Sharp screens for all displays of the A320, both sides, and for the Cessna's dials.
+
+### Changed
+- Lighter drawing in headsets: shorter lighting formulas, no work for lamps that are off, no repeated work for scenery that
+  does not move. Leaves room for a sharper, steadier picture.
+- Printed labels in all cockpits are taller and bolder.
+
+### Fixed
+- Aircraft placed on a runway in another direction, such as Los Angeles, started with speed left over from the wind,
+  braked hard and tipped onto the tail, again after every restart.
+- The flight went on while the start page was open.
+
 ## [0.13.0]
 ### Added
 - Sharp screens: the tablet and the main cockpit displays are handed to the headset and shown at its full sharpness, like its

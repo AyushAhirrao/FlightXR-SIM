@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { FLAPS, MIXTURE, PANEL_Z, px, PX, py, SUB_Z, THROTTLE, TRIM, YOKE } from './layout';
+import { crisp } from './crisp';
 import { boxUV, detail, type CabinMaterials } from './materials';
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z);
@@ -169,19 +170,22 @@ export function buildCabin(M: CabinMaterials) {
     atlasTex = new THREE.CanvasTexture(atlas);
   atlasTex.colorSpace = THREE.SRGBColorSpace;
   atlasTex.anisotropy = 8;
-  const atlasMat = new THREE.MeshStandardMaterial({
-    map: atlasTex,
-    transparent: true,
-    roughness: 0.7,
-    envMapIntensity: 0.85,
-    depthWrite: false,
-  });
+  const atlasMat = crisp(
+    new THREE.MeshStandardMaterial({
+      map: atlasTex,
+      transparent: true,
+      roughness: 0.7,
+      envMapIntensity: 0.85,
+      depthWrite: false,
+    }),
+    'print',
+  );
   let ax = 2,
     ay = 2,
     rowH = 0;
   const label = (s: string, x: number, y: number, z: number, size = 0.0052, p: THREE.Object3D = root, w = 0.09) => {
     const lines = s.split('\n'),
-      h = size * 1.35 * lines.length,
+      h = size * 1.42 * lines.length,
       W = Math.ceil(w * 3000),
       H = Math.ceil(h * 3000);
     if (ax + W > 1022) {
@@ -190,10 +194,10 @@ export function buildCabin(M: CabinMaterials) {
       rowH = 0;
     }
     ag.fillStyle = '#e8e8e4';
-    ag.font = `600 ${size * 2850}px Arial, sans-serif`;
+    ag.font = `700 ${size * 3350}px "Arial Narrow", Arial, sans-serif`;
     ag.textAlign = 'center';
     ag.textBaseline = 'middle';
-    lines.forEach((l, i) => ag.fillText(l, ax + W / 2, ay + (H * (i + 0.5)) / lines.length));
+    lines.forEach((l, i) => ag.fillText(l, ax + W / 2, ay + (H * (i + 0.5)) / lines.length, W - 2));
     const g = new THREE.PlaneGeometry(w, h),
       uv = g.attributes.uv;
     for (let i = 0; i < 4; i++) uv.setXY(i, (ax + uv.getX(i) * W) / 1024, 1 - (ay + (1 - uv.getY(i)) * H) / 1024);

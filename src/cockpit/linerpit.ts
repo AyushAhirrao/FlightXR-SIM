@@ -625,6 +625,11 @@ export function buildLinerpit(M: CabinMaterials) {
       36,
     );
   }
+  const round = (m: THREE.MeshBasicMaterial) =>
+    pane(panes, mesh(new THREE.CircleGeometry(0.029, 32), m, panel), m.map, {
+      size: [0.058, 0.058],
+      side: 0,
+    } as Partial<Pane>);
   const clockM = surface(256, 256, 2, (g, t, s) => {
     blank(g, 256, 256);
     if (!L(s).sys.dc) return;
@@ -635,7 +640,7 @@ export function buildLinerpit(M: CabinMaterials) {
     text(g, `${(s.flight.fuel / 1000).toFixed(1)} t`, 128, 200, 34, WHITE, 'center');
     void t;
   });
-  mesh(new THREE.CircleGeometry(0.029, 32), clockM, panel).position.set(-0.178, -0.035, 0.0165);
+  round(clockM).position.set(-0.178, -0.035, 0.0165);
   const brk = surface(256, 256, 4, (g, t, s) => {
     blank(g, 256, 256);
     const f = L(s);
@@ -653,7 +658,7 @@ export function buildLinerpit(M: CabinMaterials) {
     }
     void t;
   });
-  mesh(new THREE.CircleGeometry(0.029, 32), brk, panel).position.set(-0.178, -0.125, 0.0165);
+  round(brk).position.set(-0.178, -0.125, 0.0165);
 
   // right of the centre displays: gear lights, autobrake, gear lever
   const gearM = surface(256, 256, 4, (g, t, s) => {
@@ -1165,11 +1170,11 @@ export function buildLinerpit(M: CabinMaterials) {
     gear,
     masters,
     park,
-    /** displays in front of the pilot's seat */
+    /** displays, for the headset's own layers */
     panes: () => {
-      const mine = panes.filter((x) => !x.side || x.side === LINER.side);
-      // the two main displays first
-      return [...mine.filter((x) => x.side), ...mine.filter((x) => !x.side)];
+      // the pilot's own displays first, then the shared ones, then the other pilot's
+      const rank = (x: { side: number }) => (x.side === LINER.side ? 0 : x.side ? 2 : 1);
+      return [...panes].sort((a, b) => rank(a) - rank(b));
     },
     update(t: Telemetry, s: PanelState, dt: number) {
       const f = L(s);
