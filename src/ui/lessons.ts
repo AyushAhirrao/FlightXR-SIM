@@ -43,6 +43,31 @@ export const LESSONS: Lesson[] = [
     ],
   },
   {
+    id: 'switches',
+    title: 'Switches and knobs',
+    aim: 'Press, turn and pick things in the cockpit.',
+    figure: 'cockpit',
+    blocks: [
+      { h: 'Press a switch', p: 'Touch it with your fingertip. A ring shows what you are on, and you feel a click.' },
+      {
+        h: 'Turn a knob',
+        p: 'Put your finger on it, hold the trigger or grip, and twist your hand. Turn right for more.',
+      },
+      {
+        h: 'Without reaching',
+        p: 'Flick the right thumbstick to move the ring. Press the stick to work the switch. On a knob: press, turn with the stick, press again.',
+      },
+      {
+        h: 'A320 autopilot knobs',
+        p: '',
+        t: [
+          ['Turn', 'You choose the speed, heading or altitude'],
+          ['Press', 'Back to the flight plan'],
+        ],
+      },
+    ],
+  },
+  {
     id: 'attitude',
     title: 'The artificial horizon',
     aim: 'Keep the aircraft level without looking outside.',

@@ -1,10 +1,13 @@
 // A flat panel floating in the cockpit. Works by fingertip, by pointing with the trigger, or with the mouse.
 import * as THREE from 'three';
+import { crisp, crispTexture } from './crisp';
 
-type Side = 'left' | 'right' | 'mouse';
+type Side = 'left' | 'right' | 'mouse' | 'stick';
 /** What a pointer did this frame. */
 export interface Touch {
   over: boolean;
+  /** how far the fingertip is behind the glass, m */
+  deep?: number;
   /** entered a new button */
   tick: boolean;
   pressed: string | null;
@@ -15,8 +18,8 @@ export abstract class Panel {
   readonly root = new THREE.Group();
   protected g: CanvasRenderingContext2D;
   protected tex: THREE.CanvasTexture;
-  protected hover: Record<Side, number> = { left: -1, right: -1, mouse: -1 };
-  private armed: Record<Side, boolean> = { left: false, right: false, mouse: false };
+  protected hover: Record<Side, number> = { left: -1, right: -1, mouse: -1, stick: -1 };
+  private armed: Record<Side, boolean> = { left: false, right: false, mouse: false, stick: false };
   protected flash = -1;
   protected flashT = 0;
   protected acc = 1;
@@ -41,10 +44,13 @@ export abstract class Panel {
     this.g = c.getContext('2d');
     this.tex = new THREE.CanvasTexture(c);
     this.tex.colorSpace = THREE.SRGBColorSpace;
-    this.tex.anisotropy = 8;
+    crispTexture(this.tex);
     const face = new THREE.Mesh(
       new THREE.PlaneGeometry(PW, this.PH),
-      new THREE.MeshBasicMaterial({ map: this.tex, transparent: !solid, toneMapped: false, fog: false }),
+      crisp(
+        new THREE.MeshBasicMaterial({ map: this.tex, transparent: !solid, toneMapped: false, fog: false }),
+        'screen',
+      ),
     );
     if (!solid) face.renderOrder = 20;
     this.dot = new THREE.Mesh(
@@ -60,6 +66,46 @@ export abstract class Panel {
   /** button index at canvas pixel u, v, or -1 */
   protected abstract hit(u: number, v: number): number;
   protected abstract idOf(i: number): string;
+  /** all buttons, canvas pixels */
+  protected abstract rects(): { x: number; y: number; w: number; h: number }[];
+
+  /** Move the highlight one button right (dx) or down (dy). False when there is nothing that way. */
+  nudge(dx: number, dy: number) {
+    const r = this.rects(),
+      a = r[this.hover.stick];
+    if (!a) {
+      // start with the first button right of the page list
+      const i = r.findIndex((b) => b.x > this.W * 0.14 && b.y > this.H * 0.1);
+      return this.setHover('stick', Math.max(0, i));
+    }
+    let best = -1,
+      bd = Infinity;
+    r.forEach((b, i) => {
+      if (b === a) return;
+      const x = b.x + b.w / 2 - a.x - a.w / 2,
+        y = b.y + b.h / 2 - a.y - a.h / 2,
+        go = x * dx + y * dy,
+        // buttons that overlap in the other direction count as straight ahead
+        off = dx
+          ? Math.max(0, b.y - a.y - a.h, a.y - b.y - b.h) + Math.abs(y) * 0.15
+          : Math.max(0, b.x - a.x - a.w, a.x - b.x - b.w) + Math.abs(x) * 0.15;
+      if (go < 8) return;
+      const d = go + off * 3;
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    });
+    return best >= 0 && this.setHover('stick', best);
+  }
+  /** Press the highlighted button. */
+  pressNudged() {
+    const i = this.hover.stick;
+    return i >= 0 && this.rects()[i] ? this.press(i) : null;
+  }
+  clearNudge() {
+    this.setHover('stick', -1);
+  }
 
   /** Put the panel at an offset from the eye, in the aircraft frame, facing the pilot. */
   protected put(parent: THREE.Object3D, eye: THREE.Vector3, dx: number, dy: number, dz: number) {
@@ -80,7 +126,7 @@ export abstract class Panel {
   toggle(on = !this.open) {
     this.root.visible = on;
     this.acc = 1;
-    for (const s of ['left', 'right', 'mouse'] as Side[]) {
+    for (const s of ['left', 'right', 'mouse', 'stick'] as Side[]) {
       this.hover[s] = -1;
       this.armed[s] = false;
     }
@@ -111,17 +157,18 @@ export abstract class Panel {
     const r: Touch = { over: false, tick: false, pressed: null };
     if (!this.open) return r;
     const p = this.a.copy(tip).applyMatrix4(this.inv),
-      near = Math.abs(p.x) < this.PW / 2 + 0.02 && Math.abs(p.y) < this.PH / 2 + 0.02 && p.z < 0.09 && p.z > -0.12;
+      near = Math.abs(p.x) < this.PW / 2 + 0.015 && Math.abs(p.y) < this.PH / 2 + 0.015 && p.z < 0.08 && p.z > -0.09;
     if (!near) {
       this.armed[side] = false;
       return r;
     }
     r.over = true;
+    r.deep = Math.max(0, -p.z);
     const i = this.buttonAt(p.x, p.y);
     r.tick = this.setHover(side, i);
     // must arrive from the front, and pull back before the next press
-    if (p.z > 0.014) this.armed[side] = true;
-    else if (p.z < 0.003 && this.armed[side]) {
+    if (p.z > 0.011) this.armed[side] = true;
+    else if (p.z < 0.002 && this.armed[side]) {
       this.armed[side] = false;
       if (i >= 0) r.pressed = this.press(i);
     }

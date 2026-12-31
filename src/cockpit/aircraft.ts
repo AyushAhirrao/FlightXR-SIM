@@ -1,5 +1,6 @@
 // The aircraft as seen by the rest of the app: airframe + cabin + hands, posed every frame from the flight state.
 import * as THREE from 'three';
+import { mood } from '../world/mood';
 import type { Flight } from '../sim/flight';
 import { buildAirframe } from './airframe';
 import { buildCabin } from './cabin';
@@ -13,8 +14,14 @@ export interface Pose {
   yokePitch: number;
   flapLever: number;
   lights: boolean;
+  ext?: { nav: boolean; beacon: boolean; strobe: boolean; taxi: boolean };
   /** 0 = up, 1 = down */
   gearLever: number;
+  /** drawn position of stick or yoke, if the autopilot moves it */
+  showRoll?: number;
+  showPitch?: number;
+  /** the copilot is the one flying */
+  mateFlies?: boolean;
 }
 
 export async function buildAircraft() {
@@ -54,8 +61,8 @@ export async function buildAircraft() {
   function animate(f: Flight, p: Pose, t: number, dt: number) {
     const c = f.ctl;
     for (const y of cabin.yokes) {
-      y.slide.position.z = YOKE.z0 + p.yokePitch * YOKE.travel;
-      y.wheel.rotation.z = -p.yokeRoll * YOKE.rollMax;
+      y.slide.position.z = YOKE.z0 + (p.showPitch ?? p.yokePitch) * YOKE.travel;
+      y.wheel.rotation.z = -(p.showRoll ?? p.yokeRoll) * YOKE.rollMax;
       const z1 = y.slide.position.z - 0.02,
         z0 = YOKE.columnZ;
       y.shaft.scale.z = z1 - z0;
@@ -68,7 +75,15 @@ export async function buildAircraft() {
     cabin.trim.rotation.x = c.trim * 5;
     cabin.trimInd.position.y = TRIM.y - c.trim * 0.04;
     cabin.park.position.z = SUB_Z + (c.park ? 0.035 : 0);
-    cabin.rockers.LAND.rotation.x = p.lights ? -0.22 : 0.22;
+    const x = p.ext ?? { nav: true, beacon: true, strobe: true, taxi: false };
+    for (const [n, v] of [
+      ['LAND', p.lights],
+      ['TAXI', x.taxi],
+      ['NAV', x.nav],
+      ['STROBE', x.strobe],
+      ['BCN', x.beacon],
+    ] as const)
+      cabin.rockers[n].rotation.x = v ? -0.22 : 0.22;
     cabin.root.userData.key.rotation.z = f.starting > 0 ? -1.9 : f.running ? -1.35 : 0.3;
     cabin.pedals.forEach((o, i) => (o.position.z = -0.93 + (i % 2 ? -1 : 1) * c.rud * 0.045));
     ((cabin.compass.material as THREE.MeshStandardMaterial).map as THREE.Texture).offset.x =
@@ -90,10 +105,11 @@ export async function buildAircraft() {
     u.o.value = fast * 0.16;
     u.a.value = -t * 5.1;
     const on = (a: number, w: number) => (t + a) % 1.25 < w;
-    parts.strobes.forEach((s) => (s.visible = on(0, 0.05) || on(0.12, 0.05)));
-    parts.beacon.visible = t % 1.4 < 0.18;
-    parts.landing.intensity = p.lights ? 9000 : 0;
-    parts.landingGlow.visible = p.lights;
+    parts.strobes.forEach((s) => (s.visible = x.strobe && (on(0, 0.05) || on(0.12, 0.05))));
+    parts.beacon.visible = x.beacon && t % 1.4 < 0.18;
+    parts.navs.forEach((s) => (s.visible = x.nav));
+    parts.landing.intensity = (p.lights ? 9000 : x.taxi ? 3000 : 0) * (1 - 0.65 * mood.night);
+    parts.landingGlow.visible = p.lights || x.taxi;
   }
   return { root, rig, ext, cabin, hands, parts, materials: M, animate };
 }

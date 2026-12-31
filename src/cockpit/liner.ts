@@ -60,8 +60,12 @@ export function buildLiner(shared: CabinMaterials, hands: Aircraft['hands']) {
       s = f.sys;
     // cockpit
     cabin.sticks.forEach((g, i) => {
-      const mine = (i ? 1 : -1) === LINER.side ? 1 : 0;
-      g.rotation.set(p.yokePitch * JET.stickTilt * mine, 0, -p.yokeRoll * JET.stickTilt * mine);
+      const mine = ((i ? 1 : -1) === LINER.side) !== !!p.mateFlies ? 1 : 0;
+      g.rotation.set(
+        (p.showPitch ?? p.yokePitch) * JET.stickTilt * mine,
+        0,
+        -(p.showRoll ?? p.yokeRoll) * JET.stickTilt * mine,
+      );
     });
     cabin.levers.rotation.x = -thrustAngle(c.thr, c.rev);
     cabin.flaps.position.copy(deckFlapsGrip(p.flapLever, v)).sub(DECK);

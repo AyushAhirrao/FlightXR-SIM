@@ -140,5 +140,10 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
     }
     frame++;
   };
-  return { fit, update };
+  const light = (c: [number, number, number], power: number) => {
+    cabin.light.color.setRGB(...c);
+    cabin.light.intensity = power;
+    frame = 0;
+  };
+  return { fit, update, light };
 }

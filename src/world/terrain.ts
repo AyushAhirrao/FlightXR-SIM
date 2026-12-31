@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { frame } from '../sim/places';
 import { buffer, compressed, json, sceneryDir, texture } from './assets';
+import { sky } from './mood';
 import { decodeHeights, OuterTerrain, type TileIndex } from './outer';
 
 type LevelName = 'near' | 'mid' | 'far';
@@ -172,6 +173,54 @@ export interface TileUniforms {
   uFade: { value: number };
 }
 /**
+ * Street and house lights where the night photograph from space is bright. They sit on a street grid whose spacing
+ * follows the size of a pixel on the ground, so they stay points from any height and never shimmer.
+ */
+const CITY = /* glsl */ `
+  uniform float uNight; uniform sampler2D uCity; uniform vec4 uCityRect;
+  float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  vec3 lampGrid(vec2 w, float s, mat2 toPixels, float size, float m) {
+    vec2 p = w / s, c = floor(p); float h = h21(c);
+    if (h > m) return vec3(0.0);
+    vec2 u = p - c - 0.5 - (vec2(h21(c + 17.0), h21(c + 41.0)) - 0.5) * vec2(0.62, 0.16);
+    // round on the screen, whatever the slant of the ground
+    float r = length(toPixels * (u * s)) / size;
+    float k = h21(c + 5.0);
+    vec3 col = k < 0.55 ? vec3(1.0, 0.56, 0.2) : k < 0.92 ? vec3(1.0, 0.86, 0.66) : vec3(0.72, 0.86, 1.0);
+    return col * exp(-r * r) * (0.25 + 1.5 * pow(h21(c + 71.0), 2.0));
+  }
+  vec3 cityLights(vec2 w) {
+    vec2 q = (w - uCityRect.xy) / uCityRect.zw;
+    vec2 dx = dFdx(w), dy = dFdy(w);
+    if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return vec3(0.0);
+    float m = textureLod(uCity, q, 0.0).r; m = m * m * 0.9;
+    if (m < 0.003) return vec3(0.0);
+    float a = length(dx), b = length(dy), big = max(a, b), px = sqrt(a * b);
+    float l = max(0.0, log2(max(px * 15.0, big * 5.0) / 34.0)), k = floor(l);
+    const mat2 T = mat2(0.978, -0.208, 0.208, 0.978); // the streets are not in line with the runway
+    vec2 p = T * w;
+    mat2 J = T * mat2(dx, dy); float det = J[0][0] * J[1][1] - J[1][0] * J[0][1];
+    if (abs(det) < 1e-9) return vec3(0.0);
+    mat2 toPixels = mat2(J[1][1], -J[0][1], -J[1][0], J[0][0]) / det;
+    float size = clamp(1.0 / px, 1.05, 7.0);
+    float s = 34.0 * exp2(k);
+    // parks, blocks and centres: some quarters are brighter than others
+    vec4 n1 = texture2D(uNoise, w / 9000.0), n2 = texture2D(uNoise, w.yx / 37000.0 + 0.4);
+    float town = clamp(0.35 + 1.5 * (n1.b - 0.5) + 1.7 * (n2.b - 0.42), 0.06, 1.5), q1 = min(1.0, m * (0.35 + 0.65 * town));
+    vec3 c = (lampGrid(p, s, toPixels, size, q1) * (1.0 - (l - k)) + lampGrid(p, s * 2.0, toPixels, size, q1) * (l - k)) * (0.35 + 0.9 * town);
+    // main roads every half mile, lamp beside lamp: a line of light from the air
+    vec2 g = p / 804.0, id = floor(g), e = abs(fract(g) - 0.5) * 804.0;
+    vec2 wide = vec2(max(9.0, 1.1 * length(vec2(J[0][0], J[1][0]))), max(9.0, 1.1 * length(vec2(J[0][1], J[1][1]))));
+    vec2 on = exp(-e * e / (wide * wide)) * min(vec2(1.0), 11.0 / wide + 0.05);
+    on *= vec2(step(0.3, h21(vec2(id.x, floor(g.y / 5.0)))), step(0.3, h21(vec2(floor(g.x / 5.0), id.y + 91.0))));
+    vec3 road = vec3(1.0, 0.58, 0.24) * max(on.x, on.y) * m * (0.25 + 0.5 * town);
+    // close by, the single lamps
+    vec2 pole = abs(fract(p.yx / 42.0) - 0.5) * 42.0;
+    road *= mix(3.2 * exp(-pow((on.x > on.y ? pole.x : pole.y) / 5.0, 2.0)), 1.0, smoothstep(2.0, 9.0, big));
+    return c * 2.3 + road * 0.62 + vec3(1.0, 0.6, 0.3) * m * town * 0.022;
+  }
+`;
+/**
  * `detail` adds close-up grain. With `tile`, a sharper photo of one square fades in over the base map, and texture
  * coordinates come from the position instead of a vertex attribute.
  */
@@ -194,6 +243,9 @@ export function terrainMaterial(
         uWater: { value: water?.map },
         uSpan: { value: new THREE.Vector3(water?.span ?? 1, water?.x ?? 0, water?.z ?? 0) },
         uTexel: { value: texel },
+        uNight: sky.night,
+        uCity: sky.city,
+        uCityRect: sky.cityRect,
       },
       tile ?? {},
     );
@@ -213,7 +265,8 @@ export function terrainMaterial(
       `#include <common>
       varying vec3 vW; uniform float uTime; uniform vec2 uTexel; uniform vec3 uOrigin; uniform sampler2D uRipple, uGrass, uNoise;
       ${water ? 'uniform sampler2D uWater; uniform vec3 uSpan;' : ''} float wet = 0.0;
-      ${tile ? 'uniform sampler2D uTile; uniform vec3 uRect; uniform float uFade;' : ''}`,
+      ${tile ? 'uniform sampler2D uTile; uniform vec3 uRect; uniform float uFade;' : ''}
+      ${CITY}`,
     );
     f = f.replace(
       '#include <map_fragment>',
@@ -267,6 +320,10 @@ export function terrainMaterial(
         vec3 wn = normalize(vec3(a.x * 0.55, 1.0, a.y * 0.55));
         normal = normalize(mix(normal, (viewMatrix * vec4(wn, 0.0)).xyz, wet));
       }`,
+    );
+    f = f.replace(
+      '#include <emissivemap_fragment>',
+      'if (uNight > 0.3) totalEmissiveRadiance += cityLights(vW.xz) * smoothstep(0.3, 1.0, uNight) * (1.0 - wet);',
     );
     s.fragmentShader = f;
   };

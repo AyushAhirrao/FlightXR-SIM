@@ -427,3 +427,31 @@ describe('A320 systems', () => {
   });
 });
 void KT;
+
+describe('autopilot knobs', () => {
+  const plan = () => {
+    const f = new Airliner(
+      () => 0,
+      () => false,
+    );
+    f.reset('final');
+    f.route = { guide: { altFt: 3000, spd: 180, vs: 0 }, bankFor: () => 0 };
+    f.ctl.flaps = 1;
+    f.navOn(true);
+    f.step(0.02);
+    return f;
+  };
+  it('a turned knob takes over from the flight plan, a pushed one gives back', () => {
+    const f = plan();
+    f.turnKnob('spd', 5);
+    const v = f.ap.spd;
+    for (let i = 0; i < 50; i++) f.step(0.02);
+    expect(f.ap.spd).toBe(v);
+    f.turnKnob('hdg', 3);
+    expect(f.ap.lat).toBe('HDG');
+    f.turnKnob('alt', 30);
+    expect(f.ap.ver).toBe('VS');
+    expect(f.pushKnob('spd') && f.pushKnob('hdg') && f.pushKnob('alt')).toBe(true);
+    expect([f.ap.own, f.ap.lat, f.ap.ver]).toEqual([false, 'NAV', 'PATH']);
+  });
+});

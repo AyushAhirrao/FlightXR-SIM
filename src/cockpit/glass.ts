@@ -2,11 +2,12 @@
 // What it adds is live: the real sky and clouds, which slide across as the aircraft turns and banks, the sun's glint, and
 // a soft glow of the sunlit cockpit. Two small cube maps are taken while loading; nothing extra is drawn in flight.
 import * as THREE from 'three';
-import { SUN_DIR } from '../world/world';
+import { mood, sky as air, SUN_DIR } from '../world/mood';
 import { LOW_MEMORY } from '../world/assets';
 
 let marks: THREE.Texture;
-const sky: { value: THREE.Texture } = { value: null }; // shared by all glass, world axes
+const sky: { value: THREE.Texture } = { value: null }, // shared by all glass, world axes
+  floor = { value: new THREE.Color(0.2, 0.19, 0.15) };
 /** Tileable dust and a few hairline scratches; about 1 mm per pixel. */
 function wear() {
   if (marks) return marks;
@@ -89,6 +90,8 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
       centre: { value: centre },
       radius: { value: radius },
       sun: { value: SUN_DIR },
+      glint: air.glint,
+      ground: floor,
       marks: { value: wear() },
     },
     vertexShader: /* glsl */ `
@@ -102,7 +105,7 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
       varying vec3 vB, vN, vEye;
       uniform mat4 modelMatrix;
       uniform samplerCube room, sky; uniform sampler2D marks;
-      uniform mat3 taken; uniform vec3 centre, sun; uniform float radius;
+      uniform mat3 taken; uniform vec3 centre, sun, ground; uniform float radius, glint;
       ${shape?.[0] ?? ''}
       void main() {
         ${shape?.[1] ?? ''}
@@ -115,11 +118,11 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
         mat3 M = mat3(modelMatrix);
         vec3 R = reflect(V, N), W = M * R;
         // the sky as it is in that direction now
-        vec3 light = mix(vec3(0.2, 0.19, 0.15), textureCube(sky, W, 1.0).rgb, smoothstep(-0.06, 0.04, W.y));
+        vec3 light = mix(ground, textureCube(sky, W, 1.0).rgb, smoothstep(-0.06, 0.04, W.y));
         // plain blue would only be haze: keep it low and let the clouds stand out
         light *= mix(0.45, 3.2, smoothstep(0.22, 0.8, dot(light, vec3(0.3, 0.5, 0.2))));
         float s = max(dot(W, sun), 0.0);
-        light += vec3(1.0, 0.94, 0.82) * (9.0 * pow(s, 700.0) + 1.6 * pow(s, 50.0) + 0.5 * pow(s, 9.0));
+        light += glint * vec3(1.0, 0.94, 0.82) * (9.0 * pow(s, 700.0) + 1.6 * pow(s, 50.0) + 0.5 * pow(s, 9.0));
         if (inside) {
           // follow the ray to a sphere around the pilot, so the image keeps its place when the head moves
           float b = dot(q, R), k = sqrt(max(b * b - dot(q, q) + radius * radius, 0.0));
@@ -137,7 +140,7 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
         float d = texture2D(marks, vec2(vB.x - vB.z * 0.35, vB.y + vB.z * 0.9) * 2.0).r;
         if (inside) {
           float to = max(dot(M * V, sun), 0.0);
-          col += vec3(1.0, 0.96, 0.88) * (d * 0.4 * pow(to, 7.0) + 0.1 * pow(to, 10.0));
+          col += glint * vec3(1.0, 0.96, 0.88) * (d * 0.4 * pow(to, 7.0) + 0.1 * pow(to, 10.0));
         }
         gl_FragColor = vec4(min(col, 1.0), 1.0);
       }`,
@@ -151,7 +154,14 @@ export function captureRoom(
   scene: THREE.Scene,
   root: THREE.Object3D,
   hide: THREE.Object3D[],
+  /** the hour has changed: photograph the sky again too */
+  fresh = false,
 ) {
+  if (fresh && sky.value) {
+    sky.value.dispose();
+    sky.value = null;
+    floor.value.setRGB(...mood.ground).multiplyScalar(0.85);
+  }
   const mats: THREE.ShaderMaterial[] = [];
   root.traverse((o) => {
     const m = (o as THREE.Mesh).material as THREE.ShaderMaterial;

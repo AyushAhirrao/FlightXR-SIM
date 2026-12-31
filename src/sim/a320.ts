@@ -102,6 +102,8 @@ export class Airliner extends Flight {
     alt: number;
     spd: number;
     vs: number;
+    /** speed set by the pilot, not by the flight plan */
+    own: boolean;
   };
   declare private mach: number;
   declare private cmd: number;
@@ -170,6 +172,7 @@ export class Airliner extends Flight {
       alt: 3000,
       spd: 160,
       vs: 0,
+      own: false,
     };
     this.running = true;
     if (mode === 'final') {
@@ -260,6 +263,42 @@ export class Airliner extends Flight {
     a.on = true;
     a.lat = 'NAV';
     a.ver = 'PATH';
+    a.own = false;
+    return true;
+  }
+  /** Turning a knob is an order: it takes that value over from the flight plan. `by` in steps of the knob. */
+  turnKnob(k: 'spd' | 'hdg' | 'alt' | 'vs', by: number) {
+    const a = this.ap;
+    if (k === 'spd') {
+      a.own = true;
+      a.spd = clamp(a.spd + by, 100, 350);
+    } else if (k === 'hdg') {
+      a.hdg = (((Math.round(a.hdg) + by) % 360) + 360) % 360;
+      if (a.lat !== 'ROLLOUT') a.lat = 'HDG';
+    } else if (k === 'alt') {
+      a.alt = clamp((Math.round(a.alt / 100) + by) * 100, 100, 39000);
+      if (a.on && (a.ver === 'ALT' || a.ver === 'PATH') && Math.abs(a.alt - this.tel.altFt) > 250) {
+        a.ver = 'VS';
+        a.vs = a.alt > this.tel.altFt ? 1800 : -1200;
+      } else if (a.on && a.ver === 'VS' && a.vs > 0 !== a.alt > this.tel.altFt)
+        a.vs = a.alt > this.tel.altFt ? 1800 : -1200;
+    } else {
+      a.vs = clamp((a.ver === 'VS' ? a.vs : Math.round(this.tel.vsFpm / 100) * 100) + by * 100, -5000, 5000);
+      a.ver = 'VS';
+    }
+  }
+  /** Pushing a knob hands its value back to the flight plan. False when there is no plan to follow. */
+  pushKnob(k: 'spd' | 'hdg' | 'alt' | 'vs') {
+    const a = this.ap;
+    if (k === 'vs') {
+      a.ver = 'ALT';
+      a.alt = Math.round(this.tel.altFt / 100) * 100;
+      return true;
+    }
+    if (!this.route) return false;
+    if (k === 'spd') a.own = false;
+    else if (a.on && k === 'hdg') a.lat = 'NAV';
+    else if (a.on) a.ver = 'PATH';
     return true;
   }
   toggleAthr() {
@@ -312,14 +351,14 @@ export class Airliner extends Flight {
         const err = this.pos.y - UNDER.restH - RWY.elev - Math.max(0, along - RWY.tdzZ) * Math.tan(RWY.gsAngle * D);
         vsCmd = -this.vel.clone().setY(0).length() * Math.tan(RWY.gsAngle * D) - clamp(err * 0.18, -3, 3);
         if (t.agl < 15) a.ver = 'FLARE';
-        if (this.route && t.agl > 15) a.spd = Math.round(this.managedSpeed(this.route.guide.spd));
+        if (this.route && !a.own && t.agl > 15) a.spd = Math.round(this.managedSpeed(this.route.guide.spd));
       } else if (a.ver === 'PATH' && this.route) {
         // planned altitude; climbs are limited by the speed they cost
         const g = this.route.guide,
           up = clamp(2300 + (t.ias - a.spd) * 55, 500, 3800);
         vsCmd = clamp(g.vs + (g.altFt - t.altFt) * 5, -2600, up) / 196.85;
         a.alt = Math.round(g.altFt / 100) * 100;
-        a.spd = Math.round(this.managedSpeed(g.spd));
+        if (!a.own) a.spd = Math.round(this.managedSpeed(g.spd));
       } else if (a.ver === 'FLARE') vsCmd = -Math.max(0.55, t.agl * 0.16);
       else {
         const err = (a.alt - t.altFt) / FT;

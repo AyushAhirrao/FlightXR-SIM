@@ -12,6 +12,7 @@
 | Texture transcoder | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | Apache 2.0 |
 | Hand models | [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) | MIT |
 | Copilots | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) avatars Pilot_Female_01 and Pilot_Male_01, reduced; © 2020 Microsoft | MIT, see `public/crew/LICENSE` |
+| City lights | [NASA Black Marble](https://earthobservatory.nasa.gov/features/NightLights) (VIIRS), via NASA GIBS | Public domain |
 | Radio beacons | [OurAirports](https://ourairports.com/data/) | Public domain |
 | Aerodynamic tables | [JSBSim](https://github.com/JSBSim-Team/jsbsim) `c172p`, `prop_75in2f` | LGPL 2.1 |
 | Performance targets | Cessna 172S Information Manual; USAF F-22 fact sheet; published A320 dimensions, weights and limits | figures only |

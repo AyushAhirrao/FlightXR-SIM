@@ -3,6 +3,7 @@ import { AIRPORTS, type AirportId, airportsIn, frame } from '../sim/places';
 import { type CraftId, makePlan, NM, PERF, type Plan } from '../sim/route';
 import type { CrewMode } from '../sim/copilot';
 import { url } from '../world/assets';
+import type { Cover, TimeOfDay } from '../world/mood';
 import { Chart, type ChartView } from './chart';
 import { drawFigure, type Lesson, LESSONS } from './lessons';
 
@@ -15,6 +16,8 @@ export interface Setup {
   crew: CrewMode;
   look: 'f' | 'm' | 'none';
   weather: Weather;
+  time: TimeOfDay;
+  clouds: Cover;
 }
 interface Host {
   setup: Setup;
@@ -67,17 +70,20 @@ const CONTROLS: Record<'all' | CraftId, [string, string, string][]> = {
     ['B button', 'C', 'Outside view'],
     ['Y button', '', 'Re-centre your view'],
     ['Tablet: Settings', 'R', 'Start again'],
+    ['Touch it with your finger', 'Click', 'Any switch or button'],
+    ['Touch a knob, hold the trigger, twist', 'Mouse wheel', 'Turn a knob'],
+    ['Right thumbstick: flick, then press', '', 'Pick and work switches from your seat'],
   ],
   c172: [
     ['White lever', 'F and V', 'Flaps down, up'],
     ['Red knob', "' and ;", 'Mixture'],
-    ['Trim wheel or right thumbstick', '[ and ]', 'Trim'],
+    ['Trim wheel', '[ and ]', 'Trim'],
   ],
   a320: [
     ['Flap lever', 'F and V', 'Flaps down, up'],
     ['Speed brake lever', 'K', 'Speed brake'],
-    ['Point at a switch, pull the trigger', 'Click', 'Any switch'],
-    ['Point at a knob, thumbstick', 'Mouse wheel', 'Speed, heading, altitude'],
+    ['Turn the speed, heading or altitude knob', 'Mouse wheel', 'You choose the value'],
+    ['Press the same knob', 'Click', 'Back to the flight plan'],
     ['A/THR and APPR buttons', 'J and H', 'Autothrust, landing beam'],
   ],
   f22: [
@@ -241,6 +247,28 @@ export class Home {
           assist: 'Works gear and flaps, and tells you when something is wrong.',
           fly: 'Flies the whole trip. Good for a first look.',
         }[s.crew];
+    seg(
+      'hour',
+      [
+        ['morning', 'Morning'],
+        ['day', 'Day'],
+        ['evening', 'Evening'],
+        ['night', 'Night'],
+      ],
+      s.time,
+      (v) => this.set('time', v as TimeOfDay),
+    );
+    seg(
+      'clouds',
+      [
+        ['random', 'Surprise'],
+        ['clear', 'None'],
+        ['few', 'Some'],
+        ['many', 'Many'],
+      ],
+      s.clouds,
+      (v) => this.set('clouds', v as Cover),
+    );
     seg(
       'weather',
       [

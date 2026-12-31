@@ -82,7 +82,18 @@ class HandState {
   buzz = 0;
   aim: PokeTarget | null = null;
   turn = 1;
+  /** switch or knob under the fingertip */
   poke: PokeTarget | null = null;
+  armed = false;
+  /** how far the fingertip is behind the surface it touches: the drawn hand stops there */
+  deep = 0;
+  out = new THREE.Vector3();
+  /** knob being pinched, hand attitude at the last frame, and turn not yet used up */
+  knob: PokeTarget | null = null;
+  was = new THREE.Quaternion();
+  twist = 0;
+  /** finger bend: fist, thumb, index */
+  curl = [0.2, 0.1, 0.2];
   constructor(readonly side: Side) {}
 }
 
@@ -91,7 +102,9 @@ const _m = new THREE.Matrix4(),
   _q = new THREE.Quaternion(),
   _q2 = new THREE.Quaternion(),
   _s = new THREE.Vector3(),
-  _e = new THREE.Euler();
+  _e = new THREE.Euler(),
+  _e2 = new THREE.Vector3(),
+  OUT = new THREE.Vector3(0, 0, 1);
 // fist around an upright yoke horn: grip-space x -> x, y -> aft, z -> down
 const HORN_POSE = new THREE.Quaternion().setFromRotationMatrix(
   new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)),
@@ -110,6 +123,7 @@ export type Action =
   | 'gear'
   | 'plane'
   | 'side'
+  | 'stick'
   | 'cold'
   | 'guide'
   | 'sound'
@@ -143,7 +157,13 @@ export class Input {
   flapLever = 0;
   gearLever = 1;
   /** switch each pointer is on */
-  aims: Record<Side | 'mouse', PokeTarget | null> = { left: null, right: null, mouse: null };
+  aims: Record<Side | 'mouse' | 'stick', PokeTarget | null> = { left: null, right: null, mouse: null, stick: null };
+  /** the right thumbstick picks and works switches; otherwise it flies like the left one */
+  pickStick = true;
+  /** the knob the right thumbstick is turning */
+  turning = false;
+  /** outside lights with a switch of their own */
+  ext = { nav: true, beacon: true, strobe: true, taxi: false };
   lights = false;
   debugText = '';
   hands: Record<Side, HandState> = { left: new HandState('left'), right: new HandState('right') };
@@ -159,6 +179,22 @@ export class Input {
     addEventListener('blur', () => this.keys.clear());
   }
 
+  /** where stick or yoke is drawn: with the hands, or moved by the autopilot */
+  showRoll = 0;
+  showPitch = 0;
+  mateFlies = false;
+  show(dt: number, auto: boolean) {
+    const c = this.o.flight.ctl,
+      e = (this.o.flight as unknown as { eff?: { roll: number; pitch: number } }).eff,
+      free = !this.onYoke().length && Math.abs(this.yokeRoll) + Math.abs(this.yokePitch) < 0.02,
+      // the A320's stick stays still under its autopilot; a little movement shows the copilot is flying
+      r = free && auto ? (this.o.liner ? (e?.roll ?? 0) * 0.4 : c.ail) : this.yokeRoll,
+      p = free && auto ? (this.o.liner ? (e?.pitch ?? 0) * 0.4 : c.elev) : this.yokePitch,
+      k = free ? 1 - Math.exp(-dt * 6) : 1;
+    this.showRoll += (clamp(r, -1, 1) - this.showRoll) * k;
+    this.showPitch += (clamp(p, -1, 1) - this.showPitch) * k;
+  }
+
   /** Let go of everything, e.g. before the controls change sides. */
   letGo() {
     for (const s of SIDES) if (this.hands[s].held) this.release(this.hands[s]);
@@ -167,7 +203,12 @@ export class Input {
 
   /** Take over another aircraft. */
   use(p: Plane) {
-    for (const s of SIDES) this.hands[s].held = null;
+    for (const s of SIDES) {
+      const h = this.hands[s];
+      h.held = h.knob = h.poke = h.aim = null;
+    }
+    this.aims.stick = null;
+    this.turning = false;
     Object.assign(this.o, p);
     this.yokeRoll = this.yokePitch = this.flapLever = 0;
     this.gearLever = p.flight.ctl.gearDown ? 1 : 0;
@@ -281,7 +322,8 @@ export class Input {
   }
   private onYoke = () => SIDES.map((s) => this.hands[s]).filter((h) => h.held === 'yoke');
 
-  private tryGrab(h: HandState) {
+  /** Nearest control that may be grabbed, and how far it is. */
+  private inReach(h: HandState): [ControlId | null, number] {
     const other = this.hands[h.side === 'left' ? 'right' : 'left'];
     let best: ControlId | null = null,
       bd = REACH;
@@ -298,7 +340,12 @@ export class Input {
         best = id;
       }
     }
+    return [best, bd];
+  }
+  private tryGrab(h: HandState) {
+    const [best, bd] = this.inReach(h);
     if (!best) return this.pulse(h, 0.1, 25);
+    h.poke = null;
     h.held = best;
     h.tick = NaN;
     for (const x of best === 'yoke' ? this.onYoke() : [h]) this.rebase(x);
@@ -372,6 +419,7 @@ export class Input {
       mesh.visible = h.seen;
       if (!h.seen) {
         if (h.held) this.release(h);
+        h.knob = h.poke = this.aims[side] = null;
         h.gripDown = false;
         continue;
       }
@@ -385,18 +433,32 @@ export class Input {
         h.btn[i] = v;
         return r;
       };
-      if (grip && !h.gripDown) this.tryGrab(h);
+      const click = trig > 0.6 && !h.trigDown,
+        gripped = grip && !h.gripDown;
+      h.trigDown = trig > (h.trigDown ? 0.4 : 0.6);
+      // a pointing hand is often a closed one: next to a switch or the tablet it touches instead of grabbing
+      const knobAt = h.poke?.turn ? h.poke : this.aims[side]?.turn ? this.aims[side] : null;
+      if (knobAt && !h.held && (gripped || click)) this.pinch(h, knobAt);
+      // but a hand that is on a lever takes the lever
+      else if (gripped && ((!h.poke && !h.onMenu) || this.inReach(h)[1] < 0.075)) this.tryGrab(h);
+      if (h.knob && !grip && !h.trigDown) {
+        h.knob = null;
+        this.pulse(h, 0.2, 12);
+      }
       if (!grip && h.gripDown && h.held) this.release(h);
       h.gripDown = grip;
-      const click = trig > 0.6 && !h.trigDown;
-      h.trigDown = trig > (h.trigDown ? 0.4 : 0.6);
       h.sinceHeld = h.held ? 0 : h.sinceHeld + dt;
-      this.useMenu(h, click);
-      this.aimAt(h, click, grip, b, dt);
-      if (f.crashed && click && !h.onMenu && !this.aims[side]) this.o.onAction('rwy');
-      if (trig > 0.08 && !h.onMenu && h.held !== 'mixture' && !this.aims[side]) brake = Math.max(brake, trig);
+      if (h.knob) this.twistKnob(h);
+      else {
+        this.useMenu(h, click);
+        this.aimAt(h, click, grip);
+      }
+      const busy = h.onMenu || !!h.knob || !!h.poke || !!this.aims[side];
+      if (f.crashed && click && !busy) this.o.onAction('rwy');
+      if (trig > 0.08 && !busy && h.held !== 'mixture') brake = Math.max(brake, trig);
 
-      const knob = this.aims[side]?.turn;
+      const knob = h.knob ?? (h.poke?.turn ? h.poke : this.aims[side]?.turn ? this.aims[side] : null);
+      if (knob) this.stickKnob(h, knob, dt);
       const sx = knob ? 0 : stick(ax[2]),
         sy = knob ? 0 : stick(ax[3]),
         lower = edge(4),
@@ -410,8 +472,11 @@ export class Input {
           this.pulse(h, 0.4, 30);
         }
         if (upper) this.o.onAction('view');
-        if (stickClick) this.o.onAction('start');
-        if (this.o.jet) {
+        if (this.pickStick) this.pickWith(h, sx, sy, stickClick, dt);
+        else if (stickClick) this.o.onAction('start');
+        if (this.pickStick) {
+          /* the left thumbstick has throttle and rudder */
+        } else if (this.o.jet) {
           // no trim in the jet: both thumbsticks work throttle and rudder, whichever hand flies
           push -= sy;
           thumbRud += sx;
@@ -427,8 +492,8 @@ export class Input {
         push -= sy;
       }
       if (h.held) this.hold(h, dt, trig > 0.5);
-      this.pokeTest(h, targets, grip);
-      this.poseHand(h, mesh, grip, trig);
+      if (!h.knob) this.pokeTest(h, targets);
+      this.poseHand(h, mesh, grip, trig, dt);
     }
 
     // keyboard
@@ -511,6 +576,7 @@ export class Input {
   }
 
   private armed = true;
+  private flick = { t: 0, n: 0, idle: 0 };
   /** Thumbstick or keys on the A320 thrust levers: they rest in each detent until released and pushed again. */
   private pushLevers(rate: number, dt: number) {
     const c = this.o.flight.ctl,
@@ -547,30 +613,165 @@ export class Input {
     c.rev = this.o.flight.onGround ? clamp((-v - 0.05) / 0.25, 0, 1) : 0;
   }
 
-  /** Point at a switch: the ray picks the nearest one, the trigger works it, the thumbstick turns a knob. */
-  private aimAt(h: HandState, click: boolean, grip: boolean, b: readonly GamepadButton[], dt: number) {
-    void b;
-    this.aims[h.side] = null;
-    if (!this.o.liner || h.held || h.onMenu || grip || h.sinceHeld < 0.3) return;
+  /**
+   * Point at a switch: the ray picks the nearest one, the trigger works it. The right trigger always stays a brake
+   * while the right thumbstick is the one that picks switches.
+   */
+  private aimAt(h: HandState, click: boolean, grip: boolean) {
+    this.aims[h.side] = h.poke;
+    if (h.poke) return;
+    if (h.held || h.onMenu || grip || h.sinceHeld < 0.3 || (h.side === 'right' && this.pickStick)) return;
     const was = h.aim,
       t = this.pick(h.rayO, h.rayD);
     h.aim = this.aims[h.side] = t;
     if (!t) return;
     if (t !== was) this.pulse(h, 0.12, 10);
-    if (click) {
+    if (click && !t.turn) {
       t.hot = 0.25;
-      this.pulse(h, 0.7, 35);
-      if (!t.turn) this.o.onAction(t.id);
+      this.pulse(h, 0.8, 30);
+      this.o.onAction(t.id);
     }
-    if (t.turn) {
-      const y = -stick(h.gp.axes[3]);
-      h.turn = y ? h.turn + dt * (3 + 9 * Math.abs(y)) : 0.99;
-      if (y && h.turn >= 1) {
-        h.turn = 0;
-        this.pulse(h, 0.3, 12);
-        this.o.onTurn(t.id, Math.sign(y) * (Math.abs(y) > 0.85 ? 3 : 1));
+  }
+
+  // ---------- knobs ----------
+  private pinch(h: HandState, t: PokeTarget) {
+    h.knob = t;
+    h.was.copy(h.quat);
+    h.twist = 0;
+    this.pulse(h, 0.6, 25);
+  }
+  /** One click of a knob, felt in the hand. */
+  private step(h: HandState, t: PokeTarget, by: number) {
+    this.o.onTurn(t.id, by);
+    if (t.spin) t.spin.rotation.y -= Math.sign(by) * 0.26;
+    this.pulse(h, 0.45, 12);
+  }
+  /** The hand turns about the knob's axis: a click every 12 degrees, bigger ones when turned fast. */
+  private twistKnob(h: HandState) {
+    const t = h.knob,
+      n = t.n ?? OUT;
+    this.aims[h.side] = t;
+    _q.copy(h.quat).multiply(_q2.copy(h.was).invert());
+    h.was.copy(h.quat);
+    if (_q.w < 0) _q.set(-_q.x, -_q.y, -_q.z, -_q.w);
+    const turn = -2 * Math.atan2(_q.x * n.x + _q.y * n.y + _q.z * n.z, _q.w);
+    h.twist += turn;
+    const click = 0.21,
+      k = Math.trunc(h.twist / click);
+    if (!k) return;
+    h.twist -= k * click;
+    this.step(h, t, k * (Math.abs(turn) > 0.09 ? 5 : 1));
+  }
+  /** Thumbstick on a knob: right or up is more; hold it over to run faster. */
+  private stickKnob(h: HandState, t: PokeTarget, dt: number) {
+    const x = stick(h.gp.axes[2]),
+      y = -stick(h.gp.axes[3]),
+      v = Math.abs(x) > Math.abs(y) ? x : y;
+    if (!v) {
+      h.turn = 0.99;
+      return;
+    }
+    h.turn += dt * (2.5 + 10 * Math.abs(v));
+    if (h.turn < 1) return;
+    h.turn = 0;
+    this.step(h, t, Math.sign(v) * (Math.abs(v) > 0.92 ? 3 : 1));
+  }
+
+  // ---------- picking with the right thumbstick ----------
+  /** Flick to move the highlight, press the stick to work it. On a knob: press, turn with the stick, press again. */
+  private pickWith(h: HandState, sx: number, sy: number, click: boolean, dt: number) {
+    const f = this.flick,
+      menu = this.o.panels.find((m) => m.open && (m as { up?: boolean }).up);
+    f.idle += dt;
+    if (h.knob || h.poke) {
+      this.aims.stick = null;
+      return;
+    }
+    if (sx || sy || click) f.idle = 0;
+    if (f.idle > 8 && !this.turning) {
+      this.aims.stick = null;
+      for (const m of this.o.panels) m.clearNudge();
+    }
+    const at = this.aims.stick;
+    if (this.turning && at && !menu) {
+      this.stickKnob(h, at, dt);
+      if (click) {
+        this.turning = false;
+        this.pulse(h, 0.6, 30);
+      }
+      return;
+    }
+    this.turning = false;
+    if (click) {
+      const id = menu ? menu.pressNudged() : at?.id;
+      if (!id) return this.moveTo(h, null, 0, 0);
+      this.pulse(h, 0.8, 35);
+      if (menu) this.o.onAction(id);
+      else if (at.turn) this.turning = true;
+      else {
+        at.hot = 0.25;
+        this.o.onAction(id);
+      }
+      return;
+    }
+    // one step per flick, repeating while held over
+    const big = Math.max(Math.abs(sx), Math.abs(sy));
+    if (big < 0.35) {
+      f.t = f.n = 0;
+      return;
+    }
+    if ((f.t -= dt) > 0) return;
+    f.t = f.n++ ? 0.17 : 0.38;
+    const dx = Math.abs(sx) > Math.abs(sy) ? Math.sign(sx) : 0,
+      dy = dx ? 0 : Math.sign(sy);
+    if (menu) {
+      if (menu.nudge(dx, dy)) this.pulse(h, 0.25, 14);
+    } else this.moveTo(h, at, dx, dy);
+  }
+  /** Next switch in a direction as the pilot sees it. Without a start: the one nearest to where the head points. */
+  private moveTo(h: HandState, from: PokeTarget | null, dx: number, dy: number) {
+    const eye = this.head(_e2, _q2),
+      inv = _q2.clone().invert(),
+      see = (p: THREE.Vector3) => {
+        const v = _p.copy(p).sub(eye).applyQuaternion(inv);
+        return [Math.atan2(v.x, -v.z), Math.atan2(v.y, Math.hypot(v.x, v.z))];
+      };
+    let [ax, ay] = from ? see(from.pos) : [0, -0.12];
+    if (from && Math.hypot(ax, ay) > 0.7) {
+      // looked away since: start again where the head points now
+      from = null;
+      [ax, ay] = [0, -0.12];
+    }
+    let best: PokeTarget | null = null,
+      bd = Infinity;
+    for (const t of this.o.targets) {
+      if (t === from) continue;
+      const [x, y] = see(t.pos),
+        u = x - ax,
+        v = y - ay,
+        go = u * dx - v * dy,
+        off = Math.abs(u * dy) + Math.abs(v * dx),
+        d = from ? go + off * 2.4 : Math.hypot(u, v);
+      if (from && (go < 0.004 || off > go * 2.2)) continue;
+      if (d < bd) {
+        bd = d;
+        best = t;
       }
     }
+    if (!best) return;
+    this.aims.stick = best;
+    this.pulse(h, 0.25, 14);
+  }
+  /** Eyes in the aircraft frame. */
+  private head(pos: THREE.Vector3, q: THREE.Quaternion) {
+    const c = this.o.camera,
+      xr = this.o.renderer.xr,
+      ref = xr.getReferenceSpace(),
+      v = xr.isPresenting && ref ? xr.getFrame()?.getViewerPose(ref) : null;
+    if (v) _m.fromArray(v.transform.matrix);
+    else _m.compose(c.position, c.quaternion, _s.set(1, 1, 1));
+    _m.premultiply(this.o.ac.rig.matrix).decompose(pos, q, _s);
+    return pos;
   }
   /** Nearest switch to a ray, both in the aircraft frame. */
   pick(o: THREE.Vector3, d: THREE.Vector3) {
@@ -709,12 +910,20 @@ export class Input {
   }
 
   /** Hand positioner: a holding hand is locked to its control, a free hand follows the controller. */
-  private poseHand(h: HandState, mesh: Hand, grip: boolean, trig: number) {
+  private poseHand(h: HandState, mesh: Hand, grip: boolean, trig: number, dt: number) {
+    const bend = (a: number, b: number, c = a) => {
+      const k = 1 - Math.exp(-dt * 18);
+      [a, b, c].forEach((v, i) => (h.curl[i] += (v - h.curl[i]) * k));
+      mesh.curl(h.curl[0], h.curl[1], h.curl[2]);
+    };
     if (!h.held) {
       mesh.position.copy(h.pos);
       mesh.quaternion.copy(h.quat);
-      if (h.pointing && !grip) mesh.curl(0.9, 0.7, 0);
-      else mesh.curl(grip ? 1 : 0.2 + trig * 0.3, grip ? 0.8 : 0.1);
+      // a finger does not go through metal
+      if (h.deep > 0 && !h.knob) mesh.position.addScaledVector(h.out, h.deep);
+      if (h.knob) bend(0.75, 0.6, 0.45);
+      else if (h.pointing) bend(0.9, 0.7, 0);
+      else bend(grip ? 1 : 0.2 + trig * 0.3, grip ? 0.8 : 0.1);
       return;
     }
     this.gripPoint(h.held, mesh.position, h.side);
@@ -727,18 +936,26 @@ export class Input {
         mesh.quaternion.setFromAxisAngle(_s.set(0, 0, 1), -this.yokeRoll * YOKE.rollMax).multiply(HORN_POSE);
         mesh.quaternion.slerp(h.quat, 0.15);
       }
-      mesh.curl(1, 0.9);
+      bend(1, 0.9);
     } else {
       mesh.quaternion.copy(h.quat);
-      mesh.curl(0.8, 0.7);
+      bend(0.8, 0.7);
     }
   }
 
   private useMenu(h: HandState, click: boolean) {
     h.onMenu = false;
+    h.deep = 0;
     if (h.held) return;
     let r: Touch = { over: false, tick: false, pressed: null };
-    for (const m of this.o.panels) if (m.open && !r.over) r = m.finger(h.side, h.tip);
+    for (const m of this.o.panels) {
+      if (!m.open || r.over) continue;
+      r = m.finger(h.side, h.tip);
+      if (r.deep) {
+        h.deep = r.deep;
+        h.out.set(0, 0, 1).transformDirection(m.root.matrix);
+      }
+    }
     if (!r.over) for (const m of this.o.panels) if (m.open && !r.over) r = m.ray(h.side, h.rayO, h.rayD, click);
     h.onMenu = r.over;
     if (r.tick) this.pulse(h, 0.15, 12);
@@ -748,29 +965,55 @@ export class Input {
     }
   }
 
-  /** Switches on the panel. Ignored with a closed fist, just after letting go of a control, or over the menu. */
-  private pokeTest(h: HandState, targets: PokeTarget[], grip: boolean) {
+  /**
+   * Touching a switch: it lights up when the fingertip is in front of it and works when the finger goes through its face.
+   * The finger has to come from the front and draw back before the next press, so brushing past does nothing.
+   */
+  private pokeTest(h: HandState, targets: PokeTarget[]) {
     h.pointing = h.onMenu;
-    if (h.held || h.onMenu || grip || h.sinceHeld < 0.5) return;
-    h.pointing ||= targets.some((t) => t.pos.distanceTo(h.tip) < t.r + 0.08);
-    if (h.poke) {
-      if (h.poke.pos.distanceTo(h.tip) > h.poke.r * 1.5) h.poke = null;
-      return;
-    }
-    let best: PokeTarget | null = null,
-      bd = Infinity;
+    const was = h.poke;
+    h.poke = null;
+    if (h.held || h.onMenu || h.sinceHeld < 0.35) return;
+    let bd = Infinity,
+      z = 0;
     for (const t of targets) {
-      const d = t.pos.distanceTo(h.tip);
-      if (d < t.r && d / t.r < bd) {
-        bd = d / t.r;
-        best = t;
+      const n = t.n ?? OUT,
+        d = _p.copy(h.tip).sub(t.pos),
+        up = d.dot(n);
+      if (up > 0.06 || up < -0.045) continue;
+      const side = d.addScaledVector(n, -up).length() / t.r;
+      if (side > (t === was ? 1.75 : 1.3)) continue;
+      // the one already under the finger keeps it, unless another is clearly closer
+      const k = (t === was ? side * 0.55 : side) + Math.max(0, up) * 4;
+      if (k < bd) {
+        bd = k;
+        z = up;
+        h.poke = t;
       }
     }
-    if (best) {
-      h.poke = best;
-      best.hot = 0.25;
-      this.pulse(h, 0.5, 30);
-      this.o.onAction(best.id);
+    const t = h.poke;
+    if (!t) {
+      h.armed = false;
+      h.pointing ||= targets.some((q) => q.pos.distanceToSquared(h.tip) < 0.011);
+      return;
+    }
+    h.pointing = true;
+    if (t !== was) {
+      h.armed = z > 0.004;
+      this.pulse(h, 0.16, 10);
+    }
+    if (z > 0.009) {
+      if (!h.armed && t === was) this.pulse(h, 0.12, 8); // lets go again
+      h.armed = true;
+    } else if (z < 0.001 && h.armed) {
+      h.armed = false;
+      t.hot = 0.25;
+      this.pulse(h, 0.9, 32);
+      this.o.onAction(t.id);
+    }
+    if (z < 0) {
+      h.deep = -z;
+      h.out.copy(t.n ?? OUT);
     }
   }
 }

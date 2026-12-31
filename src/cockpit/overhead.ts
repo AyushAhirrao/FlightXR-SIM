@@ -1,6 +1,7 @@
 // A320 overhead panel. Positions are millimetres on the panel, measured from photographs: x from the left edge, y from
 // the aft edge (top, as the pilot reads it). Every item with an id is a working switch of the systems model.
 import * as THREE from 'three';
+import { crisp, crispTexture } from './crisp';
 import type { Systems, SwitchId } from '../sim/systems';
 import { POSITIONS } from '../sim/systems';
 import type { PokeTarget } from './cabin';
@@ -494,11 +495,13 @@ export function buildOverhead(M: CabinMaterials, targets: PokeTarget[], toDeck: 
   const lg = lc.getContext('2d'),
     ltex = new THREE.CanvasTexture(lc);
   ltex.colorSpace = THREE.SRGBColorSpace;
-  ltex.generateMipmaps = false;
-  ltex.minFilter = THREE.LinearFilter;
+  crispTexture(ltex);
   const lights = new THREE.Mesh(
     new THREE.PlaneGeometry(W, H),
-    new THREE.MeshBasicMaterial({ map: ltex, transparent: true, depthWrite: false, toneMapped: false, fog: false }),
+    crisp(
+      new THREE.MeshBasicMaterial({ map: ltex, transparent: true, depthWrite: false, toneMapped: false, fog: false }),
+      'screen',
+    ),
   );
   lights.position.z = 0.0074;
   lights.renderOrder = 3;
@@ -522,8 +525,11 @@ export function buildOverhead(M: CabinMaterials, targets: PokeTarget[], toDeck: 
     const t: PokeTarget = {
       id: 'sw:' + it.id,
       label: it.name ?? it.label,
-      pos: new THREE.Vector3(X(it.x), Y(it.y), 0.01).applyMatrix4(root.matrix).applyMatrix4(toDeck),
-      r: it.k === 'fire' ? 0.024 : 0.0165,
+      pos: new THREE.Vector3(X(it.x), Y(it.y), it.k === 'tog' || it.k === 'knob' ? 0.02 : 0.008)
+        .applyMatrix4(root.matrix)
+        .applyMatrix4(toDeck),
+      n: new THREE.Vector3(0, 0, 1).transformDirection(root.matrix),
+      r: it.k === 'fire' ? 0.024 : 0.013,
       hot: 0,
     };
     own.set(it, t);
