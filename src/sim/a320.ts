@@ -108,6 +108,8 @@ export class Airliner extends Flight {
   declare floor: boolean;
   /** as slow as the computers allow with these flaps: they lower the nose to keep the speed */
   declare slow: boolean;
+  /** thrust lever position in the previous step */
+  declare private lever: number;
 
   protected override under() {
     return UNDER;
@@ -134,6 +136,7 @@ export class Airliner extends Flight {
     this.alphaMax = 13 * D;
     this.vls = 0;
     this.floor = this.slow = false;
+    this.lever = 0;
     this.gearPos = 1;
     this.sys ??= new Systems();
     this.sys.ready();
@@ -245,7 +248,10 @@ export class Airliner extends Flight {
   toggleAthr() {
     const a = this.ap;
     a.athr = !a.athr;
-    if (a.athr && !this.onGround) a.spd = clamp(Math.round(this.tel.ias), Math.ceil(this.vls || 120), 340);
+    if (a.athr && !this.onGround) {
+      a.spd = clamp(Math.round(this.tel.ias), Math.ceil(this.vls || 120), 340);
+      this.ctl.thr = A320.clb; // where the levers belong while autothrust works
+    }
     return a.athr;
   }
 
@@ -343,12 +349,16 @@ export class Airliner extends Flight {
     if (!this.onGround && t.agl > 30 && this.aero.alpha > this.alphaMax - 3.2 * D) this.slow = true;
     else if (this.onGround || this.aero.alpha < this.alphaMax - 5 * D) this.slow = false;
     let want = leverThrust(clamp(c.thr, 0, 1));
-    if (a.athr && !this.onGround) {
-      // autothrust works between idle and the lever position (climb detent or above)
+    // the levers have the last word: pulled to idle they switch autothrust off, beyond CL they set the thrust directly
+    // and autothrust waits until they are back in CL
+    if (a.athr && !this.onGround && this.lever >= 0.03 && c.thr < 0.03 && t.agl > 15) a.athr = false;
+    this.lever = c.thr;
+    if (a.athr && !this.onGround && c.thr < A320.clb + 0.03) {
+      // autothrust works between idle and climb thrust
       const err = a.spd - t.ias,
         acc = -this.accel;
       this.gInt = clamp(this.gInt + err * h * 0.006, -0.3, 0.9);
-      want = clamp(err * 0.035 + this.gInt + acc * 0.09, 0, leverThrust(Math.max(A320.clb, c.thr)));
+      want = clamp(err * 0.035 + this.gInt + acc * 0.09, 0, leverThrust(A320.clb));
       if (a.ver === 'FLARE' && a.on && t.agl < 9) want = this.gInt = 0;
     } else this.gInt = this.cmd;
     if (this.floor) want = 1;

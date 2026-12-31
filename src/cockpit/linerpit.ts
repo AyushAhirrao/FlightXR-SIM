@@ -1168,7 +1168,7 @@ export function buildLinerpit(M: CabinMaterials) {
     // modes
     const thr = f.floor
       ? 'A.FLOOR'
-      : a.athr
+      : a.athr && f.ctl.thr < A320.clb + 0.03
         ? 'SPEED'
         : f.ctl.thr > 0.98
           ? 'TOGA'
@@ -1181,7 +1181,7 @@ export function buildLinerpit(M: CabinMaterials) {
     text(g, a.on ? a.lat : '', 288, 24, 23, GREEN, 'center');
     text(g, a.appr ? 'LAND' : '', 390, 24, 23, a.lat === 'LOC' ? GREEN : CYAN, 'center');
     text(g, a.on ? 'AP1' : '', 474, 18, 21, WHITE, 'center');
-    text(g, a.athr ? 'A/THR' : '', 474, 42, 21, WHITE, 'center');
+    text(g, a.athr ? 'A/THR' : '', 474, 42, 21, f.ctl.thr < A320.clb + 0.03 ? WHITE : CYAN, 'center');
     g.strokeStyle = '#6d7a82';
     g.lineWidth = 2;
     for (const x of [112, 232, 344, 436]) {

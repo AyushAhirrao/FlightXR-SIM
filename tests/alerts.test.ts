@@ -29,7 +29,6 @@ describe('what the aircraft says', () => {
     f.ap.appr = true;
     f.toggleAthr();
     f.toggleAp();
-    f.ctl.thr = 0.8;
     const said = fly(f, a, 240, 'a320', () => {
       if (f.tel.agl < 6) f.ctl.thr = 0;
     });

@@ -14,7 +14,7 @@ import type { Touch } from './cockpit/panel';
 import { GuideCard, PointerLabels } from './cockpit/pointer';
 import { mergeStatic, staticCopy } from './cockpit/merge';
 import { Input, type Plane } from './input/input';
-import { Airliner } from './sim/a320';
+import { A320, Airliner } from './sim/a320';
 import { Jet } from './sim/f22';
 import { Flight, type Telemetry } from './sim/flight';
 import { type AirportId, AIRPORTS, frame, RWY, useAirport } from './sim/places';
@@ -373,7 +373,8 @@ async function boot() {
         if (id === 'ap:ap') {
           const on = f.toggleAp();
           banner(on ? 'AUTOPILOT ON' : f.onGround ? 'AUTOPILOT: after take-off' : 'AUTOPILOT OFF', '#cfe3ff', 1.6);
-        } else if (id === 'ap:athr') banner(f.toggleAthr() ? 'AUTOTHRUST ON' : 'AUTOTHRUST OFF', '#cfe3ff', 1.6);
+        } else if (id === 'ap:athr')
+          banner(f.toggleAthr() ? `AUTOTHRUST ON  ·  holds ${f.ap.spd} kt` : 'AUTOTHRUST OFF', '#cfe3ff', 2.5);
         else {
           f.ap.appr = !f.ap.appr;
           if (!f.ap.appr && f.ap.lat === 'LOC') f.ap.lat = 'HDG';
@@ -523,7 +524,10 @@ async function boot() {
       t = flight.tel,
       xr = renderer.xr.isPresenting;
     S.time += dt;
+    const auto = plane.liner && (flight as Airliner).ap.athr;
     if (!S.frozen) flight.step(dt);
+    if (auto && !flight.onGround && !(flight as Airliner).ap.athr)
+      banner('AUTOTHRUST OFF  ·  levers at idle', '#cfe3ff', 2.5);
     for (const e of flight.events) {
       if (e.type === 'touchdown') {
         sound.touchdown(-e.vs, isPaved(flight.pos.x, flight.pos.z));
@@ -618,7 +622,13 @@ async function boot() {
               ? 'EDGE OF THE MAP  ·  turn back'
               : plane.liner && ((flight as Airliner).floor || (flight as Airliner).slow)
                 ? `TOO SLOW${flight.ctl.flaps < 4 ? ' FOR THESE FLAPS  ·  add flaps' : '  ·  add thrust'}${(flight as Airliner).floor ? '  ·  automatic power' : ''}`
-                : '';
+                : plane.liner &&
+                    (flight as Airliner).ap.athr &&
+                    !flight.onGround &&
+                    t.agl > 450 &&
+                    flight.ctl.thr > A320.clb + 0.03
+                  ? 'AUTOTHRUST WAITS  ·  thrust back to CL'
+                  : '';
     if (msgT > 0) msgT -= dt;
     if (msgT <= 0 && (want !== sticky || msgT > -1)) {
       msgT = -1;

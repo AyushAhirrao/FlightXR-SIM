@@ -341,6 +341,41 @@ describe('A320 slowing down', () => {
   });
 });
 
+describe('A320 thrust levers with autothrust', () => {
+  const cruise = (thr: number) => {
+    const f = make();
+    f.turbulence = 0;
+    at(f, 900, 90);
+    f.ctl.thr = 0.65;
+    f.ap.athr = true;
+    f.ap.spd = 175;
+    f.step(DT);
+    f.ctl.thr = thr;
+    return f;
+  };
+  const level = (f: Airliner) => () => (f.ctl.elev = clamp(-f.vel.y * 0.1, -1, 1));
+  it('holds the selected speed in the climb detent', () => {
+    const f = cruise(0.65);
+    run(f, 40, level(f));
+    expect(Math.abs(f.tel.ias - 175)).toBeLessThan(6);
+  });
+  it('gives full thrust in TO/GA and goes back to the selected speed afterwards', () => {
+    const f = cruise(1);
+    run(f, 25, level(f));
+    expect(f.tel.ias).toBeGreaterThan(220);
+    expect(f.ap.athr).toBe(true);
+    f.ctl.thr = 0.65;
+    run(f, 12, level(f));
+    expect(f.tel.rpm).toBeLessThan(30);
+  });
+  it('switches autothrust off when the levers are pulled to idle', () => {
+    const f = cruise(0);
+    run(f, 5, level(f));
+    expect(f.ap.athr).toBe(false);
+    expect(f.tel.rpm).toBeLessThan(40);
+  });
+});
+
 describe('A320 systems', () => {
   it('starts from cold and dark, one switch at a time', () => {
     const f = make();

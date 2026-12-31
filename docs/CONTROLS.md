@@ -106,6 +106,9 @@ flight-path marker on the runway threshold.
 **Takeoff:** parking brake off, thrust to TO/GA, pull gently at 140 kt to about 15° nose up, gear up. At 1,000 ft thrust to
 CL, flaps up in steps, autothrust and autopilot on.
 
+**Not getting faster at full thrust?** Lower the nose: at 18-20° up all the power goes into climbing and the speed stays near
+180 kt. For more speed keep 5-10°. Also check that the gear is up and the speed brake is in.
+
 **Landing by hand:** start slowing down early. At idle on the glide path a clean A320 keeps its speed; level flight, flaps,
 gear and the speed brake (K) take it off.
 
