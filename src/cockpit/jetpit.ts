@@ -327,7 +327,7 @@ export function buildJetpit(M: CabinMaterials) {
     return { g: c.getContext('2d'), tex };
   };
   const text = (g: Ctx, s: string, x: number, y: number, px: number, col = WHITE, al: CanvasTextAlign = 'left') => {
-    g.font = `600 ${px}px "Helvetica Neue", Arial, sans-serif`;
+    g.font = `700 ${px < 26 ? Math.round(px * 0.8 + 6) : px}px "Helvetica Neue", Arial, sans-serif`;
     g.textAlign = al;
     g.textBaseline = 'middle';
     g.fillStyle = col;

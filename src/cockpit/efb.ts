@@ -311,7 +311,7 @@ export class Efb extends Panel {
       label,
       x + w / 2,
       y + h / 2 - (sub ? 11 : 0),
-      Math.min(25, h * 0.36),
+      Math.min(29, h * 0.39),
       on || hit ? '#fff' : COL.text,
       'center',
       600,

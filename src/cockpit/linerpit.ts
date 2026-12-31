@@ -356,7 +356,8 @@ export function buildLinerpit(M: CabinMaterials) {
     return crisp(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false }), 'screen');
   };
   const text = (g: Ctx, s: string, x: number, y: number, px: number, col = WHITE, al: CanvasTextAlign = 'left') => {
-    g.font = `600 ${px}px "Helvetica Neue", Arial, sans-serif`;
+    // small print grows most: 20 px here is half a degree in the headset
+    g.font = `700 ${px < 30 ? Math.round(px * 0.8 + 7) : px}px "Helvetica Neue", Arial, sans-serif`;
     g.textAlign = al;
     g.textBaseline = 'middle';
     g.fillStyle = col;
@@ -375,7 +376,11 @@ export function buildLinerpit(M: CabinMaterials) {
     (draw: Screen['draw']): Screen['draw'] =>
     (g, t, s) => {
       blank(g);
-      if (L(s).sys.ac) draw(g, t, s);
+      if (!L(s).sys.ac) return;
+      // clear of the frame on all sides
+      g.setTransform(0.965, 0, 0, 0.965, 9, 9);
+      draw(g, t, s);
+      g.setTransform(1, 0, 0, 1, 0, 0);
     };
 
   // ---------- autopilot panel (FCU) ----------
@@ -541,7 +546,7 @@ export function buildLinerpit(M: CabinMaterials) {
   const unit = (x: number, y: number, mat: THREE.Material, z = 0) => {
     const f = mesh(frameG, bezelM, panel);
     f.position.set(x, y, z);
-    face(DU * 1000 + 1, DU * 1000 + 1, mat, panel, x, y, z + 0.0035);
+    face(DU * 1000 + 1, DU * 1000 + 1, mat, panel, x, y, z + 0.0072);
     face(DU * 1000, DU * 1000, glassM, panel, x, y, z + 0.0078).renderOrder = 4;
     for (const [a, b] of [
       [-1, -1],
@@ -1195,7 +1200,7 @@ export function buildLinerpit(M: CabinMaterials) {
             ? 'MCT'
             : 'MAN THR';
     const ver = !a.on ? '' : a.ver === 'GS' ? 'G/S' : a.ver === 'VS' ? 'V/S' : a.ver;
-    text(g, thr, 58, 24, 20, f.floor ? '#ffb340' : GREEN, 'center');
+    text(g, thr, 57, 24, 17, f.floor ? '#ffb340' : GREEN, 'center');
     text(g, ver, 172, 24, 23, GREEN, 'center');
     text(g, a.on ? a.lat : '', 288, 24, 23, GREEN, 'center');
     text(g, a.appr ? 'LAND' : '', 390, 24, 23, a.lat === 'LOC' ? GREEN : CYAN, 'center');
@@ -1438,12 +1443,16 @@ export function buildLinerpit(M: CabinMaterials) {
         g.lineTo(x - 9, y);
         g.fill();
       }
-      text(g, `${RWY.ident} ${t.dme.toFixed(1)} NM`, 8, 500, 20, MAG);
+      text(g, RWY.ident, 8, 474, 20, MAG);
+      text(g, `${t.dme.toFixed(1)} NM`, 8, 499, 20, MAG);
     }
   }
 
   function drawNd(g: Ctx, t: Telemetry, s: PanelState) {
     drawMap(g, t, s, 512, 512);
+    g.fillStyle = 'rgba(0,0,0,.6)';
+    g.fillRect(0, 34, 222, 34);
+    if (t.ilsValid) g.fillRect(372, 34, 140, 64);
     text(g, `GS ${t.gs.toFixed(0)}`, 10, 52, 24, GREEN);
     text(g, `TAS ${(t.mach * 661).toFixed(0)}`, 104, 52, 24, GREEN);
     if (t.ilsValid) {
@@ -1505,8 +1514,8 @@ export function buildLinerpit(M: CabinMaterials) {
     [
       ['N1', '%', 70],
       ['EGT', '°C', 180],
-      ['N2', '%', 258],
-      ['FF', 'KG/H', 292],
+      ['N2', '', 262],
+      ['FF', 'KG/H', 294],
     ].forEach(([a, b, y]) => {
       text(g, a as string, 256, (y as number) - 6, 23, WHITE, 'center');
       text(g, b as string, 256, (y as number) + 13, 15, CYAN, 'center');

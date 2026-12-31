@@ -215,8 +215,8 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
         arc(g, a(40), a(85), 210, 12, '#f4f4ee');
         tick(g, a(163), 196, 238, 8, '#e3221a');
         for (let v = 40; v <= 200; v += 5) tick(g, a(v), v % 10 ? 214 : 200, 232, v % 10 ? 3 : 5);
-        for (let v = 40; v <= 200; v += 20) label(g, `${v}`, a(v), 164, 37);
-        text(g, 'AIRSPEED', 256, 188, 22);
+        for (let v = 40; v <= 200; v += 20) label(g, `${v}`, a(v), 160, 47);
+        text(g, 'AIRSPEED', 256, 200, 25);
         text(g, 'KNOTS', 256, 332, 24);
       }),
     );
@@ -339,7 +339,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       R0,
       dial((g) => {
         for (let i = 0; i < 50; i++) tick(g, i * 7.2, i % 5 ? 212 : 194, 234, i % 5 ? 3 : 7);
-        for (let i = 0; i < 10; i++) label(g, `${i}`, i * 36, 162, 46);
+        for (let i = 0; i < 10; i++) label(g, `${i}`, i * 36, 160, 58);
         text(g, 'ALT', 198, 216, 22);
         text(g, '100 FEET', 256, 172, 17);
         g.fillStyle = '#000';
@@ -422,7 +422,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       g.save();
       g.translate(256, 256);
       g.rotate(d * D2R);
-      text(g, d % 90 ? `${d / 10}` : 'NESW'[d / 90], 0, -172, 42);
+      text(g, d % 90 ? `${d / 10}` : 'NESW'[d / 90], 0, -168, 50);
       g.restore();
     }
   });
@@ -472,7 +472,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
         for (let v = -2000; v <= 2000; v += 100)
           if (v % 500 === 0 || Math.abs(v) < 1000) tick(g, a(v), v % 500 ? 214 : 196, 234, v % 500 ? 3 : 7);
         for (const v of [-2000, -1500, -1000, -500, 0, 500, 1000, 1500])
-          label(g, `${Math.abs(v) / 100}`, a(v), 156, 38);
+          label(g, `${Math.abs(v) / 100}`, a(v), 152, 47);
         text(g, 'VERTICAL', 292, 200, 21);
         text(g, 'SPEED', 292, 222, 21);
         text(g, '100 FT PER MIN', 290, 312, 16);
@@ -559,8 +559,8 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
         arc(g, a(2100), a(2700), 226, 16, '#1f9a3c');
         tick(g, a(2700), 196, 238, 9, '#e3221a');
         for (let v = 0; v <= 3500; v += 100) tick(g, a(v), v % 500 ? 214 : 196, 234, v % 500 ? 3 : 7);
-        for (let v = 0; v <= 3500; v += 500) label(g, `${v / 100}`, a(v), 158, 40);
-        text(g, 'RPM', 256, 176, 28);
+        for (let v = 0; v <= 3500; v += 500) label(g, `${v / 100}`, a(v), 154, 50);
+        text(g, 'RPM', 256, 180, 34);
         text(g, 'x100', 256, 204, 20);
         g.fillStyle = '#000';
         g.fillRect(196, 330, 120, 34);
@@ -588,7 +588,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       y,
       r,
       dial((g) => {
-        text(g, title, 256, 72, 34);
+        text(g, title, 256, 74, 40);
         [L, Rr].forEach(([n, marks], i) => {
           const s = i ? 1 : -1,
             deg = (v: number) => s * (130 - v * 80);
@@ -603,9 +603,9 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
           marks.forEach((m, k) => {
             const v = k / (marks.length - 1);
             tick(g, deg(v), 190, 236, 8);
-            label(g, m, deg(v), 150, 36);
+            label(g, m, deg(v), 146, 46);
           });
-          text(g, n, 256 + s * 62, 410, 30);
+          text(g, n, 256 + s * 66, 410, 38);
         });
       }),
     );
@@ -785,11 +785,11 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
     screen(root, px(613), py(346), z + 0.0003, 92 * PX, 27 * PX, 368, 108, 3, (g, t) => {
       g.fillStyle = '#04120a';
       g.fillRect(0, 0, 368, 108);
-      seg(g, `${RWY.icao}  RWY ${RWY.id}`, 10, 20, 24, '#56e08a');
-      seg(g, `DIS ${t.dme.toFixed(1)}nm`, 10, 54, 24, '#56e08a');
-      seg(g, `GS ${t.gs.toFixed(0)}kt`, 210, 54, 24, '#56e08a');
-      seg(g, `ALT ${(Math.round(t.altFt / 10) * 10).toFixed(0)}ft`, 10, 88, 24, '#56e08a');
-      seg(g, `AGL ${Math.max(0, t.agl * 3.281).toFixed(0)}`, 210, 88, 24, '#56e08a');
+      seg(g, `${RWY.icao} RWY ${RWY.id}`, 8, 20, 32, '#56e08a');
+      seg(g, `DIS ${t.dme.toFixed(1)}`, 8, 55, 32, '#56e08a');
+      seg(g, `GS ${t.gs.toFixed(0)}`, 212, 55, 32, '#56e08a');
+      seg(g, `ALT ${(Math.round(t.altFt / 10) * 10).toFixed(0)}`, 8, 89, 32, '#56e08a');
+      seg(g, `AGL ${Math.max(0, t.agl * 3.281).toFixed(0)}`, 200, 89, 32, '#56e08a');
     });
     keys([560, 578, 596, 614, 632, 650, 668], 370, z, 0.85);
     knob(549, 350);
@@ -801,8 +801,8 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
         g.fillStyle = '#120403';
         g.fillRect(0, 0, 576, 72);
         [a, '121.50', b, '113.80'].forEach((s, i) => {
-          seg(g, s, 14 + i * 142, 32, 32, AMBER);
-          seg(g, ['COMM', 'STBY', 'NAV', 'STBY'][i], 14 + i * 142, 62, 14, '#b06030');
+          seg(g, s, 8 + i * 144, 28, 36, AMBER);
+          seg(g, ['COMM', 'STBY', 'NAV', 'STBY'][i], 8 + i * 144, 60, 20, '#c87038');
         });
       });
       knob(x0 + 38, y1 - 13);
@@ -845,7 +845,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       g.fillRect(0, 0, 410, 110);
       const on = Math.floor(s.time * 3) % 2 === 0;
       const w = (txt: string, x: number, y: number, lit: boolean, c: string) =>
-        seg(g, txt, x, y, 25, lit ? c : '#1d1a18', 'center');
+        seg(g, txt, x, y, 28, lit ? c : '#1d1a18', 'center');
       w('L LOW FUEL R', 128, 30, t.fuel < 35, '#ffb020');
       w('OIL PRESS', 310, 30, t.rpm < 400, '#ff3020');
       w('STALL', 90, 80, t.stallWarn && on, '#ff3020');
@@ -939,7 +939,7 @@ export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
   }
   g.stroke();
   if (airportsIn(frame.region).length > 1) {
-    g.font = 'bold 17px Arial';
+    g.font = 'bold 23px Arial';
     g.fillStyle = '#fff';
     g.textAlign = 'left';
     for (const r of airportsIn(frame.region)) {
@@ -964,7 +964,7 @@ export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
   g.textBaseline = 'middle';
   g.fillStyle = 'rgba(0,0,0,.6)';
   g.fillRect(0, 0, W, 34);
-  g.font = 'bold 24px Arial';
+  g.font = 'bold 29px Arial';
   g.fillStyle = '#9fe8b0';
   g.textAlign = 'left';
   g.fillText('TERRAIN', 8, 16);

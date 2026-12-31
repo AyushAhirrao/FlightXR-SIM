@@ -39,8 +39,8 @@ const DAY: Mood = {
   mid: [0.2, 0.36, 0.66],
   top: [0.08, 0.19, 0.46],
   glow: [0, 0, 0],
-  lit: [1.0, 0.99, 0.96],
-  shade: [0.42, 0.48, 0.58],
+  lit: [0.88, 0.88, 0.87],
+  shade: [0.33, 0.385, 0.48],
   ground: [0.24, 0.22, 0.17],
   cabin: [
     [0.34, 0.33, 0.31],
@@ -109,7 +109,7 @@ export const MOODS: Record<TimeOfDay, Mood> = {
     ground: [0.02, 0.018, 0.016],
     // red-free warm flood light from the ceiling, as pilots set it
     cabin: [
-      [0.17, 0.135, 0.095],
+      [0.34, 0.27, 0.2],
       [0.035, 0.038, 0.05],
       [0.03, 0.025, 0.02],
     ],

@@ -89,8 +89,11 @@ export async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer
           az = ((x + 0.5) / cw) * 360, // 0 = +x, 270 = ahead
           ahead = Math.max(0, Math.cos(((az - 270) * Math.PI) / 180)),
           sunny = Math.max(0, Math.cos(((az - (sky.photo.value ? 0 : sunAz)) * Math.PI) / 180));
-        const c = el > 38 ? roof : el > -12 ? window : floor,
-          k = el > -12 && el <= 38 ? 0.75 + 0.7 * ahead + 0.6 * sunny : flood;
+        const band = el > -12 && el <= 38,
+          // after dark the front panel is lit from behind the seats
+          lamp = band && mood.night > 0.9 && Math.sin((az * Math.PI) / 180) > 0.15,
+          c = el > 38 || lamp ? roof : band ? window : floor,
+          k = band && !lamp ? 0.75 + 0.7 * ahead + 0.6 * sunny : flood;
         cd.set([c[0] * k, c[1] * k, c[2] * k, 1], (y * cw + x) * 4);
       }
     ct.needsUpdate = true;

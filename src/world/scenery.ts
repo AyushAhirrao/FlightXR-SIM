@@ -615,7 +615,7 @@ function lightMaterial() {
       void main() {
         vec4 v = modelViewMatrix * vec4(position, 1.0); float d = -v.z;
         float px = 1500.0 * projectionMatrix[1][1] * 0.5 * (0.3 + 1.1 * night) * how.x / max(d, 1.0);
-        gl_PointSize = clamp(px, 1.5 + 2.6 * night * sqrt(how.x), 34.0);
+        gl_PointSize = clamp(px, 1.5 + 2.6 * night * sqrt(how.x), 15.0);
         float k = how.y > 0.0 ? step(fract(time * 2.0 - how.y), 0.07) * 2.0 : 1.0;
         c = tint * k * mix(0.22 * exp(-d / 2500.0), 1.25 * exp(-d / 14000.0) + 0.12, smoothstep(0.0, 1.0, night)) * smoothstep(28000.0, 20000.0, d) * (1.0 - inside * 0.85);
         gl_Position = projectionMatrix * v;
