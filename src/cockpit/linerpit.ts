@@ -1,6 +1,7 @@
 // A320 flight deck: six display units, autopilot panel, pedestal, side sticks, seats and the overhead panel. Layout and
 // proportions follow photographs of the real cockpit; the metric positions are in layout.ts.
 import * as THREE from 'three';
+import { onlyLight, type Pane, pane } from '../xr/panes';
 import { crisp, crispTexture } from './crisp';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Airliner } from '../sim/a320';
@@ -384,6 +385,7 @@ export function buildLinerpit(M: CabinMaterials) {
     };
 
   // ---------- autopilot panel (FCU) ----------
+  let fcuMesh: THREE.Mesh;
   const fcuMat = surface(1024, 128, 8, (g, _t, s) => {
     blank(g, 1024, 128);
     const f = L(s),
@@ -410,7 +412,7 @@ export function buildLinerpit(M: CabinMaterials) {
     );
   });
   {
-    const m = mesh(new THREE.PlaneGeometry(0.4, 0.024), fcuMat, shield);
+    const m = (fcuMesh = mesh(new THREE.PlaneGeometry(0.4, 0.024), fcuMat, shield));
     m.position.set(0, 0.026, 0.0006);
     const knobs: [string, string, number][] = [
       ['spd', 'SPEED', -0.153],
@@ -538,15 +540,18 @@ export function buildLinerpit(M: CabinMaterials) {
   const glassM = new THREE.MeshStandardMaterial({
     color: 0x000000,
     roughness: 0.07,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+    ...onlyLight,
     envMapIntensity: 0.38,
   });
+  /** displays that can be handed to the headset; side: -1 captain, 1 first officer, 0 both */
+  const panes: (Pane & { side: number })[] = [],
+    show = (m: THREE.Mesh, mat: THREE.Material, side = 0) =>
+      pane(panes, m, (mat as THREE.MeshBasicMaterial).map, { side } as Partial<Pane>);
+  show(fcuMesh, fcuMat);
   const unit = (x: number, y: number, mat: THREE.Material, z = 0) => {
     const f = mesh(frameG, bezelM, panel);
     f.position.set(x, y, z);
-    face(DU * 1000 + 1, DU * 1000 + 1, mat, panel, x, y, z + 0.0072);
+    show(face(DU * 1000 + 1, DU * 1000 + 1, mat, panel, x, y, z + 0.0072), mat, Math.abs(x) > 0.3 ? Math.sign(x) : 0);
     face(DU * 1000, DU * 1000, glassM, panel, x, y, z + 0.0078).renderOrder = 4;
     for (const [a, b] of [
       [-1, -1],
@@ -601,7 +606,7 @@ export function buildLinerpit(M: CabinMaterials) {
     text(g, t.altFt.toFixed(0), 220, 336, 46, WHITE, 'right');
   });
   box(0.088, 0.128, 0.016, 0.008, M.black, -0.178, 0.085, 0.012, panel);
-  mesh(new THREE.PlaneGeometry(0.076, 0.114), stby, panel).position.set(-0.178, 0.085, 0.0204);
+  show(mesh(new THREE.PlaneGeometry(0.076, 0.114), stby, panel), stby).position.set(-0.178, 0.085, 0.0204);
   for (const y of [-0.035, -0.125]) {
     const k = new THREE.Group();
     k.position.set(-0.178, y, 0.0115);
@@ -692,7 +697,7 @@ export function buildLinerpit(M: CabinMaterials) {
       'center',
     );
   });
-  mesh(new THREE.PlaneGeometry(0.11, 0.11), gearM, panel).position.set(0.175, 0.121, 0.0122);
+  show(mesh(new THREE.PlaneGeometry(0.11, 0.11), gearM, panel), gearM).position.set(0.175, 0.121, 0.0122);
   target('sw:autobrk', 'AUTOBRAKE', new THREE.Vector3(0.175, 0.11, 0.016), 0.032, panel);
 
   // ---------- pedestal ----------
@@ -771,7 +776,7 @@ export function buildLinerpit(M: CabinMaterials) {
     for (const s of [-1, 1]) {
       face(150, 240, keysM, f, s * 0.155, 0, 0.0006);
       box(0.108, 0.084, 0.006, 0.004, M.black, s * 0.155, 0.068, 0.001, f);
-      face(98, 73, mcdu, f, s * 0.155, 0.068, 0.0045);
+      show(face(98, 73, mcdu, f, s * 0.155, 0.068, 0.0045), mcdu, s);
       face(98, 73, glassM, f, s * 0.155, 0.068, 0.0052).renderOrder = 4;
     }
   }
@@ -1160,6 +1165,12 @@ export function buildLinerpit(M: CabinMaterials) {
     gear,
     masters,
     park,
+    /** displays in front of the pilot's seat */
+    panes: () => {
+      const mine = panes.filter((x) => !x.side || x.side === LINER.side);
+      // the two main displays first
+      return [...mine.filter((x) => x.side), ...mine.filter((x) => !x.side)];
+    },
     update(t: Telemetry, s: PanelState, dt: number) {
       const f = L(s);
       overhead.update(f.sys, s.time);

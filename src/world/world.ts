@@ -143,8 +143,8 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       fog.density = mood.haze + deep * deep * 0.011;
       fog.color.copy(sky.horizon.value).lerp(white.copy(sky.shade.value).lerp(sky.lit.value, 0.6), deep);
       // keep the aircraft near the drawing origin: graphics cards count in 32 bits
-      const cell = 4096,
-        far = Math.max(Math.abs(f.pos.x), Math.abs(f.pos.z)) > 12000;
+      const cell = 2048,
+        far = Math.max(Math.abs(f.pos.x), Math.abs(f.pos.z)) > 3000;
       if (!far) origin.set(0, 0, 0);
       else if (Math.abs(f.pos.x - origin.x) > cell || Math.abs(f.pos.z - origin.z) > cell)
         origin.set(Math.round(f.pos.x / cell) * cell, 0, Math.round(f.pos.z / cell) * cell);

@@ -124,3 +124,8 @@ only see meshes on the `CAST_CABIN` and `CAST_GROUND` layers.
 
 Sun shadows use two maps (`world/shadows.ts`): a tight one for the cabin and a wide one for the aircraft's shadow on the
 ground. Both are fixed to the aircraft, so on frames where a headset skips redrawing them they still move with it.
+
+## Sharp screens in the headset
+`src/xr/panes.ts` gives the tablet and the displays to the headset as WebXR quad layers behind the 3D picture. Their meshes
+turn into holes (no colour, no opacity), so everything in front still covers them. Anything transparent drawn over a screen
+must leave the opacity alone: use `onlyLight` for reflections. `src/xr/quality.ts` adjusts picture size and edge blur.

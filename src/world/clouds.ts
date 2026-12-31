@@ -7,7 +7,7 @@ import { type Cover, sky, SUN_DIR } from './mood';
 
 const CELL = 5200,
   REACH = LOW_MEMORY ? 2 : 3,
-  MAX = LOW_MEMORY ? 900 : 2600,
+  MAX = LOW_MEMORY ? 1500 : 2800,
   PUFFS = LOW_MEMORY ? 28 : 56;
 
 interface Cloud {
@@ -246,7 +246,8 @@ export function buildClouds(scene: THREE.Scene) {
         const d = Math.hypot((p.x - c.x) / c.r, (p.z - c.z) / (c.r * 0.85), (p.y - c.y - c.h * 0.4) / (c.h * 0.75));
         deep = Math.max(deep, 1 - THREE.MathUtils.smoothstep(d, 0.55, 1));
       }
-      if (tick++ % 24 === 0) {
+      // often, so that only a few change places at a time
+      if (tick++ % 3 === 0) {
         // farthest first; near the aircraft in the scene, so small numbers go to the graphics card
         order.length = 0;
         for (const c of list)

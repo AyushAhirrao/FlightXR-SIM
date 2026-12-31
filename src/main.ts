@@ -30,7 +30,8 @@ import { onProgress } from './world/assets';
 import { CAST_CABIN, CAST_GROUND } from './world/shadows';
 import { mood } from './world/mood';
 import { buildWorld, heightAt, isPaved } from './world/world';
-import { applyStep, Governor, prepareSession } from './xr/quality';
+import { Panes } from './xr/panes';
+import { applyStep, Governor, prepareSession, STEPS } from './xr/quality';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const msgEl = $('msg'),
@@ -134,6 +135,7 @@ const setup: Setup = (() => {
     weather: 'breezy',
     time: 'day',
     clouds: 'random',
+    sharp: true,
   };
   try {
     Object.assign(d, JSON.parse(stored('setup') ?? '{}'));
@@ -236,6 +238,18 @@ async function boot() {
     tag(p.cabin.root, false);
   }
   efb.lit(world.cabinEnv);
+  // The cockpit hides more than half of the view: drawn first, nothing is computed behind it. The sky fills what is left.
+  for (const o of [ac.cabin.root, jet.cabin.root, liner.cabin.root, efb.root, ac.hands.left, ac.hands.right])
+    o.traverse((c) => {
+      const m = (c as THREE.Mesh).material as THREE.Material;
+      if (m && !Array.isArray(m) && !m.transparent && c.renderOrder === 0) c.renderOrder = -20;
+    });
+  const panes = new Panes(renderer, glow.screens);
+  const cockpitPanes = () =>
+    panes.show([
+      efb.pane,
+      ...(plane.liner ? liner.cabin.panes() : plane.jet ? jet.cabin.panes() : instruments.panes()),
+    ]);
   const panels = [efb];
   const labels = new PointerLabels();
 
@@ -391,6 +405,18 @@ async function boot() {
         return;
       }
       if (id === 'flood') return flood(S.flood > 1.4 ? 0.2 : S.flood + 0.3);
+      if (id === 'sharp') {
+        setup.sharp = !setup.sharp;
+        keep();
+        home.sync();
+        const s = renderer.xr.getSession();
+        if (s) panes.start(s, setup.sharp);
+        return banner(
+          setup.sharp && panes.why ? `Sharp screens: ${panes.why}` : `Sharp screens ${setup.sharp ? 'on' : 'off'}`,
+          '#cfe3ff',
+          2,
+        );
+      }
       if (id === 'stick') {
         input.pickStick = !input.pickStick;
         input.aims.stick = null;
@@ -506,6 +532,7 @@ async function boot() {
     efb.place(plane.model.cabin.root, plane.eye, kindNow(), on, renderer.xr.isPresenting);
     void seatCrew();
     applyView();
+    cockpitPanes();
   }
   const kindNow = (): Kind => (plane.liner ? 'a320' : plane.jet ? 'f22' : 'c172');
   input.pickStick = stored('pick') !== '0';
@@ -865,15 +892,19 @@ async function boot() {
   if (vr) {
     btnVR.onclick = async () => {
       try {
-        const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+        const session = await navigator.xr.requestSession('immersive-vr', {
+          optionalFeatures: ['local-floor', 'layers'],
+        });
         prepareSession(renderer, session);
         await renderer.xr.setSession(session);
+        panes.start(session, setup.sharp);
         if (session.supportedFrameRates?.includes(72)) await session.updateTargetFrameRate(72).catch(() => {});
         sound.start();
         ui.hidden = true;
         await begin();
         S.recenterIn = 20;
         session.addEventListener('end', () => {
+          panes.stop();
           ui.hidden = false;
           S.flying = false;
           home.sync();
@@ -894,7 +925,10 @@ async function boot() {
   const governor = new Governor();
   const clock = new THREE.Timer(),
     hud = $('hud');
-  let dbgT = 0;
+  let dbgT = 0,
+    stats = '',
+    frames = 0,
+    since = 0;
   let sticky = '';
   /** Navigation, and the autopilot or copilot on the controls. */
   function assist(dt: number) {
@@ -1007,6 +1041,8 @@ async function boot() {
         clouds: setup.clouds,
         pick: input.pickStick,
         flood: S.flood,
+        sharp: setup.sharp,
+        stats: xr ? stats : '',
         draft,
       },
       dt,
@@ -1027,6 +1063,12 @@ async function boot() {
     );
 
     if (xr) {
+      frames++;
+      if ((since += clock.getDelta()) > 2) {
+        const b = renderer.xr.getBaseLayer() as XRProjectionLayer & XRWebGLLayer;
+        stats = `${Math.round(frames / since)} pictures a second  ·  ${Math.round((b?.textureWidth ?? b?.framebufferWidth ?? 0) * STEPS[governor.step][0])} px, step ${governor.step}  ·  sharp screens ${panes.count || panes.why}`;
+        frames = since = 0;
+      }
       if (S.recenterIn > 0 && --S.recenterIn === 0) {
         input.recenter();
         applyStep(renderer, governor.step);
@@ -1112,6 +1154,7 @@ async function boot() {
     if (ticks === 1) fly('f22');
     if (ticks === 3) fly('a320');
     if (ticks === 5) fly(setup.kind);
+    if (xr) panes.update(plane.model.root, plane.ac.rig);
     renderer.render(scene, camera);
     // each cockpit is photographed once for the reflections in its own windows
     if (ticks === 0 || ticks === 2 || ticks === 4 || ticks === 7)
@@ -1146,6 +1189,7 @@ async function boot() {
     get flight() {
       return flight;
     },
+    panes,
     get mate() {
       return mate;
     },

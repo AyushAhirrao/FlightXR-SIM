@@ -61,6 +61,9 @@ export interface EfbState {
   /** the right thumbstick works switches */
   pick: boolean;
   flood: number;
+  sharp: boolean;
+  /** how the picture is doing, headset only */
+  stats: string;
   /** flight being put together on the "New flight" page */
   draft: { from: AirportId; to: AirportId; kind: Kind; cruise: number };
 }
@@ -854,12 +857,10 @@ export class Efb extends Panel {
       ['weather', `Wind: ${s.weather}`],
       ['flood', `Cockpit light: ${Math.round(s.flood * 100)}%`],
       ...(s.xr
-        ? ([['stick', `Right stick: ${s.pick ? 'switches' : 'flying'}`, s.pick, '#1f7a4a']] as [
-            string,
-            string,
-            boolean,
-            string,
-          ][])
+        ? ([
+            ['stick', `Right stick: ${s.pick ? 'switches' : 'flying'}`, s.pick, '#1f7a4a'],
+            ['sharp', `Sharp screens: ${s.sharp ? 'on' : 'off'}`, s.sharp, '#1f7a4a'],
+          ] as [string, string, boolean, string][])
         : []),
       ['view', 'Outside view'],
       ['center', 'Re-centre view'],
@@ -892,5 +893,6 @@ export class Efb extends Panel {
         col ?? COL.blue,
       ),
     );
+    if (s.stats) this.text(s.stats, x, H - 34, 20, COL.dim, 'left', 500, w);
   }
 }
