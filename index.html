@@ -4,192 +4,106 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SkyForge XR</title>
+    <meta name="description" content="Flight simulator for VR headsets and desktop browsers" />
     <link rel="icon" href="data:," />
-    <style>
-      html,
-      body {
-        margin: 0;
-        height: 100%;
-        background: #0b1020;
-        color: #fff;
-        font-family: system-ui, sans-serif;
-        overflow: hidden;
-      }
-      canvas {
-        display: block;
-      }
-      #ui {
-        position: fixed;
-        inset: 0;
-        z-index: 10;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: rgba(5, 8, 18, 0.72);
-      }
-      #card {
-        width: min(460px, 92vw);
-        padding: 28px 30px;
-        background: #121a2e;
-        border: 1px solid #2a3a62;
-        border-radius: 18px;
-        text-align: center;
-      }
-      h1 {
-        margin: 0 0 16px;
-        font-size: 28px;
-        letter-spacing: 0.04em;
-      }
-      p.sub {
-        margin: 0 0 20px;
-        opacity: 0.65;
-        font-size: 14px;
-      }
-      .btns {
-        display: flex;
-        gap: 12px;
-        justify-content: center;
-        flex-wrap: wrap;
-      }
-      button {
-        font-size: 18px;
-        padding: 14px 22px;
-        border-radius: 12px;
-        border: 1px solid #8ab4ff;
-        background: #1d2a4a;
-        color: #fff;
-        cursor: pointer;
-      }
-      button:disabled {
-        opacity: 0.4;
-        cursor: not-allowed;
-      }
-      #load {
-        margin: 6px 0 4px;
-      }
-      #track {
-        position: relative;
-        height: 8px;
-        border-radius: 4px;
-        background: #26324f;
-        overflow: hidden;
-      }
-      #bar {
-        display: block;
-        height: 100%;
-        background: #8ab4ff;
-        transform: scaleX(0);
-        transform-origin: left;
-        transition: transform 0.2s;
-      }
-      /* runs on the compositor, so it keeps moving while the main thread is busy */
-      #track::after {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
-        animation: sweep 1.3s linear infinite;
-      }
-      @keyframes sweep {
-        from {
-          transform: translateX(-100%);
-        }
-        to {
-          transform: translateX(100%);
-        }
-      }
-      #stage {
-        margin-top: 12px;
-        font-size: 15px;
-        font-variant-numeric: tabular-nums;
-        opacity: 0.85;
-      }
-      .pick {
-        display: flex;
-        margin: 0 0 18px;
-        padding: 4px;
-        border-radius: 12px;
-        background: #0b1122;
-      }
-      .pick button {
-        flex: 1;
-        padding: 10px 8px;
-        border: 0;
-        border-radius: 9px;
-        background: none;
-        font-size: 16px;
-        opacity: 0.65;
-      }
-      .pick button[aria-pressed='true'] {
-        background: #2c4278;
-        opacity: 1;
-      }
-      .btns[hidden] {
-        display: none;
-      }
-      small {
-        display: block;
-        margin-top: 18px;
-        opacity: 0.5;
-        font-size: 12px;
-      }
-      #msg {
-        position: fixed;
-        top: 20px;
-        left: 0;
-        right: 0;
-        text-align: center;
-        font-size: 24px;
-        font-weight: 600;
-        z-index: 9;
-        text-shadow: 0 2px 6px #000;
-        opacity: 0;
-        transition: opacity 0.4s;
-        padding: 0 16px;
-        pointer-events: none;
-      }
-      #hud {
-        position: fixed;
-        bottom: 10px;
-        left: 0;
-        right: 0;
-        text-align: center;
-        font:
-          600 17px ui-monospace,
-          monospace;
-        z-index: 9;
-        text-shadow: 0 1px 3px #000;
-        pointer-events: none;
-      }
-    </style>
+    <link rel="stylesheet" href="/src/ui/home.css" />
   </head>
   <body>
-    <div id="msg"></div>
+    <div id="msg" role="status"></div>
     <div id="hud"></div>
     <div id="ui">
-      <div id="card">
-        <h1>SKYFORGE XR</h1>
+      <header>
+        <div class="logo">
+          <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+            <path d="M30 6 2 15l9 4 3 10 5-7 8 5z" fill="currentColor" />
+          </svg>
+          SkyForge <b>XR</b>
+        </div>
+        <nav role="tablist">
+          <button role="tab" data-tab="fly" aria-selected="true">Flight plan</button>
+          <button role="tab" data-tab="school" aria-selected="false">Flight school</button>
+          <button role="tab" data-tab="keys" aria-selected="false">Controls</button>
+        </nav>
+      </header>
+
+      <main>
+        <section data-page="fly" class="fly">
+          <div id="crafts" class="col" aria-label="Aircraft"></div>
+          <div class="mapbox">
+            <canvas id="map" aria-label="Route map"></canvas>
+            <div class="zoom">
+              <button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button
+              ><button id="zall" aria-label="Show the whole route">All</button>
+            </div>
+          </div>
+          <div class="col brief">
+            <h1 id="title"></h1>
+            <dl id="sums"></dl>
+            <ul id="warn"></ul>
+            <div class="form">
+              <label
+                >From
+                <select id="from"></select
+              ></label>
+              <label
+                >To
+                <select id="to"></select
+              ></label>
+              <label id="cruiseRow"
+                >Cruise altitude <output id="cruiseVal"></output><input id="cruise" type="range"
+              /></label>
+              <div class="f">
+                <span>Copilot</span>
+                <div id="crew" class="seg"></div>
+                <small id="crewNote"></small>
+              </div>
+              <div class="f">
+                <span>In the other seat</span>
+                <div id="look" class="seg"></div>
+              </div>
+              <div class="f">
+                <span>Weather</span>
+                <div id="weather" class="seg"></div>
+              </div>
+            </div>
+            <h2>Briefing</h2>
+            <ol id="steps"></ol>
+            <h2>Route</h2>
+            <table class="route">
+              <thead>
+                <tr>
+                  <th>Point</th>
+                  <th>Hdg</th>
+                  <th>NM</th>
+                  <th>ft</th>
+                  <th>kt</th>
+                </tr>
+              </thead>
+              <tbody id="fixes"></tbody>
+            </table>
+          </div>
+        </section>
+        <section data-page="school" class="school" hidden>
+          <div id="lessons" class="col"></div>
+          <article id="lesson"></article>
+        </section>
+        <section data-page="keys" class="keys" hidden><article id="keys"></article></section>
+      </main>
+
+      <footer>
         <div id="load">
+          <div id="stage">Loading</div>
           <div id="track"><i id="bar"></i></div>
-          <div id="stage" role="status">Loading</div>
-        </div>
-        <div class="pick">
-          <button data-airport="ksba" aria-pressed="true">Santa Barbara</button
-          ><button data-airport="vabb" aria-pressed="false">Mumbai</button>
-        </div>
-        <div class="pick" id="pick">
-          <button data-plane="c172" aria-pressed="true">Cessna 172</button
-          ><button data-plane="f22" aria-pressed="false">F-22 Raptor</button
-          ><button data-plane="a320" aria-pressed="false">Airbus A320</button>
-        </div>
-        <div class="btns" id="btns" hidden>
-          <button id="btnVR" disabled>Enter VR</button><button id="btnDesktop" disabled>Desktop</button>
         </div>
         <small
-          >Imagery USGS, Copernicus Sentinel-2 · Map ©
-          <a href="https://www.openstreetmap.org/copyright" style="color: inherit">OpenStreetMap</a></small
+          >Photos USGS, Copernicus Sentinel-2 · Map ©
+          <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Not for real navigation</small
         >
-      </div>
+        <div class="btns" id="btns">
+          <button id="btnDesktop" disabled>Fly on this screen</button
+          ><button id="btnVR" class="main" disabled>Fly in VR</button>
+        </div>
+      </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

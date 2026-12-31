@@ -72,10 +72,18 @@ export const leverThrust = (l: number) =>
   l < A320.clb ? (l / A320.clb) * 0.88 : 0.88 + ((l - A320.clb) / (1 - A320.clb)) * 0.12;
 const thrustLever = (p: number) => (p < 0.88 ? (p / 0.88) * A320.clb : A320.clb + ((p - 0.88) / 0.12) * (1 - A320.clb));
 
-export type Vertical = 'ALT' | 'VS' | 'GS' | 'LAND' | 'FLARE';
-export type Lateral = 'HDG' | 'LOC' | 'ROLLOUT';
+export type Vertical = 'ALT' | 'VS' | 'PATH' | 'GS' | 'LAND' | 'FLARE';
+export type Lateral = 'HDG' | 'NAV' | 'LOC' | 'ROLLOUT';
+
+/** A loaded flight plan, as the autopilot sees it. */
+export interface RouteGuide {
+  guide: { altFt: number; spd: number; vs: number };
+  bankFor(f: Flight, limit: number): number;
+}
 
 export class Airliner extends Flight {
+  /** flight plan for NAV and managed altitude */
+  route: RouteGuide | null = null;
   // assigned in reset(), which runs inside the base constructor
   declare sys: Systems;
   /** actual slat / flap position between lever settings */
@@ -245,6 +253,15 @@ export class Airliner extends Flight {
     }
     return a.on;
   }
+  /** Follow the flight plan: track, altitude and speed. */
+  navOn(quiet = false) {
+    const a = this.ap;
+    if (!this.route || this.onGround || (!quiet && this.tel.agl < 30)) return false;
+    a.on = true;
+    a.lat = 'NAV';
+    a.ver = 'PATH';
+    return true;
+  }
   toggleAthr() {
     const a = this.ap;
     a.athr = !a.athr;
@@ -277,19 +294,32 @@ export class Airliner extends Flight {
       stickP = stickR = 0;
       const wrap = (x: number) => ((((x + 180) % 360) + 360) % 360) - 180;
       if (a.appr && t.ilsValid) {
-        if (a.lat === 'HDG' && Math.abs(t.locDeg) < 2.2) a.lat = 'LOC';
-        if (a.lat === 'LOC' && (a.ver === 'ALT' || a.ver === 'VS') && Math.abs(t.gs_dev) < 0.35) a.ver = 'GS';
+        const near = a.lat === 'NAV' ? Math.abs(t.locDeg) < 1.2 && Math.abs(drift) < 12 : Math.abs(t.locDeg) < 2.2;
+        if ((a.lat === 'HDG' || a.lat === 'NAV') && near) a.lat = 'LOC';
+        if (a.lat === 'LOC' && (a.ver === 'ALT' || a.ver === 'VS' || a.ver === 'PATH') && Math.abs(t.gs_dev) < 0.35)
+          a.ver = 'GS';
       }
       if (a.lat === 'LOC') {
         // track back to the centre line: intercept angle from the offset, damped by the drift towards it
         const want = clamp(-across * 0.028 - drift * 0.05, -25, 25),
           trk = Math.atan2(drift, closing) / D;
         bankCmd = clamp((want - trk) * 1.5, -25, 25);
+      } else if (a.lat === 'NAV' && this.route) {
+        bankCmd = this.route.bankFor(this, 25);
+        a.hdg = Math.round(t.hdg) % 360;
       } else bankCmd = clamp(wrap(a.hdg - t.hdg) * 1.3, -25, 25);
       if (a.ver === 'GS') {
         const err = this.pos.y - UNDER.restH - RWY.elev - Math.max(0, along - RWY.tdzZ) * Math.tan(RWY.gsAngle * D);
         vsCmd = -this.vel.clone().setY(0).length() * Math.tan(RWY.gsAngle * D) - clamp(err * 0.18, -3, 3);
         if (t.agl < 15) a.ver = 'FLARE';
+        if (this.route && t.agl > 15) a.spd = Math.round(this.managedSpeed(this.route.guide.spd));
+      } else if (a.ver === 'PATH' && this.route) {
+        // planned altitude; climbs are limited by the speed they cost
+        const g = this.route.guide,
+          up = clamp(2300 + (t.ias - a.spd) * 55, 500, 3800);
+        vsCmd = clamp(g.vs + (g.altFt - t.altFt) * 5, -2600, up) / 196.85;
+        a.alt = Math.round(g.altFt / 100) * 100;
+        a.spd = Math.round(this.managedSpeed(g.spd));
       } else if (a.ver === 'FLARE') vsCmd = -Math.max(0.55, t.agl * 0.16);
       else {
         const err = (a.alt - t.altFt) / FT;
@@ -336,6 +366,12 @@ export class Airliner extends Flight {
     }
     pCmd = clamp(pCmd, -15 * D, 15 * D);
     return { qCmd, pCmd };
+  }
+
+  /** Plan speed, kept inside what the present flaps allow. On the glide path it comes down to the landing speed. */
+  managedSpeed(plan: number) {
+    const top = CONF[clamp(this.ctl.flaps, 0, 4)].vfe - 6;
+    return clamp(plan, Math.min(top, Math.max(128, this.vls + 3)), top);
   }
 
   private power2(h: number) {

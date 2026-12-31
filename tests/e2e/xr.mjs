@@ -33,6 +33,21 @@ try {
     d.installRuntime({ forceInstall: true });
     window.xr = d;
   });
+  // alone in the cockpit: a copilot would work the same controls
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'setup',
+      JSON.stringify({
+        kind: 'c172',
+        from: 'ksba',
+        to: 'ksba',
+        cruise: 1500,
+        crew: 'off',
+        look: 'none',
+        weather: 'calm',
+      }),
+    ),
+  );
   await page.goto('http://localhost:4199/?plane=c172');
   await page
     .waitForFunction(() => window.__sim && !document.getElementById('btnVR').disabled, null, { timeout: 60000 })
@@ -158,17 +173,26 @@ try {
   const running = () => page.evaluate(() => window.__sim.flight.running);
   assert.equal(await running(), false, 'idle cut-off stops the engine');
 
-  // panel: X opens it, a fingertip presses START ENGINE once
+  // tablet: X brings it closer, a fingertip presses the start button once
   await press('left', 'x-button', 1);
   await wait();
   await press('left', 'x-button', 0);
-  assert.ok(await page.evaluate(() => window.__sim.menu.open), 'X opens the panel');
+  await page.evaluate(() => window.__sim.input.act('e:page:sim'));
+  await wait(900);
+  assert.ok(await page.evaluate(() => window.__sim.efb.up), 'X brings the tablet closer');
+  /** centre of a tablet button, metres from the middle of the screen */
+  const spot = (id) =>
+    page.evaluate((id) => {
+      const e = window.__sim.efb,
+        b = e.btns.find((q) => q.id === id);
+      return [((b.x + b.w / 2) / e.W - 0.5) * e.PW, (0.5 - (b.y + b.h / 2) / e.H) * e.PH];
+    }, id);
   /** move the right fingertip to a panel point (metres from its centre, z towards the pilot) */
   const finger = async (x, y, z) => {
     await page.evaluate(
       ([x, y, z]) => {
         const s = window.__sim,
-          d = s.camera.position.clone().set(x, y, z).applyMatrix4(s.menu.root.matrix).sub(s.input.hands.right.tip),
+          d = s.camera.position.clone().set(x, y, z).applyMatrix4(s.efb.root.matrix).sub(s.input.hands.right.tip),
           k = d.length();
         d.transformDirection(s.ac.rig.matrix.clone().invert()).multiplyScalar(k);
         const c = window.xr.controllers.right.position;
@@ -178,24 +202,27 @@ try {
     );
     await wait(150);
   };
-  const row = (i) => 0.27 * (1165 / 832) * (0.5 - (238 + 132.43 * (i + 0.5)) / 1165);
-  await finger(-0.067, row(1), 0.05);
-  await finger(-0.067, row(1), -0.01);
+  const start = await spot('start');
+  await finger(...start, 0.05);
+  await finger(...start, -0.01);
   await wait(3500);
   assert.equal(await running(), true, 'START ENGINE by fingertip');
   assert.ok((await state()).mix > 0.85, 'START sets the mixture rich');
   // pointing: aim the ray at PARK BRAKE and pull the trigger
   const park0 = (await state()).park;
-  await page.evaluate((y) => {
-    const s = window.__sim,
-      V = s.camera.position,
-      o = V.clone().set(0.067, y, 0.3).applyMatrix4(s.menu.root.matrix),
-      d = V.clone().set(0, 0, -1).transformDirection(s.menu.root.matrix);
-    const q = s.camera.quaternion.clone().setFromUnitVectors(V.clone().set(0, 0, -1), d);
-    const v = o.applyMatrix4(s.ac.rig.matrix.clone().invert());
-    window.xr.controllers.right.position.set(v.x, v.y + window.__head, v.z);
-    window.xr.controllers.right.quaternion.set(q.x, q.y, q.z, q.w);
-  }, row(1));
+  await page.evaluate(
+    ([x, y]) => {
+      const s = window.__sim,
+        V = s.camera.position,
+        o = V.clone().set(x, y, 0.2).applyMatrix4(s.efb.root.matrix),
+        d = V.clone().set(0, 0, -1).transformDirection(s.efb.root.matrix);
+      const q = s.camera.quaternion.clone().setFromUnitVectors(V.clone().set(0, 0, -1), d);
+      const v = o.applyMatrix4(s.ac.rig.matrix.clone().invert());
+      window.xr.controllers.right.position.set(v.x, v.y + window.__head, v.z);
+      window.xr.controllers.right.quaternion.set(q.x, q.y, q.z, q.w);
+    },
+    await spot('park'),
+  );
   await wait();
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-menu.') });
   await press('right', 'trigger', 1);
@@ -209,7 +236,7 @@ try {
     window.__sim.input.act('menu');
   });
   await wait(600);
-  console.log('ok mixture lock, engine restart, panel by finger and pointer');
+  console.log('ok mixture lock, engine restart, tablet by finger and pointer');
 
   // both hands on the wheel: turn right
   await place('left', [Y.cx - 0.137, Y.cy + 0.045, Y.z]);

@@ -1,16 +1,14 @@
-// Pop-up flight guide. It turns to the page for the current phase of flight by itself and ticks items off as they are done.
-import type * as THREE from 'three';
+// Checklists for the tablet: they turn to the page for the current phase of flight by themselves and tick items off.
 import type { Airliner } from '../sim/a320';
 import type { Jet } from '../sim/f22';
 import type { Flight } from '../sim/flight';
 import { RWY } from '../sim/places';
-import type { Kind } from './menu';
-import { Panel } from './panel';
+import type { CraftId as Kind } from '../sim/route';
 
 type Phase = 'before' | 'takeoff' | 'climb' | 'cruise' | 'approach' | 'landing' | 'after';
 /** what to do, target, key, VR control, done? (undefined = information only) */
-type Row = [what: string, target: string, key: string, vr: string, ok?: (f: Flight) => boolean];
-interface Page {
+export type Row = [what: string, target: string, key: string, vr: string, ok?: (f: Flight) => boolean];
+export interface Page {
   title: string;
   phase?: Phase;
   rows: Row[];
@@ -231,7 +229,7 @@ const A320: Page[] = [
       ['Autopilot', 'ON', 'N', 'AP button', (f) => bus(f).ap.on],
       ['Speed to 10,000 ft', '250 kt', '', '', (f) => T(f).ias < 262],
     ],
-    note: 'Set heading, altitude and speed with the knobs.',
+    note: 'With a flight plan, NAV follows the route by itself.',
   },
   {
     title: 'CRUISE',
@@ -301,51 +299,28 @@ const A320: Page[] = [
     note: 'The computers stop you from passing these.',
   },
 ];
-const PAGES: Record<Kind, Page[]> = { c172: C172, f22: F22, a320: A320 };
+export const PAGES: Record<Kind, Page[]> = { c172: C172, f22: F22, a320: A320 };
 
-const W = 780,
-  H = 960,
-  FOOT = 96;
-
-export class Guide extends Panel {
+export class Checklists {
   private kind: Kind = 'c172';
-  private page = 0;
-  private auto = true;
+  page = 0;
+  auto = true;
   private phase: Phase = 'before';
-  constructor() {
-    super(W, H, 0.27);
-  }
-  place(parent: THREE.Object3D, eye: THREE.Vector3, kind: Kind, swapped: boolean) {
+
+  use(kind: Kind) {
     this.kind = kind;
     this.page = 0;
     this.auto = true;
-    // on the side opposite the menu
-    const s = kind === 'c172' && swapped ? 1 : -1;
-    this.root.scale.setScalar(kind === 'c172' ? 0.8 : 1);
-    this.put(
-      parent,
-      eye,
-      s * (kind === 'c172' ? 0.17 : 0.29),
-      kind === 'c172' ? -0.05 : -0.08,
-      kind === 'c172' ? -0.34 : -0.45,
-    );
+    this.phase = 'before';
   }
-  protected hit(u: number, v: number) {
-    return v < H - FOOT ? -1 : Math.floor(u / (W / 4));
+  get list() {
+    return PAGES[this.kind];
   }
-  protected idOf(i: number) {
-    return ['g:prev', 'g:next', 'g:auto', 'guide'][i];
+  turn(by: number) {
+    const n = this.list.length;
+    this.auto = false;
+    this.page = (this.page + by + n) % n;
   }
-  act(id: string) {
-    const n = PAGES[this.kind].length;
-    if (id === 'g:auto') this.auto = !this.auto;
-    else {
-      this.auto = false;
-      this.page = (this.page + (id === 'g:next' ? 1 : n - 1)) % n;
-    }
-    this.acc = 1;
-  }
-
   /** Where in the flight are we? Small steps back are ignored so the page does not flicker. */
   private where(f: Flight): Phase {
     const t = f.tel,
@@ -364,118 +339,11 @@ export class Guide extends Panel {
     return p === 'climb' && t.vsFpm > 150 ? 'climb' : 'cruise';
   }
 
-  update(f: Flight, xr: boolean, dt: number) {
-    const now = this.where(f);
-    if (now !== this.phase) {
-      this.phase = now;
-      this.acc = 1;
-    }
-    if (this.auto) {
-      const list = PAGES[this.kind],
-        i = list.findIndex((p) => p.phase === this.phase);
-      // the F-22 has one page for climb and cruise speed, and shows manoeuvres in level flight
-      if (i >= 0) this.page = i;
-    }
-    if (!this.open) return;
-    if (this.flashT > 0 && (this.flashT -= dt) <= 0) this.flash = -1;
-    if ((this.acc += dt) < 0.25) return;
-    this.acc = 0;
-    const g = this.g,
-      p = PAGES[this.kind][this.page],
-      t = f.tel;
-    const text = (
-      s: string,
-      x: number,
-      y: number,
-      px: number,
-      col: string,
-      al: CanvasTextAlign = 'left',
-      max = 999,
-      w = 600,
-    ) => {
-      g.font = `${w} ${px}px system-ui, "Helvetica Neue", Arial, sans-serif`;
-      g.textAlign = al;
-      g.textBaseline = 'middle';
-      g.fillStyle = col;
-      g.fillText(s, x, y, max);
-    };
-    g.clearRect(0, 0, W, H);
-    g.fillStyle = 'rgba(12,17,24,.95)';
-    g.beginPath();
-    g.roundRect(0, 0, W, H, 30);
-    g.fill();
-    text(p.title, 32, 50, 44, '#fff', 'left', 560, 700);
-    text(
-      this.auto ? 'AUTO PAGE' : `${this.page + 1} / ${PAGES[this.kind].length}`,
-      W - 32,
-      50,
-      24,
-      this.auto ? '#6fe39a' : '#9aabbd',
-      'right',
-    );
-    // live numbers with the target speed for this phase
-    const good = !p.speed || f.onGround || between(t.ias, p.speed[0], p.speed[1]);
-    g.fillStyle = '#18222f';
-    g.beginPath();
-    g.roundRect(24, 88, W - 48, 104, 16);
-    g.fill();
-    const live: [string, string, string][] = [
-      [p.speed ? `SPEED (${p.speed[0]}-${p.speed[1]})` : 'SPEED kt', t.ias.toFixed(0), good ? '#fff' : '#ffb347'],
-      ['HEIGHT ft', Math.max(0, t.agl * 3.281).toFixed(0), '#fff'],
-      ['CLIMB ft/min', String(Math.round(t.vsFpm / 50) * 50 || 0), '#fff'],
-      ['NOSE / AOA', `${t.pitch.toFixed(0)}° / ${t.alpha.toFixed(0)}°`, '#fff'],
-    ];
-    live.forEach(([a, b, c], i) => {
-      const x = 24 + ((W - 48) / 4) * (i + 0.5);
-      text(a, x, 114, 20, '#93a5b8', 'center', 170);
-      text(b, x, 158, 42, c, 'center', 170);
-    });
-    let y = 236;
-    for (const [what, target, key, vr, ok] of p.rows) {
-      const done = ok?.(f);
-      if (ok) {
-        g.strokeStyle = done ? '#4fdc86' : '#5c6b7b';
-        g.lineWidth = 4;
-        g.beginPath();
-        g.roundRect(32, y - 17, 34, 34, 8);
-        g.stroke();
-        if (done) {
-          g.strokeStyle = '#4fdc86';
-          g.lineWidth = 6;
-          g.beginPath();
-          g.moveTo(40, y);
-          g.lineTo(47, y + 8);
-          g.lineTo(59, y - 9);
-          g.stroke();
-        }
-      } else {
-        g.fillStyle = '#5c6b7b';
-        g.beginPath();
-        g.arc(49, y, 5, 0, 7);
-        g.fill();
-      }
-      const how = xr ? vr : key;
-      text(what, 84, y, 30, done ? '#a9c7b5' : '#fff', 'left', 290);
-      text(target, 390, y, 29, done ? '#4fdc86' : '#ffd479', 'left', how ? 200 : 350);
-      if (how) {
-        g.fillStyle = '#22344c';
-        g.beginPath();
-        g.roundRect(W - 176, y - 22, 152, 44, 9);
-        g.fill();
-        text(how, W - 100, y, 26, '#cfe0ff', 'center', 138);
-      }
-      y += 66;
-    }
-    if (p.note) text(p.note, 32, H - FOOT - 34, 27, '#c5d2df', 'left', W - 64, 500);
-    ['‹ BACK', 'NEXT ›', this.auto ? 'AUTO ✓' : 'AUTO', 'CLOSE'].forEach((b, i) => {
-      const x = (W / 4) * i,
-        hot = Object.values(this.hover).includes(i);
-      g.fillStyle = this.flash === i ? '#7db0ff' : i === 2 && this.auto ? '#23603f' : hot ? '#38557c' : '#1d2b3d';
-      g.beginPath();
-      g.roundRect(x + 10, H - FOOT + 6, W / 4 - 20, FOOT - 22, 16);
-      g.fill();
-      text(b, x + W / 8, H - FOOT / 2 - 4, 30, '#fff', 'center');
-    });
-    this.tex.needsUpdate = true;
+  update(f: Flight) {
+    this.phase = this.where(f);
+    if (!this.auto) return;
+    // the F-22 has one page for climb and cruise speed, and shows manoeuvres in level flight
+    const i = this.list.findIndex((p) => p.phase === this.phase);
+    if (i >= 0) this.page = i;
   }
 }

@@ -7,18 +7,24 @@ import { buildInstruments, type PanelState } from './cockpit/instruments';
 import { buildJet } from './cockpit/jet';
 import { buildLiner } from './cockpit/liner';
 import { captureRoom } from './cockpit/glass';
-import { DECK, deckEye, EYE, JET, JET_EYE, LINER, setSeat } from './cockpit/layout';
-import { Guide } from './cockpit/guide';
-import { type Kind, Menu, NEXT } from './cockpit/menu';
+import * as grip from './cockpit/layout';
+import { DECK, deckEye, EYE, JET, JET_EYE, LINER, setSeat, YOKE } from './cockpit/layout';
+import { CrewMember } from './cockpit/crew';
+import { Efb, type EfbState } from './cockpit/efb';
+import type { CraftId as Kind } from './sim/route';
 import type { Touch } from './cockpit/panel';
-import { GuideCard, PointerLabels } from './cockpit/pointer';
+import { PointerLabels } from './cockpit/pointer';
 import { mergeStatic, staticCopy } from './cockpit/merge';
 import { Input, type Plane } from './input/input';
 import { A320, Airliner } from './sim/a320';
 import { Jet } from './sim/f22';
-import { Flight, type Telemetry } from './sim/flight';
+import { AutoFlight } from './sim/autoflight';
+import { Copilot, type Reach } from './sim/copilot';
+import { Flight, type Telemetry, WIND } from './sim/flight';
 import { type AirportId, AIRPORTS, frame, RWY, useAirport } from './sim/places';
+import { makePlan, PERF } from './sim/route';
 import type { SwitchId } from './sim/systems';
+import { Home, type Setup, type Weather } from './ui/home';
 import { onProgress } from './world/assets';
 import { CAST_CABIN, CAST_GROUND } from './world/shadows';
 import { buildWorld, heightAt, isPaved } from './world/world';
@@ -112,45 +118,61 @@ function store(key: string, value: string) {
   }
 }
 
-// the aircraft can be chosen while everything is still loading
-const pick = [...document.querySelectorAll<HTMLButtonElement>('[data-plane]')];
-const asked = new URLSearchParams(location.search).get('plane') ?? stored('plane');
-let choice: PlaneId = asked === 'f22' || asked === 'a320' ? asked : 'c172';
-let onChoice = (_id: PlaneId) => {};
-function showChoice(id: PlaneId) {
-  choice = id;
-  for (const b of pick) b.setAttribute('aria-pressed', String(b.dataset.plane === id));
-}
-for (const b of pick)
-  b.onclick = () => {
-    showChoice(b.dataset.plane as PlaneId);
-    onChoice(choice);
+// what to fly, from where to where, with whom: chosen on the start page or on the tablet, and remembered
+const query = new URLSearchParams(location.search);
+const setup: Setup = (() => {
+  const d: Setup = {
+    kind: 'c172',
+    from: 'ksba',
+    to: 'koxr',
+    cruise: 4500,
+    crew: 'assist',
+    look: 'f',
+    weather: 'breezy',
   };
-showChoice(choice);
-
-// where to fly; another region needs its scenery loaded, so it reloads the page
-const places = [...document.querySelectorAll<HTMLButtonElement>('[data-airport]')];
-const wantAirport = new URLSearchParams(location.search).get('airport') ?? stored('airport');
-useAirport(wantAirport && wantAirport in AIRPORTS ? (wantAirport as AirportId) : 'ksba');
-let onAirport = () => {};
-function goTo(id: AirportId) {
-  store('airport', id);
-  if (AIRPORTS[id].region !== frame.region) {
-    const u = new URL(location.href);
-    u.searchParams.set('airport', id);
-    u.searchParams.set('plane', choice);
-    location.href = u.href;
-    return;
+  try {
+    Object.assign(d, JSON.parse(stored('setup') ?? '{}'));
+  } catch {
+    /* damaged settings: use the defaults */
   }
-  useAirport(id);
-  showAirport();
-  onAirport();
+  const plane = query.get('plane'),
+    from = query.get('airport') ?? query.get('from'),
+    to = query.get('to');
+  if (plane && plane in PERF) {
+    if (plane !== d.kind) d.cruise = PERF[plane as Kind].cruiseFt[1];
+    d.kind = plane as Kind;
+  }
+  if (!(d.kind in PERF)) d.kind = 'c172';
+  if (from && from in AIRPORTS) d.from = from as AirportId;
+  if (!(d.from in AIRPORTS)) d.from = 'ksba';
+  if (to && to in AIRPORTS) d.to = to as AirportId;
+  if (!(d.to in AIRPORTS) || AIRPORTS[d.to].region !== AIRPORTS[d.from].region) d.to = d.from;
+  return d;
+})();
+const keep = () => store('setup', JSON.stringify(setup));
+useAirport(setup.from);
+/** Another region needs its scenery loaded, so it reloads the page. */
+function elsewhere() {
+  keep();
+  const u = new URL(location.href);
+  for (const k of ['plane', 'airport', 'from', 'to']) u.searchParams.delete(k);
+  location.href = u.href;
 }
-function showAirport() {
-  for (const b of places) b.setAttribute('aria-pressed', String(b.dataset.airport === RWY.airport));
-}
-for (const b of places) b.onclick = () => goTo(b.dataset.airport as AirportId);
-showAirport();
+
+// the start page works while the scenery is still loading
+let prepare = () => {};
+const home = new Home({
+  setup,
+  changed: (k) => {
+    keep();
+    if (k === 'from' && AIRPORTS[setup.from].region !== frame.region) {
+      setup.to = setup.from;
+      return elsewhere();
+    }
+    prepare();
+  },
+});
+const planHeight = (x: number, z: number) => home.chart.height(x, z);
 
 async function boot() {
   const progress = (f: number, text: string) => {
@@ -173,6 +195,7 @@ async function boot() {
   const jet = buildJet(ac.materials, ac.hands);
   const liner = buildLiner(ac.materials, ac.hands);
   scene.add(ac.root, jet.root, liner.root);
+  const efb = new Efb();
   // material.envMapIntensity only applies to a material's own envMap, not to scene.environment
   scene.traverse((o) => {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
@@ -207,9 +230,8 @@ async function boot() {
     tag(p.ext, true);
     tag(p.cabin.root, false);
   }
-  const menu = new Menu(),
-    guide = new Guide(),
-    panels = [menu, guide];
+  efb.lit(world.cabinEnv);
+  const panels = [efb];
   const labels = new PointerLabels();
 
   interface Craft extends Plane {
@@ -272,9 +294,7 @@ async function boot() {
     ranges: [10, 20, 40],
     shade: [DECK.clone().add(new THREE.Vector3(0, -0.1, -0.2)), 21, new THREE.Vector3(0, 0.5, 0.5), 1.55],
   };
-  const cards = new GuideCard((['c172', 'f22', 'a320'] as const).map((k) => planes[k].targets));
   for (const p of Object.values(planes)) p.flight.turbulence = 1;
-  let wanted = choice;
   let ticks = 0,
     plane = planes.c172,
     flight = plane.flight;
@@ -285,7 +305,20 @@ async function boot() {
     look = new THREE.Vector3(),
     up = new THREE.Vector3();
   sound.muted = stored('muted') === '1';
-  const S = { view: 'cockpit', radarRange: 8, time: 0, recenterIn: 0, yaw: 0, pitch: -0.12, frozen: false };
+  const S = {
+    view: 'cockpit',
+    radarRange: 8,
+    time: 0,
+    recenterIn: 0,
+    yaw: 0,
+    pitch: -0.12,
+    frozen: false,
+    rate: 1,
+    flying: false,
+  };
+  const nav = new AutoFlight(heightAt),
+    crew = new Copilot(),
+    draft: EfbState['draft'] = { from: setup.from, to: setup.to, kind: setup.kind, cruise: setup.cruise };
 
   const last: Record<string, number> = {};
   const input = new Input({
@@ -326,27 +359,56 @@ async function boot() {
         return banner(sound.muted ? 'SOUND OFF' : 'SOUND ON', '#cfe3ff', 1.5);
       }
       if (id === 'rwy' || id === 'final') {
-        flight.reset(id === 'rwy' ? 'runway' : 'final');
+        const start = id === 'rwy',
+          // the destination, if its ground is there already
+          to = world.extended || AIRPORTS[setup.to].region !== 'ksba' || setup.to === 'ksba' ? setup.to : setup.from;
+        nav.load(makePlan(setup.kind, start ? setup.from : to, start ? setup.to : to, setup.cruise, planHeight));
+        useAirport(start ? setup.from : to);
+        flight.reset(start ? 'runway' : 'final');
+        if (!start) nav.joinFinal();
         alerts.reset();
-        sound.reset(id === 'rwy');
-        input.lights = id === 'final';
-        menu.toggle(false);
-        banner(
-          id === 'rwy'
-            ? `${RWY.name}  ·  runway ${RWY.id}`
-            : `${RWY.name}  ·  runway ${RWY.id}, ${plane.liner ? 6 : 4} miles`,
-          '#cfe3ff',
-          2.5,
-        );
+        crew.reset();
+        weather();
+        S.rate = 1;
+        sound.reset(start);
+        input.lights = !start;
+        efb.show(undefined, false);
+        banner(`${RWY.name}  ·  runway ${RWY.id}${start ? '' : `, ${plane.liner ? 6 : 4} miles`}`, '#cfe3ff', 2.5);
       } else if (id === 'view') {
         S.view = S.view === 'cockpit' ? 'chase' : 'cockpit';
         applyView();
       } else if (id === 'center') applyView();
-      else if (id === 'menu') menu.toggle();
-      else if (id === 'guide') guide.toggle();
-      else if (id.startsWith('g:')) guide.act(id);
-      else if (id === 'airport') nextAirport();
-      else if (id === 'start') flight.start();
+      else if (id === 'menu') efb.show(flight.crashed ? 'sim' : undefined, !efb.up);
+      else if (id === 'guide') efb.show('check', !(efb.up && efb.page === 'check'));
+      else if (id.startsWith('e:')) efb.act(id);
+      else if (id.startsWith('draft:')) plannerAct(id);
+      else if (id.startsWith('crew:') || id.startsWith('look:')) {
+        const [k, v] = id.split(':');
+        if (k === 'crew') setup.crew = v as Setup['crew'];
+        else setup.look = v as Setup['look'];
+        keep();
+        home.sync();
+        void seatCrew();
+      } else if (id === 'auto') autopilot();
+      else if (id === 'time') {
+        S.rate = S.rate >= 8 ? 1 : S.rate * 2;
+        banner(S.rate > 1 ? `TIME x${S.rate}` : 'NORMAL TIME', '#cfe3ff', 1.5);
+      } else if (id.startsWith('skip:')) skip(id === 'skip:final');
+      else if (id === 'weather') {
+        const w: Weather[] = ['calm', 'breezy', 'gusty'];
+        setup.weather = w[(w.indexOf(setup.weather) + 1) % 3];
+        keep();
+        home.sync();
+        weather();
+      } else if (id === 'home') {
+        S.flying = false;
+        ui.hidden = false;
+        home.tab('fly');
+      } else if (id === 'airport') {
+        setup.from = setup.to = frame.region === 'ksba' ? 'vabb' : 'ksba';
+        banner(`Loading ${AIRPORTS[setup.from].name}…`, '#cfe3ff', 9);
+        elsewhere();
+      } else if (id === 'start') flight.start();
       else if (id === 'park') {
         if (plane.liner) (flight as Airliner).sys.press('park', flight.onGround);
         else flight.ctl.park = !flight.ctl.park;
@@ -362,22 +424,21 @@ async function boot() {
         flight.ctl.gearDown = !flight.ctl.gearDown;
         banner(flight.ctl.gearDown ? 'GEAR DOWN' : 'GEAR UP', '#cfe3ff', 1.5);
       } else if (id === 'side') swapSides(!swapped());
-      else if (id === 'plane') fly(NEXT[choice][0]);
       else if (id === 'cold' && plane.liner) {
         (flight as Airliner).coldAndDark();
-        menu.toggle(false);
+        efb.show(undefined, false);
         banner('Cold and dark', '#cfe3ff', 2.5);
       } else if (id.startsWith('sw:')) (flight as Airliner).sys.press(id.slice(3) as SwitchId, flight.onGround);
       else if (id.startsWith('ap:')) {
         const f = flight as Airliner;
         if (id === 'ap:ap') {
-          const on = f.toggleAp();
-          banner(on ? 'AUTOPILOT ON' : f.onGround ? 'AUTOPILOT: after take-off' : 'AUTOPILOT OFF', '#cfe3ff', 1.6);
+          autopilot();
         } else if (id === 'ap:athr')
           banner(f.toggleAthr() ? `AUTOTHRUST ON  ·  holds ${f.ap.spd} kt` : 'AUTOTHRUST OFF', '#cfe3ff', 2.5);
         else {
           f.ap.appr = !f.ap.appr;
           if (!f.ap.appr && f.ap.lat === 'LOC') f.ap.lat = 'HDG';
+          banner(f.ap.appr ? 'APPROACH: follows the landing beam' : 'APPROACH OFF', '#cfe3ff', 1.8);
         }
       }
     },
@@ -393,32 +454,207 @@ async function boot() {
   function swapSides(on: boolean) {
     store(sideKey(), on ? '1' : '0');
     input.letGo();
-    const wasOpen = panels.map((p) => p.open);
     if (plane.liner) {
       LINER.side = on ? 1 : -1;
       deckEye(plane.eye);
     } else if (plane.jet) JET.side = on ? -1 : 1;
     else setSeat(on, plane.eye);
-    menu.place(plane.model.cabin.root, plane.eye, choice, on);
-    guide.place(plane.model.cabin.root, plane.eye, choice, on);
-    cards.place(plane.model.cabin.root, plane.eye, choice, on);
-    panels.forEach((p, i) => p.toggle(wasOpen[i]));
+    efb.place(plane.model.cabin.root, plane.eye, kindNow(), on, renderer.xr.isPresenting);
+    void seatCrew();
     applyView();
   }
-  /** The other airport is another region, so its scenery is loaded afresh. */
-  function nextAirport() {
-    const to = AIRPORTS[RWY.airport === 'ksba' ? 'vabb' : 'ksba'];
-    banner(`Loading ${to.name}…`, '#cfe3ff', 9);
-    goTo(to.airport);
+  const kindNow = (): Kind => (plane.liner ? 'a320' : plane.jet ? 'f22' : 'c172');
+  /** Wind and rough air, set after every restart. */
+  function weather() {
+    const [wind, rough] = { calm: [0.15, 0.1], breezy: [1, 1], gusty: [2.2, 2.2] }[setup.weather];
+    flight.wind
+      .copy(WIND)
+      .applyAxisAngle(up.set(0, 1, 0), -RWY.rot)
+      .multiplyScalar(wind);
+    flight.turbulence = rough;
   }
+
+  // ---------- the other pilot ----------
+  const people: Partial<Record<'f' | 'm', Promise<CrewMember>>> = {};
+  let mate: CrewMember | null = null,
+    seating = 0;
+  /** Put the chosen copilot in the free seat, or nobody. */
+  async function seatCrew() {
+    const turn = ++seating,
+      kind = kindNow();
+    crew.mode = kind === 'f22' ? 'off' : setup.crew;
+    nav.crewFlies = crew.mode === 'fly';
+    nav.throttleHelp = crew.mode !== 'off';
+    mate?.dispose();
+    mate = null;
+    if (crew.mode === 'off' || setup.look === 'none') return;
+    const c = await (people[setup.look] ??= CrewMember.load(setup.look, world.cabinEnv)).catch((e) => {
+      console.warn('copilot', e);
+      return null;
+    });
+    if (!c || turn !== seating) return;
+    const eye = plane.eye.clone();
+    eye.x *= -1;
+    const s = Math.sign(eye.x);
+    if (kind === 'a320') {
+      eye.y -= 0.03;
+      eye.z += 0.13;
+      c.idle.L.set(-0.16, -0.56, -0.3);
+      c.idle.R.set(0.16, -0.56, -0.3);
+      c.sit(plane.model.cabin.root, eye, 0.24, new THREE.Vector3(0.12, -1.12, -0.76));
+    } else {
+      eye.y -= 0.02;
+      c.idle.L.set(-0.15, -0.55, -0.27);
+      c.idle.R.set(0.15, -0.55, -0.27);
+      c.sit(plane.model.cabin.root, eye, 0.18, new THREE.Vector3(0.12, -0.96, -0.72));
+    }
+    void s;
+    mate = c;
+  }
+  const reachFor = (r: Reach) => {
+    const c = flight.ctl,
+      v = new THREE.Vector3();
+    if (plane.liner) {
+      if (r === 'gear') return grip.deckGearGrip(input.gearLever, v);
+      if (r === 'flaps') return grip.deckFlapsGrip(c.flaps, v);
+      if (r === 'throttle') return grip.spoilerGrip(c.spoiler, v);
+      return v.set(0.1, -0.2, -0.62).add(DECK);
+    }
+    if (r === 'flaps') return grip.flapsGrip(c.flaps, v);
+    if (r === 'throttle') return grip.throttleGrip(c.thr, v);
+    return v.set(0.12, 0.02, -0.72);
+  };
+  /** The hand that flies stays on the stick or yoke. */
+  const holding = () => {
+    if (!mate || crew.mode !== 'fly' || flight.crashed || nav.stage === 'landed') return {};
+    const v = new THREE.Vector3();
+    if (plane.liner) {
+      const s = -LINER.side;
+      v.set(s * LINER.stick.x, LINER.stick.y + 0.1, LINER.stick.z + 0.07).add(DECK);
+      return s > 0 ? { R: v } : { L: v };
+    }
+    const x = -YOKE.cx + YOKE.gripX;
+    return { R: v.set(x, YOKE.cy + YOKE.gripY + 0.01, YOKE.z0 + input.yokePitch * YOKE.travel + 0.07) };
+  };
+
+  // ---------- the flight plan ----------
+  function autopilot() {
+    const f = flight as Airliner;
+    if (!nav.plan) {
+      if (!plane.liner) return banner('AUTOPILOT: choose a flight first', '#ffb95e', 2.5);
+      const on = f.toggleAp();
+      return banner(on ? 'AUTOPILOT ON' : f.onGround ? 'AUTOPILOT: after take-off' : 'AUTOPILOT OFF', '#cfe3ff', 1.6);
+    }
+    let on: boolean;
+    if (plane.liner) {
+      if (f.ap.on) on = f.ap.on = false;
+      else {
+        f.route = nav;
+        on = f.navOn();
+        if (on && !f.ap.athr) f.toggleAthr();
+      }
+    } else on = nav.toggle(flight);
+    if (!on) S.rate = 1;
+    banner(
+      on
+        ? 'AUTOPILOT ON  ·  follows the route'
+        : flight.onGround || flight.tel.agl < 60
+          ? 'AUTOPILOT: after take-off'
+          : 'AUTOPILOT OFF',
+      '#cfe3ff',
+      2,
+    );
+  }
+  const engaged = () => (plane.liner ? (flight as Airliner).ap.on : nav.on);
+
+  /** Black for a moment while the aircraft is moved. */
+  const veil = new THREE.Mesh(
+    new THREE.PlaneGeometry(4, 4),
+    new THREE.MeshBasicMaterial({
+      color: 0,
+      transparent: true,
+      opacity: 0,
+      depthTest: false,
+      fog: false,
+      toneMapped: false,
+    }),
+  );
+  veil.position.z = -0.4;
+  veil.renderOrder = 990;
+  veil.visible = false;
+  camera.add(veil);
+  let dark = 0,
+    after: (() => void) | null = null;
+  function blink(fn: () => void) {
+    dark = 1;
+    after = fn;
+  }
+  function skip(toApproach: boolean) {
+    if (!nav.plan || flight.crashed) return;
+    if (flight.onGround && nav.stage === 'landed') return banner('You have arrived', '#cfe3ff', 2);
+    const f = nav.plan.fixes,
+      join = f.findIndex((q) => q.id === 'JOIN'),
+      to = toApproach ? join : nav.leg;
+    if (nav.leg > join) return banner('Already on the approach', '#cfe3ff', 2);
+    blink(() => {
+      nav.skip(flight, to);
+      weather();
+      crew.reset();
+      sound.reset(false);
+      input.yokeRoll = input.yokePitch = 0;
+      banner(`${f[to].id} ahead  ·  autopilot on`, '#cfe3ff', 3);
+    });
+  }
+
+  /** Plan the chosen flight and put the aircraft on the runway. */
+  async function begin() {
+    const far = setup.from !== 'ksba' || setup.to !== 'ksba',
+      now = setup.from !== 'ksba' && setup.from !== 'vabb';
+    if (far && !world.extended) {
+      const p = world.extend(now);
+      if (now) {
+        banner(`Loading ${AIRPORTS[setup.from].name}…`, '#cfe3ff', 60);
+        await p;
+        banner('', '#fff', 0);
+        if (!world.extended) return banner(`Could not load ${AIRPORTS[setup.from].name}`, '#f88', 5);
+      }
+    }
+    Object.assign(draft, { from: setup.from, to: setup.to, kind: setup.kind, cruise: setup.cruise });
+    nav.load(makePlan(setup.kind, setup.from, setup.to, setup.cruise, planHeight));
+    fly(setup.kind);
+    crew.reset();
+    S.rate = 1;
+    S.flying = true;
+    efb.page = 'flight';
+    // real ground heights replace the coarse ones once they are there
+    void world.extend().then(() => nav.plan && (nav.plan.ground = Math.max(nav.plan.ground, 0)));
+  }
+  /** Buttons of the "New flight" page on the tablet. */
+  function plannerAct(id: string) {
+    const [, what, v] = id.split(':');
+    if (what === 'kind') {
+      draft.kind = v as Kind;
+      draft.cruise = PERF[draft.kind].cruiseFt[1];
+    } else if (what === 'from' || what === 'to') draft[what] = v as AirportId;
+    else if (what === 'cruise') {
+      const c = PERF[draft.kind].cruiseFt,
+        d = draft.kind === 'c172' ? 500 : 1000;
+      draft.cruise = THREE.MathUtils.clamp(draft.cruise + (v === 'up' ? d : -d), c[0], c[2]);
+    } else if (what === 'go') {
+      Object.assign(setup, draft);
+      keep();
+      home.sync();
+      blink(() => void begin());
+    }
+  }
+
   /** Change aircraft: starts on the runway, ready to go. */
   function fly(id: PlaneId) {
-    if (ticks === 1) wanted = choice;
-    if (ticks >= 5) showChoice(id);
-    else choice = id;
     plane = planes[id];
     flight = plane.flight;
+    useAirport(setup.from);
     flight.reset('runway');
+    weather();
     alerts.reset();
     sound.reset(true);
     for (const p of Object.values(planes)) p.model.root.visible = p === plane;
@@ -431,8 +667,7 @@ async function boot() {
     swapSides(swapped());
     world.fitShadows(...plane.shade);
     applyView();
-    if (ticks >= 5) store('plane', id);
-    if (ui.style.display === 'none') banner(plane.name, '#cfe3ff', 2.5);
+    if (S.flying) banner(plane.name, '#cfe3ff', 2.5);
   }
 
   let drag = false;
@@ -481,9 +716,33 @@ async function boot() {
     renderer.setSize(innerWidth, innerHeight);
   });
 
+  /** Load what the chosen flight needs while the briefing is being read. */
+  prepare = () => {
+    const other = (id: AirportId) => id !== 'ksba' && id !== 'vabb';
+    if (!other(setup.from) && !other(setup.to)) return enable(true);
+    if (world.extended || !other(setup.from)) {
+      void world.extend();
+      return enable(true);
+    }
+    enable(false);
+    stage.textContent = `Loading ${AIRPORTS[setup.from].name}`;
+    load.hidden = false;
+    const from = setup.from;
+    void world.extend(true).then(() => {
+      if (setup.from !== from) return prepare();
+      load.hidden = world.extended;
+      enable(world.extended);
+      if (!world.extended) stage.textContent = `Could not load ${AIRPORTS[from].name}. Check your connection.`;
+    });
+  };
+  const enable = (on: boolean) => {
+    btnDesktop.disabled = !on;
+    btnVR.disabled = !on || !vr;
+  };
   btnDesktop.onclick = () => {
     sound.start();
-    ui.style.display = 'none';
+    ui.hidden = true;
+    void begin();
   };
   const vr = navigator.xr && (await navigator.xr.isSessionSupported('immersive-vr').catch(() => false));
   if (vr) {
@@ -494,23 +753,24 @@ async function boot() {
         await renderer.xr.setSession(session);
         if (session.supportedFrameRates?.includes(72)) await session.updateTargetFrameRate(72).catch(() => {});
         sound.start();
-        ui.style.display = 'none';
+        ui.hidden = true;
+        await begin();
         S.recenterIn = 20;
         session.addEventListener('end', () => {
-          ui.style.display = '';
+          ui.hidden = false;
+          S.flying = false;
+          home.sync();
           applyView();
         });
       } catch (e) {
         banner(`VR: ${(e as Error).message}`, '#f88', 6);
       }
     };
-  } else btnVR.textContent = 'No headset';
+  } else btnVR.textContent = 'No headset found';
   // buttons appear once a few frames are on screen, so entering never stalls on shader compilation
   const ready = () => {
-    load.remove();
-    $('btns').hidden = false;
-    btnDesktop.disabled = false;
-    btnVR.disabled = !vr;
+    load.hidden = true;
+    prepare();
     fetchBank().catch(() => {}); // start() reports a failure
   };
 
@@ -518,14 +778,60 @@ async function boot() {
     hud = $('hud');
   let dbgT = 0;
   let sticky = '';
+  /** Navigation, and the autopilot or copilot on the controls. */
+  function assist(dt: number) {
+    if (!nav.plan) return;
+    nav.navigate(flight);
+    if (plane.liner) nav.flyLiner(flight as Airliner, dt);
+    else nav.fly(flight, dt, plane.jet ? 'f22' : 'c172');
+  }
+  function copilotActs(dt: number) {
+    const a = crew.step(dt * S.rate, flight, plane.liner ? 'a320' : 'c172', nav);
+    if (!a) return;
+    const c = flight.ctl;
+    if (a.reach) mate?.touch(reachFor(a.reach));
+    if (a.flaps !== undefined) c.flaps = a.flaps;
+    if (a.gear !== undefined) c.gearDown = a.gear;
+    if (a.brake !== undefined) c.spoiler = a.brake;
+    if (a.lights !== undefined && a.lights !== input.lights) input.act('lights');
+    if (a.say) sound.say([`${a.say}.${setup.look === 'm' ? 'm' : 'f'}`]);
+    if (a.text) {
+      mate?.speak(0.35 + a.text.length * 0.058);
+      banner(`Copilot: ${a.text}`, '#b9d6ff', 2.6);
+    }
+  }
   renderer.setAnimationLoop((now) => {
     clock.update(now);
     const dt = THREE.MathUtils.clamp(clock.getDelta(), 0, 0.05),
       t = flight.tel,
       xr = renderer.xr.isPresenting;
     S.time += dt;
+    if (dark > 0 || after) {
+      veil.visible = true;
+      const m = veil.material as THREE.MeshBasicMaterial;
+      m.opacity = Math.min(1, m.opacity + dt * 5);
+      if (m.opacity >= 1 && after) {
+        after();
+        after = null;
+        dark = 0;
+      }
+    } else if (veil.visible) {
+      const m = veil.material as THREE.MeshBasicMaterial;
+      m.opacity -= dt * 2.5;
+      if (m.opacity <= 0) veil.visible = false;
+    }
     const auto = plane.liner && (flight as Airliner).ap.athr;
-    if (!S.frozen) flight.step(dt);
+    // on the start page the aircraft waits on the runway
+    const live = !S.frozen && (S.flying || ticks < 9);
+    if (S.rate > 1 && (!engaged() || flight.onGround || nav.stage === 'approach' || nav.stage === 'landing')) {
+      S.rate = 1;
+      banner('NORMAL TIME', '#cfe3ff', 1.5);
+    }
+    if (live)
+      for (let i = 0; i < S.rate; i++) {
+        if (i) assist(dt);
+        flight.step(dt);
+      }
     if (auto && !flight.onGround && !(flight as Airliner).ap.athr)
       banner('AUTOTHRUST OFF  ·  levers at idle', '#cfe3ff', 2.5);
     for (const e of flight.events) {
@@ -536,18 +842,38 @@ async function boot() {
       } else {
         sound.crash();
         msgT = 0;
-        menu.toggle(true);
+        efb.show('sim');
       }
     }
     input.update(dt);
+    if (live) {
+      assist(dt);
+      if (!plane.jet || plane.liner) copilotActs(dt);
+    }
+    mate?.update(dt, holding());
     plane.model.root.position.copy(flight.pos);
     plane.model.root.quaternion.copy(flight.q);
     plane.model.animate(flight, input, S.time, dt);
     world.update(flight, S.time);
     for (const p of parked) p.visible = p.position.distanceToSquared(flight.pos) < 1.4e6;
     labels.update(input.aims, plane.model.cabin.root, plane.eye);
-    guide.update(flight, xr, dt);
-    menu.update({ t, running: flight.running, park: flight.ctl.park, lights: input.lights }, dt);
+    efb.update(
+      {
+        flight,
+        nav,
+        crew,
+        kind: kindNow(),
+        look: setup.look,
+        rate: S.rate,
+        xr,
+        swapped: swapped(),
+        muted: sound.muted,
+        lights: input.lights,
+        weather: setup.weather,
+        draft,
+      },
+      dt,
+    );
     plane.panel.update(
       t,
       {
@@ -584,7 +910,9 @@ async function boot() {
           0,
         );
       }
-      hud.textContent = `${t.ias.toFixed(0)} kt   ${t.altFt.toFixed(0)} ft   ${t.vsFpm.toFixed(0)} fpm   ${(t.power * 100).toFixed(0)}%${plane.liner ? `   flaps ${['0', '1', '2', '3', 'FULL'][flight.ctl.flaps]}   gear ${t.gear > 0.5 ? 'down' : 'up'}${flight.ctl.rev > 0 ? '   REVERSE' : ''}${flight.ctl.spoiler > 0 ? '   SPEED BRAKE' : ''}` : plane.jet ? `${t.ab > 0.03 ? ' AB' : ''}   M ${t.mach.toFixed(2)}   ${t.g.toFixed(1)} g   gear ${t.gear > 0.5 ? 'down' : 'up'}` : `   flaps ${t.flapDeg.toFixed(0)}°`}${flight.ctl.park ? '   PARK BRAKE (P)' : ''}`;
+      hud.textContent = !S.flying
+        ? ''
+        : `${t.ias.toFixed(0)} kt   ${t.altFt.toFixed(0)} ft   ${t.vsFpm.toFixed(0)} fpm   ${(t.power * 100).toFixed(0)}%${plane.liner ? `   flaps ${['0', '1', '2', '3', 'FULL'][flight.ctl.flaps]}   gear ${t.gear > 0.5 ? 'down' : 'up'}${flight.ctl.rev > 0 ? '   REVERSE' : ''}${flight.ctl.spoiler > 0 ? '   SPEED BRAKE' : ''}` : plane.jet ? `${t.ab > 0.03 ? ' AB' : ''}   M ${t.mach.toFixed(2)}   ${t.g.toFixed(1)} g   gear ${t.gear > 0.5 ? 'down' : 'up'}` : `   flaps ${t.flapDeg.toFixed(0)}°`}${flight.ctl.park ? '   PARK BRAKE (P)' : ''}${nav.plan && !t.onGround ? `   runway ${t.dme.toFixed(1)} NM` : ''}${S.rate > 1 ? `   TIME x${S.rate}` : ''}`;
     }
     {
       // hearing: which way the head points, in the aircraft's own axes
@@ -593,7 +921,7 @@ async function boot() {
       turnIn.copy(flight.q).invert();
       eyes.getWorldDirection(look).applyQuaternion(turnIn);
       up.setFromMatrixColumn(eyes.matrixWorld, 1).normalize().applyQuaternion(turnIn);
-      if (!S.frozen) sound.say(alerts.step(dt, flight, kind, clearance(flight)));
+      if (live) sound.say(alerts.step(dt, flight, kind, clearance(flight)));
       sound.update({
         flight,
         kind,
@@ -618,7 +946,7 @@ async function boot() {
             ? flight.fuel > 0
               ? `ENGINE OFF  ·  ${xr ? 'X, then START ENGINE' : 'press I'}`
               : 'OUT OF FUEL'
-            : Math.max(Math.abs(flight.pos.x), Math.abs(flight.pos.z)) > 36000
+            : offMap(flight.pos)
               ? 'EDGE OF THE MAP  ·  turn back'
               : plane.liner && ((flight as Airliner).floor || (flight as Airliner).slow)
                 ? `TOO SLOW${flight.ctl.flaps < 4 ? ' FOR THESE FLAPS  ·  add flaps' : '  ·  add thrust'}${(flight as Airliner).floor ? '  ·  automatic power' : ''}`
@@ -642,11 +970,7 @@ async function boot() {
     // draw both aircraft once behind the loading card, so switching later does not stall
     if (ticks === 1) fly('f22');
     if (ticks === 3) fly('a320');
-    if (ticks === 5) {
-      fly(wanted);
-      onChoice = fly;
-      onAirport = () => fly(choice);
-    }
+    if (ticks === 5) fly(setup.kind);
     renderer.render(scene, camera);
     // each cockpit is photographed once for the reflections in its own windows
     if (ticks === 0 || ticks === 2 || ticks === 4 || ticks === 7)
@@ -661,7 +985,11 @@ async function boot() {
     camera,
     renderer,
     world,
-    menu,
+    efb,
+    nav,
+    crew,
+    setup,
+    begin,
     sound,
     alerts,
     planes,
@@ -673,6 +1001,15 @@ async function boot() {
       return plane.model;
     },
   };
+}
+
+/** Close to the end of the scenery. */
+function offMap(p: THREE.Vector3) {
+  const m = 36000;
+  if (Math.abs(p.x) < m && Math.abs(p.z) < m) return false;
+  if (frame.region !== 'ksba') return true;
+  // the coast on to Los Angeles
+  return !(p.x > -m && p.x < 77000 && p.z > -162800 && p.z < m);
 }
 
 /** Smallest height above the terrain over the next 14 seconds on the present path, m. */

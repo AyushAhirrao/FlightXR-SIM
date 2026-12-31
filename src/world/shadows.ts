@@ -100,7 +100,9 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
   cabin.light.shadow.normalBias = 0.004;
   ground.light.shadow.bias = -0.00008;
   ground.light.shadow.normalBias = 0.02;
-  const now = new THREE.Matrix4(),
+  const here = new THREE.Matrix4(),
+    shifted = new THREE.Vector3(),
+    now = new THREE.Matrix4(),
     one = new THREE.Vector3(1, 1, 1);
   let frame = 0;
   const resize = (l: Layer, half: number, centre: THREE.Vector3) => {
@@ -115,8 +117,10 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
     frame = 0;
   };
   /** `high`: far above the ground, where the aircraft's shadow on it cannot be seen. */
-  const update = (pos: THREE.Vector3, q: THREE.Quaternion, high: boolean) => {
-    now.compose(pos, q, one);
+  /** `origin`: how far the scene is shifted; shadow matrices work in shifted coordinates, lights in the scene's own. */
+  const update = (pos: THREE.Vector3, q: THREE.Quaternion, high: boolean, origin: THREE.Vector3) => {
+    here.compose(pos, q, one);
+    now.compose(shifted.copy(pos).sub(origin), q, one);
     for (const l of [cabin, ground]) {
       const s = l.light.shadow;
       if (l.fresh) {
@@ -128,7 +132,7 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
         continue;
       }
       if (frame === 0 || frame % l.every === (l === cabin ? 0 : 1 % l.every)) {
-        l.light.target.position.copy(l.centre).applyMatrix4(now);
+        l.light.target.position.copy(l.centre).applyMatrix4(here);
         l.light.position.copy(l.light.target.position).addScaledVector(dir, l.back);
         l.body.copy(now);
         l.fresh = s.needsUpdate = true;

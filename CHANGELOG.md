@@ -4,6 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.11.0]
+### Added
+- Flights from one airport to another: Santa Barbara, Oxnard, Los Angeles (LAX) and Santa Ynez on one continuous map with
+  streamed aerial photos. No loading screens on the way.
+- Start page: flight planner with map, route, fuel and briefing; flight school with pictures; controls.
+- A tablet on an arm in every cockpit replaces the floating guide and menu: flight, moving map, checklists, new flight,
+  copilot, lessons, settings.
+- Autopilot in all three aircraft follows the plan: track, altitude and speed. The A320 also lands by itself.
+- Copilot in the Cessna and the A320: a woman, a man, or only a voice. Helps with gear, flaps and calls, or flies the whole trip.
+- Speed up time, skip to the next point, or skip to the approach. Weather: calm, breezy, gusty.
+
+### Changed
+- N works the autopilot in every aircraft. X and U bring the tablet closer.
+
+
 ## [0.10.2]
 ### Fixed
 - A320: opening the speed brake could trigger automatic full power and speed the aircraft up; it now slows it down.

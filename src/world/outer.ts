@@ -10,6 +10,9 @@ export interface TileIndex {
   size: number;
   grid: number;
   tiles: [number, number][];
+  /** centre of the square, m; the main square is centred on the origin */
+  x?: number;
+  z?: number;
 }
 
 /** Heights are stored as zigzag row differences in 0.25 m steps: all high bytes, then all low bytes, deflated. */
@@ -46,6 +49,8 @@ interface Tile {
   photo: boolean;
   slot: Slot | null;
   dist: number;
+  /** grid in use, 0 = finest */
+  level: number;
 }
 interface Slot {
   mat: THREE.MeshStandardMaterial;
@@ -54,8 +59,16 @@ interface Slot {
   loading: boolean;
 }
 
+/** 4 x 4 distant tiles drawn as one mesh. */
+interface Block {
+  mesh: THREE.Mesh;
+  tiles: Tile[];
+}
+const SIDE = 4;
+
 export class OuterTerrain {
   private tiles: Tile[] = [];
+  private blocks: Block[] = [];
   private slots: Slot[] = [];
   private base: THREE.MeshStandardMaterial;
   private busy = 0;
@@ -64,17 +77,18 @@ export class OuterTerrain {
   private last = performance.now();
 
   constructor(
-    scene: THREE.Scene,
     private renderer: THREE.WebGLRenderer,
-    level: Level,
     private index: TileIndex,
     map: THREE.Texture,
     water: THREE.Texture,
     /** half size of the square covered by the detailed terrain */
     private hole: number,
+    private dir = 'tiles/',
   ) {
     const span = index.n * index.size;
-    const sea = { map: water, span };
+    this.cx = index.x ?? 0;
+    this.cz = index.z ?? 0;
+    const sea = { map: water, span, x: this.cx, z: this.cz };
     this.base = terrainMaterial(map, sea, 0, undefined, span);
     for (let k = 0; k < MAX_TILES; k++) {
       const u: TileUniforms = {
@@ -89,10 +103,21 @@ export class OuterTerrain {
         loading: false,
       });
     }
-    this.build(scene, level);
+  }
+  private cx: number;
+  private cz: number;
+  /** Reflections for materials made after the scene handed them out. */
+  lit(env: THREE.Texture | null) {
+    this.base.envMap = env;
+  }
+  /** Builds the tiles; with `rest`, a few rows at a time so the picture keeps moving. */
+  async create(scene: THREE.Scene, level: Level, rest?: () => Promise<void>) {
+    await this.build(scene, level, rest);
+    this.join(scene);
+    return this;
   }
 
-  private build(scene: THREE.Scene, l: Level) {
+  private async build(scene: THREE.Scene, l: Level, rest?: () => Promise<void>) {
     const { n, size, tiles } = this.index,
       q = (l.n - 1) / n, // cells per tile side
       s = l.size / (l.n - 1),
@@ -108,10 +133,11 @@ export class OuterTerrain {
     for (let i = q; i > 0; i--) rim.push(q * w + i);
     for (let j = q; j > 0; j--) rim.push(j * w);
 
-    for (let tj = 0; tj < n; tj++)
+    for (let tj = 0; tj < n; tj++) {
+      if (rest) await rest();
       for (let ti = 0; ti < n; ti++) {
-        const x0 = ti * size - l.size / 2,
-          z0 = tj * size - l.size / 2,
+        const x0 = ti * size - l.size / 2 + this.cx,
+          z0 = tj * size - l.size / 2 + this.cz,
           i0 = ti * q,
           j0 = tj * q;
         const covered = (i: number, j: number, step: number) =>
@@ -123,9 +149,9 @@ export class OuterTerrain {
         const put = (k: number, i: number, j: number, drop: number) => {
           const y = H(i0 + i, j0 + j);
           if (y !== 0) flat = false;
-          P[k * 3] = x0 + i * s;
+          P[k * 3] = i * s;
           P[k * 3 + 1] = y - drop;
-          P[k * 3 + 2] = z0 + j * s;
+          P[k * 3 + 2] = j * s;
           const nx = H(i0 + i - 1, j0 + j) - H(i0 + i + 1, j0 + j),
             nz = H(i0 + i, j0 + j - 1) - H(i0 + i, j0 + j + 1),
             f = 127 / Math.hypot(nx, 2 * s, nz);
@@ -173,6 +199,9 @@ export class OuterTerrain {
         g.setIndex(lods[3]);
         g.computeBoundingSphere();
         const mesh = new THREE.Mesh(g, this.base);
+        // vertices are relative to the tile's corner: 100 km from the origin a 32-bit number is too coarse
+        mesh.position.set(x0, 0, z0);
+        mesh.updateMatrix();
         mesh.matrixAutoUpdate = false;
         // open sea is flat: the coarsest grid is exact
         const sea = flat && !touches;
@@ -187,8 +216,54 @@ export class OuterTerrain {
           photo: has.has(`${ti}_${tj}`),
           slot: null,
           dist: 1e9,
+          level: 3,
         });
       }
+    }
+  }
+
+  /** Coarsest grid of neighbouring tiles joined together: most of the view is far away, and this saves draw calls. */
+  private join(scene: THREE.Scene) {
+    const groups = new Map<string, Tile[]>();
+    for (const t of this.tiles) {
+      const k = `${Math.floor(t.i / SIDE)}_${Math.floor(t.j / SIDE)}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(t);
+    }
+    for (const tiles of groups.values()) {
+      const [a] = tiles,
+        P: number[] = [],
+        N: number[] = [],
+        I: number[] = [];
+      for (const t of tiles) {
+        const g = t.mesh.geometry,
+          p = g.attributes.position,
+          n = g.attributes.normal,
+          ids = t.lods[3].array,
+          map = new Map<number, number>();
+        for (const i of ids) {
+          let k = map.get(i);
+          if (k === undefined) {
+            map.set(i, (k = P.length / 3));
+            P.push(p.getX(i) + t.x - a.x, p.getY(i), p.getZ(i) + t.z - a.z);
+            N.push(n.getX(i), n.getY(i), n.getZ(i));
+          }
+          I.push(k);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+      g.setIndex(I);
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, this.base);
+      mesh.position.set(a.x, 0, a.z);
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
+      mesh.visible = false;
+      scene.add(mesh);
+      this.blocks.push({ mesh, tiles });
+    }
   }
 
   private distance(t: Tile, x: number, z: number) {
@@ -207,12 +282,22 @@ export class OuterTerrain {
     // look ahead: a fast jet needs the tile it will reach in a few seconds
     const ax = pos.x + vel.x * 5,
       az = pos.z + vel.z * 5;
+    let any = false;
     for (const t of this.tiles) {
       const d = Math.hypot(this.distance(t, pos.x, pos.z), pos.y * 0.7),
         k = d < LOD[0] ? 0 : d < LOD[1] ? 1 : d < LOD[2] ? 2 : 3;
       if (t.mesh.geometry.index !== t.lods[k]) t.mesh.geometry.setIndex(t.lods[k]);
+      t.level = k;
       t.dist = Math.min(this.distance(t, pos.x, pos.z), this.distance(t, ax, az) + 1);
+      any ||= t.dist < RADIUS;
     }
+    for (const b of this.blocks) {
+      const far = b.tiles.every((t) => t.level === 3 && !t.slot);
+      if (b.mesh.visible === far) continue;
+      b.mesh.visible = far;
+      for (const t of b.tiles) t.mesh.visible = !far;
+    }
+    if (!any && this.slots.every((q) => !q.tile)) return;
     for (const s of this.slots) if (s.tile && !s.loading && s.tile.dist > RADIUS * 1.35) this.drop(s);
     while (this.busy < PARALLEL) {
       const next = this.tiles
@@ -244,7 +329,7 @@ export class OuterTerrain {
     s.tile = t;
     t.slot = s;
     try {
-      const tex = await compressed(`${sceneryDir()}tiles/${t.i}_${t.j}.ktx2`, { aniso: 8, count: false });
+      const tex = await compressed(`${sceneryDir()}${this.dir}${t.i}_${t.j}.ktx2`, { aniso: 8, count: false });
       this.renderer.initTexture(tex);
       s.u.uTile.value = tex;
       s.u.uRect.value.set(t.x, t.z, this.index.size);

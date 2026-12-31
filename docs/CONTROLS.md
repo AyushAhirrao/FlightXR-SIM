@@ -10,19 +10,19 @@
 | Mixture (red) | Push = rich. Pulling stops at a lock; hold the trigger to pull past it, which stops the engine. |
 | Flap lever (white) | Move down / up through UP, 10°, 20°, FULL. |
 | Trim wheel | Hold it and move your hand down for nose up, up for nose down. |
-| Left thumbstick | X = rudder and nosewheel. Y = fine throttle. |
+| Left thumbstick | X = rudder and nosewheel. Y = fine throttle. Click = checklist on the tablet. |
 | Right thumbstick | Y = trim. Click = start engine. |
 | Either trigger | Wheel brakes (both wheels). |
 | A / B (right) | Parking brake / outside view. |
-| X / Y (left) | Open or close the panel / re-centre your seat. |
+| X / Y (left) | Bring the tablet closer or put it back / re-centre your seat. |
 | Touch with a fingertip | Ignition key, parking brake, LAND switch, map (range). |
 
-**Panel (X button):** opens to your right with restart, ILS final, engine start, parking brake, lights, view and
-re-centre. Press a button with your fingertip, or point at it and pull the trigger.
+**Tablet:** every cockpit has one, on an arm. It is always on: touch it with a fingertip, or point at it and pull the
+trigger. X brings it close enough to read and puts it back.
 
-After a crash: A, X, a trigger, or RESTART on the panel.
+After a crash: A, or START AGAIN on the tablet.
 
-**Engine stopped?** Press X, then START ENGINE (or click the right thumbstick). It also sets the mixture rich. In flight,
+**Engine stopped?** Tablet, Settings, START THE ENGINE (or click the right thumbstick). It also sets the mixture rich. In flight,
 pushing the red knob back in is enough, because the airflow keeps the propeller turning.
 
 On the ground the nose holds its heading while you leave the rudder alone.
@@ -34,7 +34,8 @@ On the ground the nose holds its heading while you leave the rudder alone.
 | Arrows | Yoke |
 | W / S | Throttle |
 | ; / ' | Mixture lean / rich (Shift + ; goes past the lock and stops the engine) |
-| X | Panel (click the buttons) |
+| X / U | Tablet closer or back / checklist (click the screen) |
+| N | Autopilot: follows the flight plan |
 | A / D | Rudder |
 | F / V | Flaps down / up |
 | [ / ] | Trim nose down / up |
@@ -43,20 +44,55 @@ On the ground the nose holds its heading while you leave the rudder alone.
 | R / T | Runway / ILS final |
 | Mouse drag | Look |
 
-## Flight guide
+## Planning a flight
 
-Touch or click the white **GUIDE** card, click the **left thumbstick**, press **U**, or choose FLIGHT GUIDE on the panel (X).
-The guide opens beside you, turns to the right page for each phase of flight and ticks off what is done. BACK and NEXT
-turn pages by hand; AUTO follows the flight again.
+The start page has three parts:
 
-## Airports
+- **Flight plan:** aircraft, departure, destination, cruise altitude, copilot and weather. The map, the route table and the
+  briefing follow your choices. The same airport twice gives a circuit.
+- **Flight school:** short lessons with pictures and the numbers of your aircraft.
+- **Controls:** VR and keyboard, for the chosen aircraft.
 
-Choose Santa Barbara or Mumbai on the start card, or GO TO MUMBAI / GO TO SANTA BARBARA on the panel. Changing airport
-loads its scenery and starts you on the runway.
+| Airport | Runway | Good for |
+| --- | --- | --- |
+| Santa Barbara (KSBA) | 07, 1,840 m | all |
+| Oxnard (KOXR) | 25, 1,810 m | all |
+| Los Angeles (KLAX) | 25L, 3,370 m | all |
+| Santa Ynez (KIZA) | 08, 830 m | Cessna |
+| Mumbai (VABB) | 27, 3,475 m | all, circuits only |
+
+## The tablet
+
+| Page | What it does |
+| --- | --- |
+| Flight | Next point with the heading, altitude and speed to fly, distance and time left, autopilot, time x2 to x8, skip ahead |
+| Map | Moving map with your route |
+| Checklist | Turns to the right page by itself and ticks off what is done |
+| New flight | Choose another aircraft or route without leaving the cockpit |
+| Copilot | Nobody, helps you, or flies for you; woman, man or voice only |
+| Learn | The lessons |
+| Settings | Start again, practise a landing, engine, lights, weather, sound, seats |
+
+**Long flight?** Switch the autopilot on, then *Speed up time*, or *Skip to next point*, or *Skip to the approach*. Or just
+enjoy the view.
+
+## Autopilot and flight plan
+
+After take-off press **N** (or Autopilot on the tablet). It follows the route, the planned altitude and, in the A320 and the
+F-22, the speed. In the Cessna you work the throttle unless a copilot is on board. Move the stick to take over.
+
+The A320 joins the landing beam and lands by itself: gear and flaps are yours, or the copilot's. In the Cessna and the F-22 the
+autopilot switches off at 200 ft and you land.
+
+## Copilot
+
+For the Cessna and the A320. **Helps you:** sets flaps and gear at the right moment, uses the speed brake, minds the Cessna's
+throttle with the autopilot on, and tells you when you are too fast, too slow, too high or too low. **Flies for you:** the
+whole trip from take-off to landing.
 
 ## Swap sides
 
-Open the panel (X) and press **STICK LEFT** in the F-22, or **RIGHT SEAT** in the Cessna. Keyboard: Z. The choice is
+On the tablet, Settings: **Stick to the left** in the F-22, **Sit on the right** in the others. Keyboard: Z. The choice is
 remembered for each aircraft.
 
 ## F-22 Raptor
@@ -125,10 +161,11 @@ With flaps up the aircraft will not fly slower than about 160 kt: the computers 
 slower. If **A.FLOOR** appears the aircraft is too slow for its flaps and adds full power by itself, even with the levers at idle:
 add flaps or lower the nose.
 
-**Automatic landing:** ILS FINAL on the panel, then J, H, N (or A/THR, APPR and AP on the autopilot panel). Thrust to idle
+**Automatic landing:** with a flight plan the autopilot does it all. To practise only the landing: tablet, Settings, *Practise a
+landing*, then N. Thrust to idle
 at touchdown. Spoilers and brakes work by themselves.
 
-**Cold and dark** (panel, COLD & DARK). The lower centre display always shows the next step:
+**Cold and dark** (tablet, Settings). The lower centre display always shows the next step:
 1. Overhead: BAT 1 and BAT 2, then APU MASTER SW and START. Wait for AVAIL.
 2. APU BLEED on, all six fuel pumps on, IR knobs on (attitude needs 30 s), beacon and nav lights on.
 3. Between the seats: ENGINE 1 MASTER, wait until it runs, then ENGINE 2 MASTER.
