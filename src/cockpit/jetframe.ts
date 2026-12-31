@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { F22_CG } from '../sim/f22';
 import { airfoil, glowSprite, hinged, mirrorX } from './airframe';
+import { glassMaterial } from './glass';
+import { JET_EYE } from './layout';
 
 /** [station, half width, chine y, top y, bottom y, roundness above, roundness below] */
 type Station = [number, number, number, number, number, number, number];
@@ -543,15 +545,12 @@ export function buildJetframe() {
       };
     const sts = steps(CAN.a + 0.02, CAN.b - 0.02, 0.09),
       g = skin(sts.map(ring));
-    const tint = new THREE.MeshStandardMaterial({
-      color: 0x0b0803,
-      metalness: 0,
-      roughness: 0.04,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    // seen from inside: clear with a trace of the gold film
+    const tint = glassMaterial({
+      centre: JET_EYE,
+      radius: 0.75,
+      tint: [0.3, 0.22, 0.1, 0.045],
       side: THREE.BackSide,
-      envMapIntensity: 0.2,
     });
     add(g, tint, glass).renderOrder = 8;
     // from outside the gold film hides most of the cockpit

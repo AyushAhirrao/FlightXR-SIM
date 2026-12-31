@@ -6,7 +6,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { A320_CG } from '../sim/a320';
 import { airfoil, glowSprite, hinged, mirrorX } from './airframe';
+import { glassMaterial } from './glass';
 import { at, plate, skin } from './jetframe';
+import { DECK } from './layout';
 
 /** [station, half width, y of greatest width, top, bottom] */
 const BODY: [number, number, number, number, number][] = [
@@ -311,19 +313,11 @@ export function buildLinerframe(lining: THREE.Texture, liningNormal: THREE.Textu
     parts.liner = add(g, lm);
   }
   {
-    const gm = shell(
-      new THREE.MeshStandardMaterial({
-        color: 0x05080a,
-        transparent: true,
-        roughness: 0.05,
-        envMapIntensity: 0.28,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
-      'glass',
-      'if (cockpit(vB) > 0.006) discard;',
-    );
+    const gm = glassMaterial({
+      centre: DECK,
+      radius: 1.3,
+      shape: [GLSL.replace('varying vec3 vB;', ''), 'if (cockpit(vB) > 0.006) discard;'],
+    });
     add(
       skin(
         [...steps(1.4, 3.7, 0.1)].map((s) => ring(s, 0.02)),
