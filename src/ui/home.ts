@@ -18,6 +18,8 @@ export interface Setup {
   weather: Weather;
   time: TimeOfDay;
   clouds: Cover;
+  /** displays drawn by the headset itself */
+  sharp: boolean;
 }
 interface Host {
   setup: Setup;
@@ -268,6 +270,15 @@ export class Home {
       ],
       s.clouds,
       (v) => this.set('clouds', v as Cover),
+    );
+    seg(
+      'sharp',
+      [
+        ['1', 'Sharp'],
+        ['0', 'Simple'],
+      ],
+      s.sharp ? '1' : '0',
+      (v) => this.set('sharp', v === '1'),
     );
     seg(
       'weather',

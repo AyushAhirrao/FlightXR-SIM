@@ -98,7 +98,8 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
       varying vec3 vB, vN, vEye;
       void main() {
         vB = position; vN = normal;
-        vEye = transpose(mat3(modelMatrix)) * (cameraPosition - modelMatrix[3].xyz);
+        // from the view matrix: far from the origin, world positions are too coarse and the reflections would tremble
+        vEye = -transpose(mat3(modelViewMatrix)) * modelViewMatrix[3].xyz;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */ `
@@ -109,6 +110,7 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
       ${shape?.[0] ?? ''}
       void main() {
         ${shape?.[1] ?? ''}
+        float dust = texture2D(marks, vec2(vB.x - vB.z * 0.35, vB.y + vB.z * 0.9) * 2.0).r;
         vec3 V = normalize(vB - vEye), N = normalize(vN), q = vB - centre;
         if (dot(N, q) < 0.0) N = -N; // outwards
         bool inside = dot(N, V) > 0.0;
@@ -118,7 +120,7 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
         mat3 M = mat3(modelMatrix);
         vec3 R = reflect(V, N), W = M * R;
         // the sky as it is in that direction now
-        vec3 light = mix(ground, textureCube(sky, W, 1.0).rgb, smoothstep(-0.06, 0.04, W.y));
+        vec3 light = mix(ground, textureLod(sky, W, 1.5).rgb, smoothstep(-0.06, 0.04, W.y));
         // plain blue would only be haze: keep it low and let the clouds stand out
         light *= mix(0.45, 3.2, smoothstep(0.22, 0.8, dot(light, vec3(0.3, 0.5, 0.2))));
         float s = max(dot(W, sun), 0.0);
@@ -127,7 +129,8 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
           // follow the ray to a sphere around the pilot, so the image keeps its place when the head moves
           float b = dot(q, R), k = sqrt(max(b * b - dot(q, q) + radius * radius, 0.0));
           // strongly blurred: soft window shapes and a glow, no picture of the panel
-          vec4 c = textureCube(room, taken * (q + max(k - b, 0.05) * R), ${LOW_MEMORY ? '3.4' : '4.4'});
+          // a fixed level: picked per pixel inside a branch, some graphics chips choose at random and the glass flickers
+          vec4 c = textureLod(room, taken * (q + max(k - b, 0.05) * R), ${LOW_MEMORY ? '3.6' : '4.6'});
           // the glow follows the sunlight falling into the cockpit
           vec3 S = transpose(M) * sun;
           light = light * (1.0 - c.a) + c.rgb * (0.25 + 1.3 * max(dot(S, vec3(0.0, 0.8, 0.6)), 0.0));
@@ -137,7 +140,7 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
         #endif
         vec3 col = linearToOutputTexel(vec4(light, 1.0)).rgb * f;
         // forward scattering: dust is invisible until the sun is behind it
-        float d = texture2D(marks, vec2(vB.x - vB.z * 0.35, vB.y + vB.z * 0.9) * 2.0).r;
+        float d = dust;
         if (inside) {
           float to = max(dot(M * V, sun), 0.0);
           col += glint * vec3(1.0, 0.96, 0.88) * (d * 0.4 * pow(to, 7.0) + 0.1 * pow(to, 10.0));

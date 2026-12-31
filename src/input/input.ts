@@ -81,6 +81,9 @@ class HandState {
   tick = 0;
   buzz = 0;
   aim: PokeTarget | null = null;
+  /** switch the ray is on right now, and since when, ms */
+  near: PokeTarget | null = null;
+  since = 0;
   turn = 1;
   /** switch or knob under the fingertip */
   poke: PokeTarget | null = null;
@@ -620,12 +623,23 @@ export class Input {
   private aimAt(h: HandState, click: boolean, grip: boolean) {
     this.aims[h.side] = h.poke;
     if (h.poke) return;
-    if (h.held || h.onMenu || grip || h.sinceHeld < 0.3 || (h.side === 'right' && this.pickStick)) return;
-    const was = h.aim,
-      t = this.pick(h.rayO, h.rayD);
-    h.aim = this.aims[h.side] = t;
-    if (!t) return;
-    if (t !== was) this.pulse(h, 0.12, 10);
+    if (h.held || h.onMenu || grip || h.sinceHeld < 0.3 || (h.side === 'right' && this.pickStick)) {
+      h.aim = h.near = null;
+      return;
+    }
+    // a switch lights up once the hand has rested on it: a passing or trembling ray must not make rings blink
+    const t = this.pick(h.rayO, h.rayD),
+      now = performance.now();
+    if (t !== h.near) {
+      h.near = t;
+      h.since = now;
+    }
+    if (h.near !== h.aim && now - h.since > (h.aim ? 180 : 260)) {
+      h.aim = h.near;
+      if (h.aim) this.pulse(h, 0.12, 10);
+    }
+    this.aims[h.side] = h.aim;
+    if (!t || t !== h.aim) return;
     if (click && !t.turn) {
       t.hot = 0.25;
       this.pulse(h, 0.8, 30);

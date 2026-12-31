@@ -98,8 +98,9 @@ export async function buildAircraft() {
     parts.ailL.rotation.x = -c.ail * 0.32;
     parts.flapL.rotation.x = -(f.flapDeg * Math.PI) / 180;
     parts.flapR.rotation.x = (f.flapDeg * Math.PI) / 180;
-    const fast = THREE.MathUtils.clamp((f.rpm - 500) / 600, 0, 1);
-    parts.blades.children.forEach((b, i) => (b.visible = i === 0 || fast < 0.9));
+    // above a few turns a second the eye sees a disc; single blades jumping between frames look like a fault
+    const fast = THREE.MathUtils.clamp((f.rpm - 120) / 260, 0, 1);
+    parts.blades.children.forEach((b, i) => (b.visible = i === 0 || fast < 0.6));
     parts.blades.rotation.z -= Math.min((f.rpm / 60) * Math.PI * 2 * dt, 1.3);
     const u = (parts.blur.material as THREE.ShaderMaterial).uniforms;
     u.o.value = fast * 0.16;

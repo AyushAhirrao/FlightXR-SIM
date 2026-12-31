@@ -1,11 +1,13 @@
 // Panel instruments. Dial faces are static textures; needles, cards and balls are real geometry, so the panel reads as
 // depth in VR and costs no canvas redraws. Only the glass displays are redrawn, a few times a second.
 import * as THREE from 'three';
+import { onlyLight, type Pane, pane } from '../xr/panes';
 import { crisp, crispTexture, glow } from './crisp';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Alerts } from '../sim/alerts';
 import type { Flight, Telemetry } from '../sim/flight';
 import { RWY } from '../sim/flight';
+import { mood } from '../world/mood';
 import { airportsIn, frame, fromRunway, type Runway } from '../sim/places';
 import type { PokeTarget } from './cabin';
 import { PANEL_Z, px, PX, py } from './layout';
@@ -84,9 +86,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
   const glassMat = new THREE.MeshStandardMaterial({
     color: 0x000000,
     roughness: 0.05,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+    ...onlyLight,
     envMapIntensity: 0.5,
   });
   const lit: THREE.MeshStandardMaterial[] = [needleMat, orange];
@@ -104,6 +104,10 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
     return crisp(m, 'print');
   };
 
+  const panes: Pane[] = [],
+    dials: Pane[] = [],
+    /** how bright the dial faces look, for the headset's own layers */
+    level = { value: 0.8 };
   const bezelGeo = new THREE.LatheGeometry(
     [
       [0.985, 0],
@@ -137,6 +141,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       f.position.z = 0.0008;
       f.receiveShadow = true;
       g.add(f);
+      if (r === R0) pane(dials, f, face, { size: [r * 1.94, r * 1.94], level });
     }
     const gl = new THREE.Mesh(disc, glassMat);
     gl.scale.setScalar(r * 0.95);
@@ -709,6 +714,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
     );
     m.position.set(x, y, z);
     parent.add(m);
+    pane(panes, m, tex);
     screens.push({ draw, g: c.getContext('2d'), tex, every: 1 / hz, acc: 99 });
     return m;
   }
@@ -858,8 +864,11 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
 
   return {
     targets,
+    /** speed, height, climb and engine dials, then the map and the radios */
+    panes: () => [...dials.filter((_, i) => i !== 2), ...panes],
     update(t: Telemetry, s: PanelState, dt: number) {
       for (const u of updaters) u(t, s, dt);
+      level.value = mood.night > 0.5 ? Math.min(0.85, 0.5 * glow.dials.value) : 0.8 - 0.25 * mood.night;
       for (const m of lit) m.emissiveIntensity = 1 + 24 * glow.dials.value;
       for (const b of targets) b.hot = Math.max(0, b.hot - dt);
       let budget = 1; // at most one canvas upload per frame keeps the frame time flat

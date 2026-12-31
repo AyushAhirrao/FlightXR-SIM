@@ -2,6 +2,7 @@
 // panel, side stick, throttles, landing-gear handle, seat and a collimated head-up display.
 // Shapes and arrangement were checked against public-domain US Air Force photographs of the F-22A and YF-22 cockpits.
 import * as THREE from 'three';
+import { type Pane, pane } from '../xr/panes';
 import { crisp, crispTexture } from './crisp';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Telemetry } from '../sim/flight';
@@ -317,6 +318,7 @@ export function buildJetpit(M: CabinMaterials) {
     acc: number;
   }
   const screens: Screen[] = [];
+  const panes: Pane[] = [];
   const canvasTex = (W: number, H: number) => {
     const c = document.createElement('canvas');
     c.width = W;
@@ -354,6 +356,7 @@ export function buildJetpit(M: CabinMaterials) {
       p,
     );
     m.position.set(x, y, 0.0126);
+    pane(panes, m, tex);
     for (const s of [-1, 1]) {
       plain(0.0012, h + 0.004, 0.0012, M.steel, x + s * (size / 2 + 0.0014), y, 0.0126, p);
       plain(size + 0.004, 0.0012, 0.0012, M.steel, x, y + s * (h / 2 + 0.0014), 0.0126, p);
@@ -619,6 +622,7 @@ export function buildJetpit(M: CabinMaterials) {
       icp,
     );
     m.position.set(0.0275, -0.0098, 0.0006);
+    pane(panes, m, tex);
     screens.push({
       g,
       tex,
@@ -890,6 +894,7 @@ export function buildJetpit(M: CabinMaterials) {
     throttle,
     gear,
     hud,
+    panes: () => panes,
     update(t: Telemetry, s: PanelState, dt: number) {
       const down = t.gear > 0.98,
         moving = !down && t.gear > 0.02;

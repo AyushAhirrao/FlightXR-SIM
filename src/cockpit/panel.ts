@@ -28,6 +28,11 @@ export abstract class Panel {
   private b = new THREE.Vector3();
   private dot: THREE.Mesh;
   protected PH: number;
+  private face: THREE.Mesh;
+  /** for the headset's own layers */
+  get pane() {
+    return { mesh: this.face, tex: this.tex };
+  }
 
   /** canvas size in pixels and panel width in metres */
   constructor(
@@ -45,13 +50,13 @@ export abstract class Panel {
     this.tex = new THREE.CanvasTexture(c);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     crispTexture(this.tex);
-    const face = new THREE.Mesh(
+    const face = (this.face = new THREE.Mesh(
       new THREE.PlaneGeometry(PW, this.PH),
       crisp(
         new THREE.MeshBasicMaterial({ map: this.tex, transparent: !solid, toneMapped: false, fog: false }),
         'screen',
       ),
-    );
+    ));
     if (!solid) face.renderOrder = 20;
     this.dot = new THREE.Mesh(
       new THREE.CircleGeometry(0.0035, 20),

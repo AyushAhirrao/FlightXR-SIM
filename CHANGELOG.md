@@ -4,6 +4,19 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.13.0]
+### Added
+- Sharp screens: the tablet and the main cockpit displays are handed to the headset and shown at its full sharpness, like its
+  own menus. Falls back by itself where that is not offered; can be switched off on the start page or in Settings.
+- Settings shows pictures per second and picture size in the headset.
+
+### Changed
+- The cockpit is drawn first and the sky last, so nothing is computed behind the cockpit. Leaves more room for sharpness.
+
+### Fixed
+- Flicker: glass reflections used a texture lookup that some graphics chips resolve at random; Cessna propeller blades jumped
+  across the windscreen at low power; clouds were re-sorted all at once; rings blinked on switches as the left hand moved.
+
 ## [0.12.0]
 ### Added
 - Time of day: morning, day, evening and night, with stars, moon, lit runways, city lights where they really are, lit
