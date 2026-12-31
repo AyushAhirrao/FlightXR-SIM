@@ -217,3 +217,55 @@ export function captureRoom(
   }
   old?.dispose();
 }
+
+const rooms = new Map<THREE.Object3D, THREE.WebGLRenderTarget>();
+let mirrors: THREE.PMREMGenerator = null;
+/**
+ * What metal, knobs and the glass of the displays mirror: a photograph from the pilot's eye with the windows, the sky and
+ * the ground in it, taken once per cockpit and hour. Costs nothing in flight, only a different picture is looked up.
+ * Matt parts keep the even light set for the hour, `plain`.
+ */
+export function mirrorRoom(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  cabin: THREE.Object3D,
+  eye: THREE.Vector3,
+  plain: THREE.Texture,
+  hide: THREE.Object3D[],
+) {
+  const shiny = new Set<THREE.MeshStandardMaterial>(),
+    glass: THREE.Object3D[] = [];
+  cabin.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    if (!m?.isMeshStandardMaterial || m.roughnessMap) return;
+    const dark = m.color.r + m.color.g + m.color.b < 0.06;
+    if (m.metalness > 0.5 || (dark && m.roughness < 0.3)) shiny.add(m);
+  });
+  (cabin.parent ?? cabin).traverse((o) => {
+    if (((o as THREE.Mesh).material as THREE.ShaderMaterial)?.uniforms?.room) glass.push(o);
+  });
+  // photographed in the plain light, or each picture would be brighter than the last
+  for (const m of shiny) {
+    m.envMap = plain;
+    m.envMapIntensity = m.userData.shine ??= m.envMapIntensity;
+  }
+  const out = [...hide, ...glass].filter((o) => o.visible);
+  out.forEach((o) => (o.visible = false));
+  const shot = new THREE.WebGLCubeRenderTarget(LOW_MEMORY ? 128 : 256, { type: THREE.HalfFloatType }),
+    cam = new THREE.CubeCamera(0.05, 60000, shot),
+    auto = renderer.shadowMap.autoUpdate;
+  renderer.shadowMap.autoUpdate = false;
+  cam.position.copy(cabin.localToWorld(eye.clone()));
+  cam.update(renderer, scene);
+  renderer.shadowMap.autoUpdate = auto;
+  out.forEach((o) => (o.visible = true));
+  mirrors ??= new THREE.PMREMGenerator(renderer);
+  const rt = mirrors.fromCubemap(shot.texture, rooms.get(cabin) as never);
+  rooms.set(cabin, rt);
+  shot.dispose();
+  // a photograph holds less light than the open air: bring metal back to its brightness
+  for (const m of shiny) {
+    m.envMap = rt.texture;
+    m.envMapIntensity = m.userData.shine * (m.metalness > 0.5 ? 2.6 : 1.7);
+  }
+}

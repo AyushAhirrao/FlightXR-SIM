@@ -88,7 +88,8 @@ export const LINER = {
   thrust: { y: -0.535, z: -0.2, len: 0.135, idle: -0.32, full: 0.72 },
   flaps: { x: 0.17, y: -0.455, z: -0.07, step: 0.027 },
   spoiler: { x: -0.17, y: -0.455, z: -0.07, travel: 0.108 },
-  gear: { x: 0.205, yUp: -0.492, yDown: -0.565, z: -0.715 },
+  /** the lever slides along the panel, which leans back */
+  gear: { x: 0.205, yUp: -0.474, yDown: -0.546, zUp: -0.7345, zDown: -0.7208, lean: -0.19 },
 };
 export const deckEye = (out: THREE.Vector3) => out.set(LINER.side * LINER.seatX, 0, 0).add(DECK);
 export function deckStickGrip(roll: number, pitch: number, out = new THREE.Vector3()) {
@@ -116,4 +117,10 @@ export const deckFlapsGrip = (n: number, out = new THREE.Vector3()) =>
 export const spoilerGrip = (k: number, out = new THREE.Vector3()) =>
   out.set(LINER.spoiler.x, LINER.spoiler.y, LINER.spoiler.z + k * LINER.spoiler.travel).add(DECK);
 export const deckGearGrip = (k: number, out = new THREE.Vector3()) =>
-  out.set(LINER.gear.x, THREE.MathUtils.lerp(LINER.gear.yUp, LINER.gear.yDown, k), LINER.gear.z + 0.03).add(DECK);
+  out
+    .set(
+      LINER.gear.x,
+      THREE.MathUtils.lerp(LINER.gear.yUp, LINER.gear.yDown, k),
+      THREE.MathUtils.lerp(LINER.gear.zUp, LINER.gear.zDown, k) + 0.03,
+    )
+    .add(DECK);

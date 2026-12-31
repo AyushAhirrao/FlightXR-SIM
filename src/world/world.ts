@@ -5,6 +5,7 @@ import { WIND } from '../sim/flight';
 import { type AirportId, airportsIn, APRONS, frame, toRunway, useAirport } from '../sim/places';
 import { compressed, initTextures, json, made, sceneryDir, texture } from './assets';
 import { buildClouds } from './clouds';
+import { grade } from './grade';
 import { leanLighting, surface } from './lean';
 import { type Cover, hour, mood, setMood, sky, SUN_DIR, type TimeOfDay } from './mood';
 import { buildBuildings, buildRunways, buildTrees, buildWindsock } from './scenery';
@@ -127,7 +128,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
     ]);
     terrain = t;
     sky.city.value = city;
-    if (frame.region === 'ksba') sky.cityRect.value.set(-40960, -163840, 122880, 204800);
+    if (frame.region === 'ksba') sky.cityRect.value.set(-40960, -194560, 153600, 235520);
     else sky.cityRect.value.set(-40960, -40960, 81920, 81920);
     await breathe();
     const runway = await buildRunways(group, airportsIn(frame.region).slice(0, 1));
@@ -219,6 +220,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
   fog.color.copy(sky.horizon.value);
   const sun = buildSun(scene, SUN_DIR);
   leanLighting();
+  grade();
   const [first, light] = await Promise.all([loadLand(scene, renderer), buildSky(scene, renderer)]),
     { cabinEnv } = light;
   let land: typeof first | null = first;

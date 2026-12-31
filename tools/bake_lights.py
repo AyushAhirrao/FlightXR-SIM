@@ -10,7 +10,7 @@ from geo import *
 
 ext = os.path.exists(f'{OUT}/ext/tiles.json')
 # x0, x1, z0, z1 of everything that can be flown over; the same numbers are in src/world/mood.ts
-X0, X1, Z0, Z1 = (-40960, 81920, -163840, 40960) if ext else (-40960, 40960, -40960, 40960)
+X0, X1, Z0, Z1 = (-40960, 112640, -194560, 40960) if ext else (-40960, 40960, -40960, 40960)
 M = 160
 w, h = (X1 - X0) // M, (Z1 - Z0) // M
 x, z = np.meshgrid((np.arange(w) + .5) * M + X0, (np.arange(h) + .5) * M + Z0)

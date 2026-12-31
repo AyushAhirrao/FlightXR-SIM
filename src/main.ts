@@ -6,7 +6,7 @@ import { Alerts } from './sim/alerts';
 import { buildInstruments, type PanelState } from './cockpit/instruments';
 import { buildJet } from './cockpit/jet';
 import { buildLiner } from './cockpit/liner';
-import { captureRoom } from './cockpit/glass';
+import { captureRoom, mirrorRoom } from './cockpit/glass';
 import * as grip from './cockpit/layout';
 import { DECK, deckEye, EYE, JET, JET_EYE, LINER, setSeat, YOKE } from './cockpit/layout';
 import { CrewMember, type Hold } from './cockpit/crew';
@@ -14,6 +14,7 @@ import { Efb, type EfbState } from './cockpit/efb';
 import type { CraftId as Kind } from './sim/route';
 import type { Touch } from './cockpit/panel';
 import { glow } from './cockpit/crisp';
+import { occlude, occlusionShader, solids } from './cockpit/occlusion';
 import { PointerLabels } from './cockpit/pointer';
 import { mergeStatic, staticCopy } from './cockpit/merge';
 import { Input, type Plane } from './input/input';
@@ -60,8 +61,8 @@ const scene = new THREE.Scene();
 // near plane 8 cm: any closer costs depth precision on the mountains
 const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.08, 90000);
 
-/** Text plane fixed to the view, readable in the headset. */
-function headText(w: number, h: number, y: number) {
+/** Text plane; `own`: placed by the caller instead of fixed to the view. */
+function headText(w: number, h: number, y: number, own?: (m: THREE.Mesh) => void) {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = Math.round((1024 * h) / w);
@@ -74,12 +75,17 @@ function headText(w: number, h: number, y: number) {
   m.position.set(0, y, -0.9);
   m.renderOrder = 999;
   m.visible = false;
-  camera.add(m);
+  if (own) own(m);
+  else camera.add(m);
   return (text: string, color = '#fff', px = 44) => {
     m.visible = !!text;
     if (!text) return;
     const g = c.getContext('2d');
     g.clearRect(0, 0, c.width, c.height);
+    g.font = `600 ${px}px system-ui, sans-serif`;
+    // long messages get smaller letters, never a cut end
+    const fit = Math.min(1, (c.width - 64) / g.measureText(text).width);
+    px *= fit;
     g.font = `600 ${px}px system-ui, sans-serif`;
     const tw = Math.min(c.width, g.measureText(text).width + 60);
     g.fillStyle = 'rgba(8,10,14,.72)';
@@ -93,7 +99,10 @@ function headText(w: number, h: number, y: number) {
     tex.needsUpdate = true;
   };
 }
-const headMsg = headText(0.88, 0.132, -0.02),
+// messages have one place: a strip above the windscreen. It belongs to the aircraft, not to the head, and never
+// covers the view or the instruments
+let strip: THREE.Mesh;
+const headMsg = headText(0.74, 0.0723, 0, (m) => (strip = m)),
   headDbg = headText(0.7, 0.06, -0.3);
 let msgT = 0;
 function banner(text: string, color = '#fff', secs = 4) {
@@ -106,6 +115,8 @@ function banner(text: string, color = '#fff', secs = 4) {
 }
 
 type PlaneId = Kind;
+/** Longest triangle edge in the cockpits, m: enough points for stored shadows. */
+const FINE = 0.17;
 // settings survive a reload; private browsing falls back to memory
 const memory: Record<string, string> = {};
 function stored(key: string) {
@@ -233,11 +244,17 @@ async function boot() {
       if (!m.defines || !('LEAN_CABIN' in m.defines)) surface(m, 'cabin');
     });
   mergeStatic(ac.ext);
-  mergeStatic(ac.cabin.root);
+  mergeStatic(ac.cabin.root, false, FINE);
   mergeStatic(jet.ext);
-  mergeStatic(jet.cabin.root);
+  mergeStatic(jet.cabin.root, false, FINE);
   mergeStatic(liner.ext);
-  mergeStatic(liner.cabin.root);
+  mergeStatic(liner.cabin.root, false, FINE);
+  occlusionShader();
+  await Promise.all([
+    occlude('c172', ac.cabin.root),
+    occlude('f22', jet.cabin.root),
+    occlude('a320', liner.cabin.root),
+  ]);
   // who casts a shadow: outside parts on the ground, larger cockpit parts and the hands inside the cabin
   const tag = (o: THREE.Object3D, ground: boolean) =>
     o.traverse((c) => {
@@ -570,6 +587,7 @@ async function boot() {
     void seatCrew();
     applyView();
     cockpitPanes();
+    placeStrip();
   }
   const kindNow = (): Kind => (plane.liner ? 'a320' : plane.jet ? 'f22' : 'c172');
   input.pickStick = stored('pick') !== '0';
@@ -602,6 +620,15 @@ async function boot() {
         };
       t.value = show[t.id];
     }
+  function placeStrip() {
+    plane.model.cabin.root.add(strip);
+    // only while loading, with nothing else to see, straight ahead
+    const up = covered ? 0 : plane.liner ? 0.33 : plane.jet ? 0.36 : 0.33;
+    strip.position.set(plane.eye.x, plane.eye.y + up, plane.eye.z - (plane.liner ? 0.74 : 0.8));
+    strip.quaternion.setFromRotationMatrix(
+      new THREE.Matrix4().lookAt(plane.eye, strip.position, new THREE.Vector3(0, 1, 0)),
+    );
+  }
   function brightness() {
     glow.screens.value = S.screens * (1 - 0.42 * mood.night);
     glow.dials.value = mood.night * S.flood;
@@ -800,7 +827,9 @@ async function boot() {
       input.letGo();
       efb.show(undefined, false);
     }
+    const first = !covered;
     covered = text;
+    if (first) placeStrip();
     S.flying = false;
     S.rate = 1;
     dark = 1;
@@ -809,6 +838,7 @@ async function boot() {
   function uncover() {
     if (!covered) return;
     covered = '';
+    placeStrip();
     dark = 0;
     banner('', '#fff', 0);
   }
@@ -1306,7 +1336,15 @@ async function boot() {
       captureRoom(renderer, scene, plane.model.root, plane.jet && !plane.liner ? [jet.cabin.hud.mesh] : []);
     if (S.reflect && ticks >= 8) {
       S.reflect = false;
-      captureRoom(renderer, scene, plane.model.root, plane.jet && !plane.liner ? [jet.cabin.hud.mesh] : [], true);
+      const hide = [
+        ...(plane.jet && !plane.liner ? [jet.cabin.hud.mesh] : []),
+        strip,
+        veil,
+        efb.root,
+        ...(mate ? [mate.root] : []),
+      ];
+      captureRoom(renderer, scene, plane.model.root, hide.slice(0, -1), true);
+      mirrorRoom(renderer, scene, plane.model.cabin.root, plane.eye, world.cabinEnv, hide);
     }
     if (ticks < 8 && ++ticks === 8) {
       ready();
@@ -1335,6 +1373,7 @@ async function boot() {
       return flight;
     },
     panes,
+    solids,
     move,
     get mate() {
       return mate;
@@ -1352,7 +1391,7 @@ function offMap(p: THREE.Vector3) {
   if (Math.abs(p.x) < m && Math.abs(p.z) < m) return false;
   if (frame.region !== 'ksba') return true;
   // the coast on to Los Angeles
-  return !(p.x > -m && p.x < 77000 && p.z > -162800 && p.z < m);
+  return !(p.x > -m && p.x < 107500 && p.z > -189500 && p.z < m);
 }
 
 /** Smallest height above the terrain over the next 14 seconds on the present path, m. */

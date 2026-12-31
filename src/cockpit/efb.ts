@@ -138,6 +138,7 @@ export class Efb extends Panel {
       foot = new THREE.Mesh(new RoundedBoxGeometry(0.046, 0.03, 0.046, 2, 0.006), metal);
     this.mount.add(...this.arm, knee, foot);
     this.mount.userData.dyn = this.root.userData.dyn = true;
+    this.mount.userData.guest = this.root.userData.guest = true;
     this.root.visible = true;
   }
 
@@ -555,40 +556,100 @@ export class Efb extends Panel {
       Math.abs(t.altFt - gd.altFt) < 250,
     );
     tgt(3, 'Speed kt', t.ias.toFixed(0), gd.spd.toFixed(0), Math.abs(t.ias - gd.spd) < 12);
-    // buttons
-    const by = ny + 176,
-      bw = (w - 24) / 3,
+    // where I am: a small map with the way to the next point, and the buttons beside it
+    const by = ny + 172,
+      mw = Math.round(w * 0.53),
+      mh = y + h - by,
       ap = s.kind === 'a320' ? (f as Airliner).ap.on : nav.on,
       air = !f.onGround;
-    this.button(
+    this.miniMap(s, x, by, mw, mh);
+    const bx = x + mw + 14,
+      bw = (w - mw - 14 - 10) / 2,
+      bh = (mh - 20) / 3,
+      b = (i: number, id: string, label: string, sub = '', on = false, col: string = COL.blue) =>
+        this.button(id, label, bx + (i % 2) * (bw + 10), by + Math.floor(i / 2) * (bh + 10), bw, bh, on, col, sub);
+    b(
+      0,
       'auto',
       ap ? 'Autopilot ON' : 'Autopilot',
-      x,
-      by,
-      bw,
-      92,
+      ap ? 'follows the route' : air ? 'press to use' : 'after take-off',
       ap,
       '#1f7a4a',
-      ap ? 'following the route' : air ? 'press to follow the route' : 'after take-off',
     );
-    this.button(
-      'time',
-      s.rate > 1 ? `Time x${s.rate}` : 'Speed up time',
-      x + bw + 12,
-      by,
-      bw,
-      92,
-      s.rate > 1,
-      '#8a5a10',
-      'with the autopilot on',
-    );
-    this.button('skip:next', 'Skip to next point', x + (bw + 12) * 2, by, bw, 92, false, COL.blue, 'moves you ahead');
-    const b2 = by + 104;
-    this.button('skip:final', 'Skip to the approach', x, b2, bw, 78);
-    this.button('rwy', 'Start again', x + bw + 12, b2, bw, 78);
-    this.button('e:page:map', 'Open map', x + (bw + 12) * 2, b2, bw, 78);
-    const last = s.crew.mode !== 'off' && s.kind !== 'f22' ? s.crew.last : '';
-    if (last && b2 + 100 < y + h) this.text(`Copilot: "${last}"`, x, b2 + 108, 23, '#b9d6ff', 'left', 500, w);
+    b(1, 'time', s.rate > 1 ? `Time x${s.rate}` : 'Faster time', 'autopilot on', s.rate > 1, '#8a5a10');
+    b(2, 'skip:next', 'Next point', 'skip ahead');
+    b(3, 'skip:final', 'Approach', 'skip ahead');
+    b(4, 'rwy', 'Start again');
+    b(5, 'e:page:map', 'Full map');
+  }
+  /** The aircraft, the path flown to, and the target with its distance and course. */
+  private miniMap(s: EfbState, x: number, y: number, w: number, h: number) {
+    const { flight: f, nav } = s,
+      c = this.chart(frame.region),
+      n = nav.next,
+      [e0, n0] = c.en(f.pos.x, f.pos.z),
+      g = this.g;
+    let view = { e: e0, n: n0, scale: 40 };
+    if (n) {
+      const [e1, n1] = c.en(n.x, n.z);
+      // both in the picture, with some country around them
+      view = {
+        e: (e0 + e1) / 2,
+        n: (n0 + n1) / 2,
+        scale: Math.max(9, Math.abs(e1 - e0) / (w - 190), Math.abs(n1 - n0) / (h - 150)),
+      };
+    }
+    g.save();
+    g.beginPath();
+    g.roundRect(x, y, w, h, 14);
+    g.clip();
+    c.draw(g, x, y, w, h, view, {
+      plan: nav.plan,
+      leg: nav.leg,
+      big: true,
+      plane: { x: f.pos.x, z: f.pos.z, track: this.track(f) },
+    });
+    if (n && !f.onGround) {
+      // straight to the target
+      const [e1, n1] = c.en(n.x, n.z),
+        at = (e: number, q: number) => [x + w / 2 + (e - view.e) / view.scale, y + h / 2 - (q - view.n) / view.scale];
+      g.beginPath();
+      g.moveTo(...(at(e0, n0) as [number, number]));
+      g.lineTo(...(at(e1, n1) as [number, number]));
+      g.setLineDash([10, 9]);
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(255,216,74,.9)';
+      g.stroke();
+      g.setLineDash([]);
+    }
+    if (n) {
+      const dx = n.x - f.pos.x,
+        dz = n.z - f.pos.z,
+        dist = Math.hypot(dx, dz) / NM,
+        course = ((((Math.atan2(dx, -dz) * 180) / Math.PI + frame.hdgMag) % 360) + 360) % 360,
+        label = `${n.id}   ${dist.toFixed(1)} NM   ${String(Math.round(course) % 360 || 360).padStart(3, '0')}°`;
+      g.fillStyle = 'rgba(8,13,19,.88)';
+      g.fillRect(x, y + h - 46, w, 46);
+      this.text(label, x + 18, y + h - 22, 25, COL.pink, 'left', 700, w - 190);
+      this.text(
+        `${(Math.round(f.tel.altFt / 10) * 10).toLocaleString('en')} ft`,
+        x + w - 18,
+        y + h - 22,
+        25,
+        COL.text,
+        'right',
+        650,
+      );
+    }
+    g.restore();
+    g.strokeStyle = COL.line;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.roundRect(x, y, w, h, 14);
+    g.stroke();
+  }
+  private track(f: Flight) {
+    return f.tel.gs > 5 ? Math.atan2(f.vel.x, -f.vel.z || 1e-6) : ((f.tel.hdg - frame.hdgMag) * Math.PI) / 180;
   }
 
   private chart(region: string) {
@@ -613,9 +674,7 @@ export class Efb extends Panel {
       plane: {
         x: f.pos.x,
         z: f.pos.z,
-        track:
-          Math.atan2(f.vel.x, -f.vel.z || 1e-6) * (f.tel.gs > 5 ? 1 : 0) -
-          (f.tel.gs > 5 ? 0 : (f.tel.hdg - frame.hdgMag) * (-Math.PI / 180)),
+        track: this.track(f),
       },
     });
     const bx = x + w - 96;
@@ -705,33 +764,44 @@ export class Efb extends Panel {
     kinds.forEach((k, i) => this.button(`draft:kind:${k}`, NAMES[k], x + i * (kw + 12), y + 80, kw, 66, d.kind === k));
     const pick = (label: string, id: 'from' | 'to', py: number) => {
       this.text(label, x, py, 19, COL.dim);
-      const aw = (w - 12 * (list.length - 1)) / list.length;
+      // up to six beside each other, then a second row
+      const cols = Math.min(6, list.length),
+        rows = Math.ceil(list.length / cols),
+        aw = (w - 10 * (cols - 1)) / cols,
+        ah = rows > 1 ? 70 : 82;
       list.forEach((a, i) => {
         const short = a.len < perf.minRunway * (id === 'from' ? 0.9 : 1);
         this.button(
           `draft:${id}:${a.airport}`,
           a.name,
-          x + i * (aw + 12),
-          py + 18,
+          x + (i % cols) * (aw + 10),
+          py + 18 + Math.floor(i / cols) * (ah + 8),
           aw,
-          82,
+          ah,
           d[id] === a.airport,
           COL.blue,
-          short ? 'runway too short' : `${a.icao} · ${Math.round(a.len).toLocaleString('en')} m`,
+          short ? 'too short' : rows > 1 ? a.icao : `${a.icao} · ${Math.round(a.len).toLocaleString('en')} m`,
         );
       });
     };
     pick('Take off from', 'from', y + 182);
-    pick('Land at', 'to', y + 320);
-    this.text(d.from === d.to ? 'A circuit: around the airport and back.' : 'Cruise altitude', x, y + 460, 21, COL.dim);
+    pick('Land at', 'to', y + (list.length > 6 ? 362 : 320));
+    const low = list.length > 6 ? 82 : 0;
+    this.text(
+      d.from === d.to ? 'A circuit: around the airport and back.' : 'Cruise altitude',
+      x,
+      y + 460 + low,
+      21,
+      COL.dim,
+    );
     if (d.from !== d.to) {
-      this.button('draft:cruise:down', '−', x, y + 480, 90, 74);
-      this.box(x + 102, y + 480, 260, 74, COL.card, 12, COL.line);
-      this.text(`${d.cruise.toLocaleString('en')} ft`, x + 232, y + 517, 30, COL.text, 'center', 650);
-      this.button('draft:cruise:up', '+', x + 374, y + 480, 90, 74);
+      this.button('draft:cruise:down', '−', x, y + 480 + low, 90, 74);
+      this.box(x + 102, y + 480 + low, 260, 74, COL.card, 12, COL.line);
+      this.text(`${d.cruise.toLocaleString('en')} ft`, x + 232, y + 517 + low, 30, COL.text, 'center', 650);
+      this.button('draft:cruise:up', '+', x + 374, y + 480 + low, 90, 74);
     }
     this.button('draft:go', 'Start this flight', x, y + h - 96, w, 92, true);
-    this.text('You start on the runway, engines running.', x + w, y + 517, 21, COL.dim, 'right');
+    this.text('You start on the runway, engines running.', x + w, y + 517 + low, 21, COL.dim, 'right');
   }
 
   private drawCrew(s: EfbState, x: number, y: number, w: number, h: number) {

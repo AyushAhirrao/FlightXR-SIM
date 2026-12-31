@@ -21,7 +21,7 @@ def heights(path, n):
 H0 = heights(f'{OUT}/outer_h.z', 1281)
 W0 = np.asarray(Image.open(f'{OUT}/far_water.png').convert('L').resize((1281, 1281), Image.BILINEAR)).astype(np.float32) / 255
 ext = os.path.exists(f'{OUT}/ext/tiles.json')
-E0, E1, N0, N1, M = (-41000, 164000, -88000, 44000, 80) if ext else (-40500, 40500, -40500, 40500, 60)
+E0, E1, N0, N1, M = (-41000, 196000, -118000, 44000, 90) if ext else (-40500, 40500, -40500, 40500, 60)
 if ext:
     t = json.load(open(f'{OUT}/ext/tiles.json'))
     H1 = heights(f'{OUT}/ext/h.z', t['grid'])

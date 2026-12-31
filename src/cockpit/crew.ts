@@ -101,7 +101,7 @@ export class CrewMember {
     c.model.scale.setScalar(0.01);
     c.model.rotation.y = Math.PI; // faces forward, along -z
     c.headset(env, look === 'f');
-    c.root.userData.dyn = true;
+    c.root.userData.dyn = c.root.userData.guest = true;
     return c;
   }
 

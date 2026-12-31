@@ -60,6 +60,13 @@ The start page has three parts:
 | Oxnard (KOXR) | 25, 1,810 m | all |
 | Los Angeles (KLAX) | 25L, 3,370 m | all |
 | Santa Ynez (KIZA) | 08, 830 m | Cessna |
+| Camarillo (KCMA) | 26, 1,830 m | All |
+| Van Nuys (KVNY) | 16R, 2,440 m | All |
+| Burbank (KBUR) | 08, 1,770 m | All |
+| Santa Monica (KSMO) | 21, 1,070 m | Cessna |
+| Long Beach (KLGB) | 30, 3,050 m | All |
+| Orange County (KSNA) | 20R, 1,740 m | All |
+| Palmdale (KPMD) | 25, 3,660 m, 770 m above the sea | All |
 | Mumbai (VABB) | 27, 3,475 m | all, circuits only |
 
 ## The tablet

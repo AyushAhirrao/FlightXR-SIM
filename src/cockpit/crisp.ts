@@ -23,7 +23,7 @@ const FOUR = /* glsl */ `
 #endif`,
   ONE = /* glsl */ `
 #ifdef USE_MAP
-  diffuseColor *= texture2D(map, vMapUv, -0.6);
+  diffuseColor *= texture2D(map, vMapUv, -0.25);
 #endif`;
 
 /** `kind`: a glowing display, or print on a painted panel. */

@@ -16,6 +16,8 @@ const BEACONS: { id: string; name: string; region: RegionId; lat: number; lon: n
   { id: 'VNY', name: 'Van Nuys', region: 'ksba', lat: 34.2234, lon: -118.492 },
   { id: 'SMO', name: 'Santa Monica', region: 'ksba', lat: 34.0102, lon: -118.457 },
   { id: 'LAX', name: 'Los Angeles', region: 'ksba', lat: 33.9331, lon: -118.432 },
+  { id: 'SLI', name: 'Seal Beach', region: 'ksba', lat: 33.7833, lon: -118.055 },
+  { id: 'PMD', name: 'Palmdale', region: 'ksba', lat: 34.6314, lon: -118.064 },
 ];
 export const beaconsIn = (region: RegionId) =>
   BEACONS.filter((b) => b.region === region).map((b) => {
