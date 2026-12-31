@@ -17,7 +17,7 @@ import { Input, type Plane } from './input/input';
 import { Airliner } from './sim/a320';
 import { Jet } from './sim/f22';
 import { Flight, type Telemetry } from './sim/flight';
-import { type AirportId, AIRPORTS, airportsIn, frame, RWY, useAirport } from './sim/places';
+import { type AirportId, AIRPORTS, frame, RWY, useAirport } from './sim/places';
 import type { SwitchId } from './sim/systems';
 import { onProgress } from './world/assets';
 import { CAST_CABIN, CAST_GROUND } from './world/shadows';
@@ -404,19 +404,11 @@ async function boot() {
     panels.forEach((p, i) => p.toggle(wasOpen[i]));
     applyView();
   }
-  /** On the ground: move to the next airport. In the air: aim the ILS and map at it and fly there. */
+  /** The other airport is another region, so its scenery is loaded afresh. */
   function nextAirport() {
-    const list = airportsIn(frame.region);
-    if (list.length < 2) {
-      banner('Loading Mumbai…', '#cfe3ff', 9);
-      goTo('vabb');
-      return;
-    }
-    const to = list[(list.findIndex((a) => a.airport === RWY.airport) + 1) % list.length];
-    useAirport(to.airport);
-    store('airport', to.airport);
-    if (flight.onGround || flight.crashed) input.act('rwy');
-    else banner(`Destination ${to.name}  ·  runway ${to.id}`, '#cfe3ff', 3);
+    const to = AIRPORTS[RWY.airport === 'ksba' ? 'vabb' : 'ksba'];
+    banner(`Loading ${to.name}…`, '#cfe3ff', 9);
+    goTo(to.airport);
   }
   /** Change aircraft: starts on the runway, ready to go. */
   function fly(id: PlaneId) {

@@ -20,7 +20,7 @@ const buttons = (kind: Kind, swapped: boolean): [id: string, label: string][] =>
   ['center', 'RE-CENTER'],
   ['range', 'MAP RANGE'],
   ['guide', 'FLIGHT GUIDE'],
-  ['airport', frame.region === 'ksba' ? 'GO TO MUMBAI' : 'NEXT AIRPORT'],
+  ['airport', frame.region === 'ksba' ? 'GO TO MUMBAI' : 'GO TO SANTA BARBARA'],
   ['side', kind === 'f22' ? (swapped ? 'STICK RIGHT' : 'STICK LEFT') : swapped ? 'LEFT SEAT' : 'RIGHT SEAT'],
   ['plane', NEXT[kind][1]],
   ['menu', 'CLOSE'],

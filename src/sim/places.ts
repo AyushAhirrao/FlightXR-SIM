@@ -1,7 +1,7 @@
 // Airports and regions. A region is one 82 km square of scenery in its own frame: origin at the centre of the main runway,
 // -z along its landing direction. Every other runway in the square has a position and a rotation in that frame.
 export type RegionId = 'ksba' | 'mumbai';
-export type AirportId = 'ksba' | 'vabb' | 'vajj' | 'vanm';
+export type AirportId = 'ksba' | 'vabb';
 
 export interface Runway {
   airport: AirportId;
@@ -89,42 +89,6 @@ export const AIRPORTS: Record<AirportId, Runway> = {
     rot: 0,
     elev: 8,
     hdgMag: 269,
-  }),
-  vajj: make({
-    airport: 'vajj',
-    region: 'mumbai',
-    icao: 'VAJJ',
-    name: 'Juhu',
-    id: '08',
-    back: '26',
-    ident: 'PATH',
-    freq: '---.--',
-    len: 1130,
-    width: 30,
-    displaced: 98,
-    x: 1102.5,
-    z: -3243.88,
-    rot: 2.978786,
-    elev: 4,
-    hdgMag: 80,
-  }),
-  vanm: make({
-    airport: 'vanm',
-    region: 'mumbai',
-    icao: 'VANM',
-    name: 'Navi Mumbai',
-    id: '08',
-    back: '26',
-    ident: 'ILS08',
-    freq: '---.--',
-    len: 3702,
-    width: 60,
-    displaced: 0,
-    x: -11824.05,
-    z: 21025.78,
-    rot: 3.023109,
-    elev: 7,
-    hdgMag: 82,
   }),
 };
 

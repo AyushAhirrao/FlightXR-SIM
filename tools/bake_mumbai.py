@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake the Mumbai region: VABB, Juhu (VAJJ) and Navi Mumbai (VANM) in one 82 km square.
+"""Bake the Mumbai region around VABB: one 82 km square.
 
 There is no open aerial photography for India, so the ground is made from two open sources:
   Sentinel-2 L2A, 10 m per pixel (Copernicus, free and open)    colour of everything
@@ -123,9 +123,7 @@ for a in AIRPORTS:
     print(a['id'], {k: round(a[k], 3) for k in ('x', 'z', 'len', 'rot')})
 P = 2300
 aero = osm('aeroway', 'way["aeroway"](BB);relation["aeroway"~"apron|terminal"](BB);', (-11500, 13500, -27000, 9000)) if False else []
-aero = osm('aero_vabb', 'way["aeroway"](BB);way["landuse"="grass"](BB);', square(0, 0, 2600)) \
-    + osm('aero_vajj', 'way["aeroway"](BB);', square(AIRPORTS[1]['x'], AIRPORTS[1]['z'], 1400)) \
-    + osm('aero_vanm', 'way["aeroway"](BB);', square(AIRPORTS[2]['x'], AIRPORTS[2]['z'], 3400))
+aero = osm('aero_vabb', 'way["aeroway"](BB);way["landuse"="grass"](BB);', square(0, 0, 2600))
 roads_all = osm('roads_mid', 'way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|motorway_link|trunk_link|primary_link)$"](BB);', square(0, 0, 8300))
 roads_big = osm('roads_far', 'way["highway"~"^(motorway|trunk|primary|secondary)$"](BB);', (-41000, 41000, -41000, 41000))
 rail = osm('rail', 'way["railway"="rail"](BB);', (-41000, 41000, -41000, 41000))
@@ -374,7 +372,7 @@ for t, pts in bld + [q for q in aero if q[0].get('aeroway') in ('terminal', 'han
     rows.append((ar, [round(h_ * 10)] + [round(v_ * 10) for q_ in pts for v_ in q_], cx, cz))
 rows.sort(key=lambda r: -r[0])
 keep = []
-for lim, a in ((8200, AIRPORTS[0]), (1500, AIRPORTS[1]), (1100, AIRPORTS[2])):
+for lim, a in ((8200, AIRPORTS[0]),):
     mine = [r for r in rows if min(AIRPORTS, key=lambda q: math.hypot(r[2] - q['x'], r[3] - q['z'])) is a]
     keep += [r[1] for r in mine[:lim]]
 json.dump(keep, open(f'{OUT}/buildings.json', 'w'), separators=(',', ':'))
@@ -389,7 +387,7 @@ for t, pts in bld:
 for t, pts in roads_all + aero:
     od.line([(x + 2048, z + 2048) for x, z in pts], fill=255, width=34 if 'aeroway' in t else 9)
 occ = np.asarray(occ)
-for a, half, lim in ((AIRPORTS[0], 2040, 11500), (AIRPORTS[1], 1200, 1200), (AIRPORTS[2], 2600, 2600)):
+for a, half, lim in ((AIRPORTS[0], 2040, 11500),):
     got = 0
     for _ in range(400000):
         x, z = a['x'] + (rng.random() * 2 - 1) * half, a['z'] + (rng.random() * 2 - 1) * half

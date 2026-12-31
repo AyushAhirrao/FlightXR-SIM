@@ -39,8 +39,8 @@ is not public: the flight model uses textbook methods. The cockpit was checked a
 photographs of the F-22A and YF-22 on Wikimedia Commons; none is included here. Switch labels and markings are partly invented.
 
 There is no open aerial photography of Mumbai. The ground there is a 10 m satellite photo with roads, runways and
-buildings drawn on it from OpenStreetMap, and most building heights are estimates. ILS frequencies for the Indian
-airports are not shown, and Juhu has no ILS in reality: the guidance there is an aid for this simulator.
+buildings drawn on it from OpenStreetMap, and most building heights are estimates. The ILS frequency at Mumbai
+is not shown.
 
 The A320 is original geometry. Its cockpit and overhead panel follow photographs published under Creative Commons licences
 (none is included here). The airline, titles and registration are invented.
