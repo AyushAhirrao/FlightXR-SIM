@@ -20,6 +20,8 @@ interface Slot extends Pane {
   sent: number;
   shown: boolean;
   at: THREE.Matrix4;
+  /** turn in which it was last sent */
+  when: number;
 }
 /** The headset allows about sixteen layers; one is the 3D picture. */
 export const MAX_PANES = 15;
@@ -37,6 +39,7 @@ export class Panes {
   private binding: XRWebGLBinding | null = null;
   private session: XRSession | null = null;
   private limit = MAX_PANES;
+  private turn = 0;
   private holes = new Map<{ value: number }, THREE.ShaderMaterial>();
   /** why it is not in use, for the settings page */
   why = 'off';
@@ -141,6 +144,7 @@ export class Panes {
       layer,
       own: mesh.material,
       sent: -1,
+      when: 0,
       shown: false,
       at: new THREE.Matrix4().makeScale(0, 0, 0),
     };
@@ -178,7 +182,7 @@ export class Panes {
     this.guard(() => {
       root.updateWorldMatrix(true, false);
       inv.multiplyMatrices(root.matrixWorld, rig.matrix).invert();
-      let one = true;
+      let next: Slot | null = null;
       for (const x of this.slots) {
         x.mesh.updateWorldMatrix(true, false);
         m4.multiplyMatrices(inv, x.mesh.matrixWorld);
@@ -187,11 +191,17 @@ export class Panes {
           m4.decompose(p, q, s);
           x.layer.transform = new XRRigidTransform({ x: p.x, y: p.y, z: p.z }, { x: q.x, y: q.y, z: q.z, w: q.w });
         }
-        // one picture per frame keeps the frame time flat
-        if (one && live.includes(x.layer) && (x.sent !== x.tex.version || x.layer.needsRedraw)) {
-          this.send(x, frame);
-          one = false;
-        }
+        // one picture per frame keeps the frame time flat; whoever has waited longest is next
+        if (
+          live.includes(x.layer) &&
+          (x.sent !== x.tex.version || x.layer.needsRedraw) &&
+          (!next || x.when < next.when)
+        )
+          next = x;
+      }
+      if (next) {
+        this.send(next, frame);
+        next.when = ++this.turn;
       }
     });
   }

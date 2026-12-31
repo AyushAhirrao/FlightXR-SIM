@@ -1,12 +1,18 @@
 // Clouds to fly around and through. Cumulus grow from one height, as on a real day, with a higher broken layer above.
-// They come in patches: some of the way is clear, some is not. Each cloud is a heap of soft puffs that face the pilot,
-// all drawn in one call.
+// They come in patches: some of the way is clear, some is not. From afar each one is a photograph of a real cloud; close
+// by it turns into a heap of soft puffs one can fly through. Two draw calls in all.
 import * as THREE from 'three';
-import { LOW_MEMORY } from './assets';
+import { LOW_MEMORY, texture } from './assets';
 import { type Cover, sky, SUN_DIR } from './mood';
 
+/** Height for width of the photographs in clouds.webp, from tools/bake_clouds.py. */
+const ASPECT = [0.517, 0.613, 0.366, 0.551, 0.601, 0.573],
+  /** between these distances the photograph turns into puffs, m */
+  NEAR = 1500,
+  FAR = 2900,
+  CARDS = 100;
 const CELL = 5200,
-  REACH = LOW_MEMORY ? 2 : 3,
+  REACH = 3,
   MAX = LOW_MEMORY ? 1500 : 2800,
   PUFFS = LOW_MEMORY ? 28 : 56;
 
@@ -16,6 +22,8 @@ interface Cloud {
   z: number;
   r: number;
   h: number;
+  /** photograph that stands for it from afar */
+  pic: number;
   /** x, y, z, size, turn, picture */
   puffs: number[][];
 }
@@ -52,7 +60,8 @@ export function cloudAt(i: number, j: number, cover: Cover, seed: number): Cloud
   if (r() > chance) return null;
   const high = r() < 0.3,
     R = (high ? 900 : 480) + r() * (high ? 1300 : 820),
-    H = high ? 150 + r() * 120 : R * (0.4 + r() * 0.45),
+    pic = Math.floor(r() * 6),
+    H = high ? 150 + r() * 120 : 2 * R * ASPECT[pic] * (0.62 + r() * 0.12),
     c: Cloud = {
       x: (i + 0.2 + r() * 0.6) * CELL,
       z: (j + 0.2 + r() * 0.6) * CELL,
@@ -60,6 +69,7 @@ export function cloudAt(i: number, j: number, cover: Cover, seed: number): Cloud
       y: high ? 3150 + r() * 350 : 1100 + hash(1, 1, seed) * 300 + r() * 110,
       r: R,
       h: H,
+      pic,
       puffs: [],
     };
   // a few towers of different height, each a heap of puffs that get smaller towards the top and the rim
@@ -142,7 +152,100 @@ function puffTexture() {
   return t;
 }
 
+/** Clouds beyond a few kilometres: upright photographs that face the pilot. */
+function buildCards(scene: THREE.Scene) {
+  const geo = new THREE.InstancedBufferGeometry(),
+    quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0),
+    at = new THREE.InstancedBufferAttribute(new Float32Array(CARDS * 4), 4),
+    how = new THREE.InstancedBufferAttribute(new Float32Array(CARDS * 4), 4),
+    map = { value: null as THREE.Texture };
+  geo.index = quad.index;
+  geo.setAttribute('position', quad.attributes.position);
+  geo.setAttribute('at', at);
+  geo.setAttribute('how', how);
+  at.usage = how.usage = THREE.DynamicDrawUsage;
+  geo.instanceCount = 0;
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        map,
+        horizon: sky.horizon,
+        lit: sky.lit,
+        shade: sky.shade,
+        sun: sky.sun,
+        sunCol: sky.sunCol,
+        photo: sky.photo,
+        night: sky.night,
+        far: { value: CELL * (REACH + 0.1) },
+      },
+      vertexShader: /* glsl */ `
+        attribute vec4 at, how; varying vec2 vUv; varying vec3 vIn; varying float vD, vS;
+        uniform vec3 sun;
+        void main() {
+          vec3 c = (modelMatrix * vec4(at.xyz, 1.0)).xyz, f = c - cameraPosition; vD = length(f); vIn = f / vD;
+          vec3 r = normalize(cross(vIn, vec3(0.0, 1.0, 0.001))), u = normalize(mix(vec3(0.0, 1.0, 0.0), cross(r, vIn), 0.55));
+          vec2 q = vec2(position.x * how.y, position.y); // some are mirrored
+          vUv = vec2((position.x + 0.5 + mod(how.x, 2.0)) * 0.5, (3.0 - floor(how.x / 2.0) - 1.0 + position.y) / 3.0);
+          vUv.y = 1.0 - vUv.y; // first row on top
+          vS = dot(r, sun) * q.x * 2.0 + sun.y * (position.y - 0.35);
+          gl_Position = projectionMatrix * viewMatrix * vec4(c + r * q.x * at.w + u * position.y * at.w * how.z, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D map; uniform vec3 horizon, lit, shade, sun, sunCol; uniform float far, night, photo;
+        varying vec2 vUv; varying vec3 vIn; varying float vD, vS;
+        void main() {
+          vec4 t = texture2D(map, vUv);
+          float a = t.a * smoothstep(${NEAR.toFixed(1)}, ${FAR.toFixed(1)}, vD) * (1.0 - smoothstep(far * 0.72, far, vD));
+          if (a < 0.004) discard;
+          float l = clamp(dot(t.rgb, vec3(0.4, 0.4, 0.2)) * 1.55 - 0.12, 0.0, 1.0);
+          vec3 day = t.rgb * (0.98 + 0.22 * vS), other = mix(shade, lit, clamp(l * 0.75 + 0.3 * vS, 0.0, 1.0));
+          vec3 c = mix(other, day, photo);
+          c += sunCol * (1.0 - night) * (0.25 + 0.45 * (1.0 - photo)) * pow(max(dot(vIn, sun), 0.0), 9.0) * (1.0 - t.a);
+          c = mix(horizon, c, exp(-pow(vD * 0.000052, 2.0)));
+          gl_FragColor = vec4(c, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }),
+  );
+  mesh.name = 'clouds';
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -5.5; // behind the puffs
+  mesh.visible = false;
+  scene.add(mesh);
+  texture('textures/clouds.webp', { aniso: 2 }).then(
+    (t) => {
+      // the pictures are read from the top
+      map.value = t;
+    },
+    (e) => console.warn('clouds', e),
+  );
+  return {
+    mesh,
+    /** `list`: farthest first; positions are relative to x, z */
+    put(list: { d: number; c: Cloud }[], x: number, z: number) {
+      let n = 0;
+      mesh.position.set(x, 0, z);
+      for (const { d, c } of list) {
+        if (n >= CARDS || d < NEAR * 0.8) continue;
+        const w = c.r * 2.5;
+        at.setXYZW(n, c.x - x, c.y - 0.06 * w, c.z - z, w);
+        how.setXYZW(n, c.pic, (c.x * 0.37) % 2 > 1 ? -1 : 1, ASPECT[c.pic], 0);
+        n++;
+      }
+      geo.instanceCount = n;
+      at.needsUpdate = how.needsUpdate = true;
+      mesh.visible = n > 0 && !!map.value;
+    },
+  };
+}
+
 export function buildClouds(scene: THREE.Scene) {
+  const cards = buildCards(scene);
   const geo = new THREE.InstancedBufferGeometry(),
     quad = new THREE.PlaneGeometry(2, 2),
     at = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4),
@@ -151,7 +254,9 @@ export function buildClouds(scene: THREE.Scene) {
   geo.setAttribute('position', quad.attributes.position);
   geo.setAttribute('at', at);
   geo.setAttribute('how', how);
-  at.usage = how.usage = THREE.DynamicDrawUsage;
+  const near = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
+  geo.setAttribute('at2', near);
+  at.usage = how.usage = near.usage = THREE.DynamicDrawUsage;
   geo.instanceCount = 0;
   const mat = new THREE.ShaderMaterial({
     transparent: true,
@@ -168,25 +273,25 @@ export function buildClouds(scene: THREE.Scene) {
       far: { value: CELL * (REACH + 0.1) },
     },
     vertexShader: /* glsl */ `
-      attribute vec4 at, how; varying vec2 vUv, vQ; varying vec3 vUp, vSide, vIn; varying float vD, vH, vS; uniform vec3 sun;
+      attribute vec4 at, how; attribute float at2; varying float vNear; varying vec2 vUv, vQ; varying vec3 vUp, vSide, vIn; varying float vD, vH, vS; uniform vec3 sun;
       void main() {
         vec3 c = (modelMatrix * vec4(at.xyz, 1.0)).xyz, f = c - cameraPosition;
         vD = length(f); f /= vD;
         // facing the pilot but upright: a tilting head must not turn the clouds
         vec3 r = normalize(cross(f, vec3(0.0, 1.0, 0.001))), u = cross(r, f);
         float s = sin(how.x), k = cos(how.x);
-        vQ = position.xy; vSide = r; vUp = u; vIn = f; vH = how.z; vS = how.w;
+        vQ = position.xy; vSide = r; vUp = u; vIn = f; vH = how.z; vS = how.w; vNear = at2;
         vec2 q = vec2(k * position.x - s * position.y, s * position.x + k * position.y);
         vUv = (q * 0.5 + 0.5) * 0.5 + vec2(mod(how.y, 2.0), floor(how.y / 2.0)) * 0.5;
         gl_Position = projectionMatrix * viewMatrix * vec4(c + (r * position.x + u * position.y) * at.w * 1.75, 1.0);
       }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D map; uniform vec3 horizon, lit, shade, sun, sunCol; uniform float far, night;
-      varying vec2 vUv, vQ; varying vec3 vUp, vSide, vIn; varying float vD, vH, vS;
+      varying float vNear; varying vec2 vUv, vQ; varying vec3 vUp, vSide, vIn; varying float vD, vH, vS;
       void main() {
         if (dot(vQ, vQ) > 0.98) discard; // the corners belong to the next picture
         vec4 t = texture2D(map, vUv);
-        float a = t.a * 0.8 * smoothstep(120.0, 520.0, vD) * (1.0 - smoothstep(far * 0.72, far, vD));
+        float a = t.a * 0.8 * smoothstep(120.0, 520.0, vD) * vNear;
         if (a < 0.004) discard;
         // each puff is lit like a ball, more on top of the heap than at its flat base
         vec3 n = normalize(vSide * vQ.x + vUp * vQ.y - vIn * 0.6);
@@ -250,9 +355,14 @@ export function buildClouds(scene: THREE.Scene) {
       if (tick++ % 3 === 0) {
         // farthest first; near the aircraft in the scene, so small numbers go to the graphics card
         order.length = 0;
-        for (const c of list)
-          for (const q of c.puffs)
-            order.push([(c.x + q[0] - p.x) ** 2 + (c.y + q[1] - p.y) ** 2 + (c.z + q[2] - p.z) ** 2, c, q]);
+        const far = list
+          .map((c) => ({ c, d: Math.hypot(c.x - p.x, c.y + c.h / 2 - p.y, c.z - p.z) }))
+          .sort((a, b) => b.d - a.d);
+        cards.put(far, ci * CELL, cj * CELL);
+        for (const { c, d } of far)
+          if (d < FAR * 1.15)
+            for (const q of c.puffs)
+              order.push([(c.x + q[0] - p.x) ** 2 + (c.y + q[1] - p.y) ** 2 + (c.z + q[2] - p.z) ** 2, c, q]);
         order.sort((a, b) => b[0] - a[0]);
         const skip = Math.max(0, order.length - MAX);
         mesh.position.set(ci * CELL, 0, cj * CELL);
@@ -261,11 +371,20 @@ export function buildClouds(scene: THREE.Scene) {
           // which side of the whole cloud this is on, seen from the sun
           const l = Math.hypot(q[0] / c.r, (q[1] - c.h * 0.4) / c.h, q[2] / c.r) || 1,
             side = ((q[0] / c.r) * SUN_DIR.x + ((q[1] - c.h * 0.4) / c.h) * SUN_DIR.y + (q[2] / c.r) * SUN_DIR.z) / l;
+          near.setX(
+            k - skip,
+            1 -
+              THREE.MathUtils.smoothstep(
+                Math.hypot(c.x - p.x, c.y + c.h / 2 - p.y, c.z - p.z),
+                NEAR * 1.25,
+                FAR * 1.12,
+              ),
+          );
           at.setXYZW(k - skip, c.x + q[0] - mesh.position.x, c.y + q[1], c.z + q[2] - mesh.position.z, q[3]);
           how.setXYZW(k - skip, q[4], q[5], Math.min(1, q[1] / c.h), side);
         }
         geo.instanceCount = order.length - skip;
-        at.needsUpdate = how.needsUpdate = true;
+        at.needsUpdate = how.needsUpdate = near.needsUpdate = true;
         mesh.visible = geo.instanceCount > 0;
       }
       return deep;

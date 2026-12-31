@@ -1,10 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Airliner } from '../src/sim/a320';
 import { AutoFlight } from '../src/sim/autoflight';
 import { Copilot } from '../src/sim/copilot';
 import { Jet } from '../src/sim/f22';
 import { Flight } from '../src/sim/flight';
-import { type AirportId, AIRPORTS, airportsIn, RWY, toRunway, useAirport } from '../src/sim/places';
+import { type AirportId, AIRPORTS, airportsIn, fromRunway, RWY, toRunway, useAirport } from '../src/sim/places';
 import { type CraftId, makePlan, NM } from '../src/sim/route';
 
 const DT = 1 / 60;
@@ -25,17 +27,18 @@ function trip(
   cruise: number,
   mode: 'fly' | 'assist' = 'fly',
   skipTo = 0,
+  under = ground,
 ) {
   useAirport(from);
   const f =
     craft === 'a320'
-      ? new Airliner(ground, () => true)
+      ? new Airliner(under, () => true)
       : craft === 'f22'
-        ? new Jet(ground, () => true)
-        : new Flight(ground, () => true);
-  const nav = new AutoFlight(ground),
+        ? new Jet(under, () => true)
+        : new Flight(under, () => true);
+  const nav = new AutoFlight(under),
     crew = new Copilot();
-  const plan = makePlan(craft, from, to, cruise, ground);
+  const plan = makePlan(craft, from, to, cruise, under);
   nav.load(plan);
   f.reset('runway');
   crew.mode = mode;
@@ -157,4 +160,58 @@ describe('standing on every runway', () => {
           expect(f.vel.length()).toBeLessThan(0.3);
         }
       });
+});
+
+/** The baked ground itself, both squares. */
+const real = (() => {
+  const read = (file: string, n: number) => {
+    const d = inflateSync(readFileSync(`public/scenery/ksba/${file}`)),
+      h = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) {
+      let v = 0;
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i,
+          q = (d[k] << 8) | d[k + n * n];
+        v += (q >>> 1) ^ -(q & 1);
+        h[k] = v / 4;
+      }
+    }
+    return h;
+  };
+  const t = JSON.parse(readFileSync('public/scenery/ksba/ext/tiles.json', 'utf8')) as Record<string, number>,
+    a = read('outer_h.z', 1281),
+    b = read('ext/h.z', t.grid),
+    at = (h: Float32Array, n: number, x: number, z: number) => {
+      const u = x / 64 + (n - 1) / 2,
+        v = z / 64 + (n - 1) / 2,
+        i = Math.floor(u),
+        j = Math.floor(v),
+        fu = u - i,
+        fv = v - j;
+      if (i < 0 || j < 0 || i >= n - 1 || j >= n - 1) return 0;
+      const k = j * n + i;
+      return (h[k] * (1 - fu) + h[k + 1] * fu) * (1 - fv) + (h[k + n] * (1 - fu) + h[k + n + 1] * fu) * fv;
+    };
+  return (x: number, z: number) => (z > -40960 ? at(a, 1281, x, z) : at(b, t.grid, x - t.x, z - t.z));
+})();
+
+describe('over the real mountains', () => {
+  it('every runway lies on level ground at its own height', () => {
+    for (const r of airportsIn('ksba'))
+      for (const v of [-0.5, -0.25, 0, 0.25, 0.5]) {
+        const [x, z] = fromRunway(r, 0, r.len * v);
+        expect(Math.abs(real(x, z) - r.elev), `${r.name} at ${v}`).toBeLessThan(r.airport === 'ksba' ? 9 : 2.5);
+      }
+  });
+  for (const [craft, from, to, ft] of [
+    ['a320', 'ksba', 'kpmd', 15000],
+    ['a320', 'klax', 'klgb', 6000],
+    ['a320', 'ksba', 'ksna', 13000],
+    ['a320', 'kpmd', 'kbur', 12000],
+    ['c172', 'ksba', 'kcma', 4500],
+    ['c172', 'ksmo', 'kvny', 4500],
+    ['c172', 'kvny', 'ksmo', 4500],
+    ['f22', 'klgb', 'kpmd', 15000],
+  ] as [CraftId, AirportId, AirportId, number][])
+    it(`${craft}: ${from} to ${to}`, () => landed(trip(craft, from, to, ft, 'fly', 0, real)));
 });

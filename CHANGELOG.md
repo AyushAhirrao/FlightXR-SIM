@@ -4,6 +4,24 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.15.0]
+### Added
+- Seven more airports on a larger map: Camarillo, Van Nuys, Burbank, Santa Monica, Long Beach, Orange County (John Wayne)
+  and Palmdale. Real runways, aerial photos, buildings and city lights.
+- Flight page: a small map with the aircraft, the path and the next point with distance, course and height.
+- Soft shadows in corners and under controls, worked out in advance for all three cockpits (`tools/bake_ao.mjs`).
+- Metal and glass mirror the real cockpit with its windows and the sky.
+
+### Changed
+- Clouds are photographs of real clouds from afar and turn into soft puffs close by. Fewer pixels to draw than before.
+- More contrast and colour. Smooth terrain on the cockpit maps. Parts of the cockpits share their corners.
+- Messages have a fixed place above the windscreen, outside the view and off the instruments.
+- When a headset is too slow, the picture gets a little smaller before the edges get coarse.
+- Ground tiles are built when the aircraft comes near and freed behind it.
+
+### Fixed
+- A320 landing gear lever stood out of the panel.
+
 ## [0.14.0]
 ### Added
 - Mumbai and California can be exchanged during a flight and from the start page without reloading the page or leaving VR,

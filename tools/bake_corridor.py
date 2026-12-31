@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extend the Santa Barbara region down the coast to Los Angeles, in the same runway frame.
 
-A second square of 24 x 24 tiles (123 km) joins the eastern edge of the first one. Also bakes sharp ground and buildings for
+A second square of 30 x 30 tiles (154 km) joins the eastern edge of the first one. Also bakes sharp ground and buildings for
 the other airports, and the shaded map used by the flight planner. Sources as in bake_scenery.py; runway ends are from
 OurAirports (public domain).
 
@@ -14,9 +14,9 @@ from PIL import ImageFilter
 
 from geo import *
 
-N, TILE, PX = 24, 5120.0, 1024
+N, TILE, PX = 30, 5120.0, 1024
 SIZE = N * TILE
-CX, CZ = 20480.0, -FAR / 2 - SIZE / 2  # centre; spans x -40.96 .. 81.92 km, z -163.84 .. -40.96 km
+CX, CZ = -FAR / 2 + SIZE / 2, -FAR / 2 - SIZE / 2  # centre; spans x -40.96 .. 112.64 km, z -194.56 .. -40.96 km
 H_N = N * 80 + 1  # 64 m
 EXT = os.path.join(OUT, 'ext')
 os.makedirs(EXT, exist_ok=True)
@@ -71,7 +71,7 @@ def pack(h, path):
 # ---------- base picture, 40 m per pixel, coloured like the first square ----------
 raw = os.path.join(CACHE, 'ext_base.npy')
 if not os.path.exists(raw):
-    b = imagery(CX - SIZE / 2, CX + SIZE / 2, CZ - SIZE / 2, CZ + SIZE / 2, 3072, 3072, 40.0, 'extbase')
+    b = imagery(CX - SIZE / 2, CX + SIZE / 2, CZ - SIZE / 2, CZ + SIZE / 2, 3072, 3072, 40.0, 'base30')
     np.save(raw, b)
 base = np.load(raw)
 far = np.asarray(Image.open(f'{SHEETS}/far.webp').convert('RGB')).astype(np.float32)
@@ -97,7 +97,7 @@ for _ in range(4000):
         break
     m = g
 sea = np.clip(smooth(m.astype(np.float32), 1), 0, 1)
-Image.fromarray((sea * 255).astype(np.uint8)).resize((1536, 1536), Image.BILINEAR).save(f'{EXT}/water.png', optimize=True)
+Image.fromarray((sea * 255).astype(np.uint8)).resize((1920, 1920), Image.BILINEAR).save(f'{EXT}/water.png', optimize=True)
 h = np.where(sea > .5, 0, np.maximum(e, 0))
 h = level(h, X, Z)
 pack(h, f'{EXT}/h.z')
@@ -133,9 +133,14 @@ def off(x, z):
     return math.hypot(x - t * lax['x'], z - t * lax['z'])
 
 
+def wanted(x, z):
+    # beside the way to Los Angeles, and where one arrives at the other airports
+    return (off(x, z) < 34000 and z > -164000) or any(math.hypot(x - a['x'], z - a['z']) < 13500 for a in AIR)
+
+
 index = [[i, j] for j in range(N) for i in range(N)
          if wm[j * 64:(j + 1) * 64, i * 64:(i + 1) * 64].mean() <= .97
-         and off((i + .5) * TILE + CX - SIZE / 2, (j + .5) * TILE + CZ - SIZE / 2) < 34000]
+         and wanted((i + .5) * TILE + CX - SIZE / 2, (j + .5) * TILE + CZ - SIZE / 2)]
 print(len(index), 'tiles', flush=True)
 
 
@@ -149,9 +154,12 @@ def bake(ij):
     if os.path.exists(p):
         return
     x0, z0 = corner(i, j)
-    im = imagery(x0, x0 + TILE, z0, z0 + TILE, PX, PX, 5.0, f'x{i}_{j}')
+    im = imagery(x0, x0 + TILE, z0, z0 + TILE, PX, PX, 5.0, f'y{i}_{j}')
     Image.fromarray(np.clip(im, 0, 255).astype(np.uint8)).save(p + '.tmp', 'PNG')
     os.rename(p + '.tmp', p)
+
+
+KEEP = {tuple(t) for t in json.load(open(os.path.join(CACHE, 'keep.json')))} if os.path.exists(os.path.join(CACHE, 'keep.json')) else set()
 
 
 def finish(im, x0, z0, wx, wz, w, h_, r):
@@ -175,6 +183,8 @@ def finish(im, x0, z0, wx, wz, w, h_, r):
 with ThreadPoolExecutor(4) as ex:
     list(ex.map(bake, index))
 for i, j in index:
+    if (i, j) in KEEP:  # already in the repository
+        continue
     im = np.asarray(Image.open(f'{png}/raw_{i}_{j}.png')).astype(np.float32)
     finish(im, *corner(i, j), TILE, TILE, PX, PX, 30).save(f'{png}/{i}_{j}.png')
 json.dump({'n': N, 'size': TILE, 'grid': H_N, 'x': CX, 'z': CZ, 'tiles': index}, open(f'{EXT}/tiles.json', 'w'), separators=(',', ':'))

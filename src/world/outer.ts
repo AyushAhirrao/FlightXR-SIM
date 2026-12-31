@@ -38,13 +38,16 @@ const LOD = LOW_MEMORY ? [2500, 7000, 15000] : [4500, 11000, 22000];
 const RADIUS = LOW_MEMORY ? 5500 : 8000;
 const MAX_TILES = LOW_MEMORY ? 14 : 28;
 const PARALLEL = 2;
+/** tiles built per step at most */
+const MAKE = 3;
 
 interface Tile {
   i: number;
   j: number;
   x: number;
   z: number;
-  mesh: THREE.Mesh;
+  /** built when the aircraft comes near, freed again far behind it */
+  mesh: THREE.Mesh | null;
   lods: THREE.BufferAttribute[];
   photo: boolean;
   slot: Slot | null;
@@ -59,6 +62,9 @@ interface Slot {
   loading: boolean;
 }
 
+/** Corner number of a tile to x, y, z and normal, relative to the tile. */
+type Corner = (t: Tile, k: number) => [number, number, number, number, number, number];
+
 /** 4 x 4 distant tiles drawn as one mesh. */
 interface Block {
   mesh: THREE.Mesh;
@@ -68,6 +74,9 @@ const SIDE = 4;
 
 export class OuterTerrain {
   private tiles: Tile[] = [];
+  private corner: Corner;
+  private corners = 0;
+  private scene: THREE.Object3D;
   private blocks: Block[] = [];
   private slots: Slot[] = [];
   private base: THREE.MeshStandardMaterial;
@@ -78,6 +87,9 @@ export class OuterTerrain {
   /** the region has been left */
   dead = false;
   private frame = 0;
+  private seen = new THREE.Vector3(1e9, 0, 0);
+  /** the first picture builds everything it needs at once, behind the loading screen */
+  private first = true;
   private last = performance.now();
 
   constructor(
@@ -137,6 +149,20 @@ export class OuterTerrain {
     for (let i = q; i > 0; i--) rim.push(q * w + i);
     for (let j = q; j > 0; j--) rim.push(j * w);
 
+    this.scene = scene;
+    this.corners = w * w + rim.length;
+    this.corner = (t, k) => {
+      const drop = k >= w * w ? 90 : 0,
+        v = drop ? rim[k - w * w] : k,
+        i = v % w,
+        j = Math.floor(v / w),
+        a = t.i * q + i,
+        b = t.j * q + j,
+        nx = H(a - 1, b) - H(a + 1, b),
+        nz = H(a, b - 1) - H(a, b + 1),
+        f = 1 / Math.hypot(nx, 2 * s, nz);
+      return [i * s, H(a, b) - drop, j * s, nx * f, 2 * s * f, nz * f];
+    };
     for (let tj = 0; tj < n; tj++) {
       if (rest) await rest();
       for (let ti = 0; ti < n; ti++) {
@@ -147,24 +173,13 @@ export class OuterTerrain {
         const covered = (i: number, j: number, step: number) =>
           Math.abs(x0 + (i + step / 2) * s) < this.hole && Math.abs(z0 + (j + step / 2) * s) < this.hole;
         const touches = x0 < this.hole && x0 + size > -this.hole && z0 < this.hole && z0 + size > -this.hole;
-        const P = new Float32Array((w * w + rim.length) * 3),
-          N = new Int8Array((w * w + rim.length) * 4);
         let flat = true;
-        const put = (k: number, i: number, j: number, drop: number) => {
-          const y = H(i0 + i, j0 + j);
-          if (y !== 0) flat = false;
-          P[k * 3] = i * s;
-          P[k * 3 + 1] = y - drop;
-          P[k * 3 + 2] = j * s;
-          const nx = H(i0 + i - 1, j0 + j) - H(i0 + i + 1, j0 + j),
-            nz = H(i0 + i, j0 + j - 1) - H(i0 + i, j0 + j + 1),
-            f = 127 / Math.hypot(nx, 2 * s, nz);
-          N[k * 4] = nx * f;
-          N[k * 4 + 1] = 2 * s * f;
-          N[k * 4 + 2] = nz * f;
-        };
-        for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) put(j * w + i, i, j, 0);
-        rim.forEach((v, k) => put(w * w + k, v % w, Math.floor(v / w), 90));
+        for (let j = 0; j < w && flat; j++)
+          for (let i = 0; i < w; i++)
+            if (H(i0 + i, j0 + j) !== 0) {
+              flat = false;
+              break;
+            }
         const make = () =>
           STEPS.map((st) => {
             const I: number[] = [];
@@ -197,25 +212,14 @@ export class OuterTerrain {
           lods = shared.get('full');
         }
         if (lods.every((x) => x.count === 0)) continue;
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(P, 3));
-        g.setAttribute('normal', new THREE.BufferAttribute(N, 4, true));
-        g.setIndex(lods[3]);
-        g.computeBoundingSphere();
-        const mesh = new THREE.Mesh(g, this.base);
-        // vertices are relative to the tile's corner: 100 km from the origin a 32-bit number is too coarse
-        mesh.position.set(x0, 0, z0);
-        mesh.updateMatrix();
-        mesh.matrixAutoUpdate = false;
         // open sea is flat: the coarsest grid is exact
         const sea = flat && !touches;
-        scene.add(mesh);
         this.tiles.push({
           i: ti,
           j: tj,
           x: x0,
           z: z0,
-          mesh,
+          mesh: null,
           lods: sea ? [lods[3], lods[3], lods[3], lods[3]] : lods,
           photo: has.has(`${ti}_${tj}`),
           slot: null,
@@ -240,17 +244,15 @@ export class OuterTerrain {
         N: number[] = [],
         I: number[] = [];
       for (const t of tiles) {
-        const g = t.mesh.geometry,
-          p = g.attributes.position,
-          n = g.attributes.normal,
-          ids = t.lods[3].array,
+        const ids = t.lods[3].array,
           map = new Map<number, number>();
         for (const i of ids) {
           let k = map.get(i);
           if (k === undefined) {
             map.set(i, (k = P.length / 3));
-            P.push(p.getX(i) + t.x - a.x, p.getY(i), p.getZ(i) + t.z - a.z);
-            N.push(n.getX(i), n.getY(i), n.getZ(i));
+            const c = this.corner(t, i);
+            P.push(c[0] + t.x - a.x, c[1], c[2] + t.z - a.z);
+            N.push(c[3], c[4], c[5]);
           }
           I.push(k);
         }
@@ -264,10 +266,45 @@ export class OuterTerrain {
       mesh.position.set(a.x, 0, a.z);
       mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;
-      mesh.visible = false;
       scene.add(mesh);
       this.blocks.push({ mesh, tiles });
     }
+  }
+
+  private raise(t: Tile) {
+    const n = this.corners,
+      P = new Float32Array(n * 3),
+      N = new Int8Array(n * 4);
+    for (let k = 0; k < n; k++) {
+      const c = this.corner(t, k);
+      P.set(c.slice(0, 3), k * 3);
+      N[k * 4] = c[3] * 127;
+      N[k * 4 + 1] = c[4] * 127;
+      N[k * 4 + 2] = c[5] * 127;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(N, 4, true));
+    g.setIndex(t.lods[t.level]);
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, t.slot && !t.slot.loading ? t.slot.mat : this.base);
+    // vertices are relative to the tile's corner: 100 km from the origin a 32-bit number is too coarse
+    mesh.position.set(t.x, 0, t.z);
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
+    this.scene.add(mesh);
+    if (this.scene.parent) {
+      this.scene.parent.updateWorldMatrix(true, false);
+      mesh.matrixWorld.multiplyMatrices(this.scene.matrixWorld, mesh.matrix);
+    }
+    t.mesh = mesh;
+  }
+  private lower(t: Tile) {
+    t.mesh.removeFromParent();
+    // the triangle lists are shared
+    t.mesh.geometry.setIndex(null);
+    t.mesh.geometry.dispose();
+    t.mesh = null;
   }
 
   private distance(t: Tile, x: number, z: number) {
@@ -282,7 +319,11 @@ export class OuterTerrain {
     this.last = now;
     for (const s of this.slots)
       if (s.tile && !s.loading && s.u.uFade.value < 1) s.u.uFade.value = Math.min(1, s.u.uFade.value + dt * 1.4);
-    if (this.frame++ % 6) return;
+    // moved to another place at once: build what is seen there before showing it
+    if (this.seen.distanceToSquared(pos) > 1e8) this.first = true;
+    else if (this.frame % 6) return void this.frame++;
+    this.frame++;
+    this.seen.copy(pos);
 
     // look ahead: a fast jet needs the tile it will reach in a few seconds
     const ax = pos.x + vel.x * 5,
@@ -291,17 +332,34 @@ export class OuterTerrain {
     for (const t of this.tiles) {
       const d = Math.hypot(this.distance(t, pos.x, pos.z), pos.y * 0.7),
         k = d < LOD[0] ? 0 : d < LOD[1] ? 1 : d < LOD[2] ? 2 : 3;
-      if (t.mesh.geometry.index !== t.lods[k]) t.mesh.geometry.setIndex(t.lods[k]);
+      if (t.mesh && t.mesh.geometry.index !== t.lods[k]) t.mesh.geometry.setIndex(t.lods[k]);
       t.level = k;
       t.dist = Math.min(this.distance(t, pos.x, pos.z), this.distance(t, ax, az) + 1);
       any ||= t.dist < RADIUS;
     }
+    let made = 0;
     for (const b of this.blocks) {
       const far = b.tiles.every((t) => t.level === 3 && !t.slot);
-      if (b.mesh.visible === far) continue;
-      b.mesh.visible = far;
-      for (const t of b.tiles) t.mesh.visible = !far;
+      if (far) {
+        if (!b.mesh.visible) {
+          b.mesh.visible = true;
+          for (const t of b.tiles) if (t.mesh) this.lower(t);
+        }
+        continue;
+      }
+      // a few tiles per picture; the coarse ground stays until all of them are there
+      for (const t of b.tiles)
+        if (!t.mesh && (made < MAKE || this.first)) {
+          this.raise(t);
+          t.mesh.visible = !b.mesh.visible;
+          made++;
+        }
+      if (b.mesh.visible && b.tiles.every((t) => t.mesh)) {
+        b.mesh.visible = false;
+        for (const t of b.tiles) t.mesh.visible = true;
+      }
     }
+    this.first = false;
     if (!any && this.slots.every((q) => !q.tile)) return;
     for (const s of this.slots) if (s.tile && !s.loading && s.tile.dist > RADIUS * 1.35) this.drop(s);
     while (this.busy < PARALLEL) {
@@ -322,7 +380,7 @@ export class OuterTerrain {
   }
 
   private drop(s: Slot) {
-    s.tile.mesh.material = this.base;
+    if (s.tile.mesh) s.tile.mesh.material = this.base;
     s.tile.slot = null;
     s.tile = null;
     s.u.uTile.value.dispose();
@@ -345,7 +403,7 @@ export class OuterTerrain {
       s.u.uFade.value = 0;
       // the scene hands out reflections at start-up, before these materials are on any mesh
       s.mat.envMap = this.base.envMap;
-      t.mesh.material = s.mat;
+      if (t.mesh) t.mesh.material = s.mat;
     } catch (e) {
       // offline or missing: the base map stays
       console.warn('terrain tile', t.i, t.j, (e as Error).message);

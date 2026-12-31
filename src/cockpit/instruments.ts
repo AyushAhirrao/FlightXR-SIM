@@ -887,6 +887,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
   };
 }
 
+const relief = typeof document === 'undefined' ? null : document.createElement('canvas');
 /** Heading-up terrain map with runway, localizer course and height colouring relative to the aircraft. */
 export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
   const { flight, heightAt } = s,
@@ -898,7 +899,7 @@ export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
     hd = (t.hdg - frame.hdgMag) * D2R,
     sin = Math.sin(hd),
     cos = Math.cos(hd),
-    C = 11;
+    C = 9;
   const h: number[][] = [];
   const nx = Math.ceil(W / C) + 1,
     ny = Math.ceil(H / C) + 1;
@@ -910,8 +911,17 @@ export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
       h[j][i] = heightAt(P.x + f * sin + r * cos, P.z - f * cos + r * sin);
     }
   }
-  for (let j = 0; j < ny - 1; j++)
-    for (let i = 0; i < nx - 1; i++) {
+  // one small picture, enlarged softly: smooth hills instead of squares
+  const pw = nx - 1,
+    ph = ny - 1;
+  if (relief.width !== pw || relief.height !== ph) {
+    relief.width = pw;
+    relief.height = ph;
+  }
+  const rg = relief.getContext('2d'),
+    im = rg.createImageData(pw, ph);
+  for (let j = 0; j < ph; j++)
+    for (let i = 0; i < pw; i++) {
       const e = h[j][i],
         rel = e - Math.max(P.y, 60),
         shade = clamp(1 + ((e - h[j][i + 1] + (e - h[j + 1][i])) / (C / k)) * 1.6, 0.55, 1.5);
@@ -923,9 +933,17 @@ export function drawMap(g: Ctx, t: Telemetry, s: PanelState, W = 512, H = 352) {
         const v = clamp(e / 1100, 0, 1);
         c = [38 + v * 120, 84 + v * 18, 40 + v * 26];
       }
-      g.fillStyle = e <= 0.3 ? `rgb(${c})` : `rgb(${c.map((q) => Math.min(255, q * shade) | 0)})`;
-      g.fillRect(i * C, j * C, C + 0.5, C + 0.5);
+      const m = e <= 0.3 ? 1 : shade,
+        q = (j * pw + i) * 4;
+      im.data[q] = c[0] * m;
+      im.data[q + 1] = c[1] * m;
+      im.data[q + 2] = c[2] * m;
+      im.data[q + 3] = 255;
     }
+  rg.putImageData(im, 0, 0);
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(relief, 0, 0, pw * C, ph * C);
   const S = (x: number, z: number): [number, number] => {
     const dx = x - P.x,
       dz = z - P.z;

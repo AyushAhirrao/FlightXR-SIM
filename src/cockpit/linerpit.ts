@@ -987,7 +987,10 @@ export function buildLinerpit(M: CabinMaterials) {
   pit.add(gear);
   {
     const l = LINER.gear;
-    box(0.044, 0.15, 0.014, 0.004, M.black, l.x, (l.yUp + l.yDown) / 2, l.z - 0.006);
+    // slot plate flush with the panel, in the panel's own axes
+    box(0.046, 0.128, 0.006, 0.003, M.black, l.x, -0.012, 0.0135, panel);
+    box(0.009, 0.1, 0.002, 0.0008, M.blackMatt, l.x, -0.012, 0.0172, panel);
+    gear.rotation.x = l.lean;
     box(0.007, 0.007, 0.04, 0.002, M.steel, 0, 0, 0.018, gear);
     const w = mesh(new THREE.CylinderGeometry(0.0185, 0.0185, 0.016, 28).rotateZ(Math.PI / 2), M.blackMatt, gear);
     w.position.z = 0.042;
