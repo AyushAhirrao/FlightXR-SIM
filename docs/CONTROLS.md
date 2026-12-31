@@ -11,7 +11,8 @@
 | Flap lever (white) | Move down / up through UP, 10°, 20°, FULL. |
 | Trim wheel | Hold it and move your hand down for nose up, up for nose down. |
 | Left thumbstick | X = rudder and nosewheel. Y = fine throttle. Click = checklist on the tablet. |
-| Right thumbstick | Y = trim. Click = start engine. |
+| Right thumbstick | Flick = move the ring to another switch. Press = work it. On a knob: press, turn with the stick, press again. |
+| Trim | Take the trim wheel, or turn it like a knob. |
 | Either trigger | Wheel brakes (both wheels). |
 | A / B (right) | Parking brake / outside view. |
 | X / Y (left) | Bring the tablet closer or put it back / re-centre your seat. |
@@ -22,7 +23,7 @@ trigger. X brings it close enough to read and puts it back.
 
 After a crash: A, or START AGAIN on the tablet.
 
-**Engine stopped?** Tablet, Settings, START THE ENGINE (or click the right thumbstick). It also sets the mixture rich. In flight,
+**Engine stopped?** Tablet, Settings, START THE ENGINE (or the ignition key). It also sets the mixture rich. In flight,
 pushing the red knob back in is enough, because the airflow keeps the propeller turning.
 
 On the ground the nose holds its heading while you leave the rudder alone.
@@ -48,7 +49,7 @@ On the ground the nose holds its heading while you leave the rudder alone.
 
 The start page has three parts:
 
-- **Flight plan:** aircraft, departure, destination, cruise altitude, copilot and weather. The map, the route table and the
+- **Flight plan:** aircraft, departure, destination, cruise altitude, copilot, time of day, clouds and wind. The map, the route table and the
   briefing follow your choices. The same airport twice gives a circuit.
 - **Flight school:** short lessons with pictures and the numbers of your aircraft.
 - **Controls:** VR and keyboard, for the chosen aircraft.
@@ -71,7 +72,7 @@ The start page has three parts:
 | New flight | Choose another aircraft or route without leaving the cockpit |
 | Copilot | Nobody, helps you, or flies for you; woman, man or voice only |
 | Learn | The lessons |
-| Settings | Start again, practise a landing, engine, lights, weather, sound, seats |
+| Settings | Start again, practise a landing, engine, lights, time of day, clouds, wind, cockpit light, sound, seats, right thumbstick |
 
 **Long flight?** Switch the autopilot on, then *Speed up time*, or *Skip to next point*, or *Skip to the approach*. Or just
 enjoy the view.
@@ -103,7 +104,8 @@ remembered for each aircraft.
 | Throttles (left console) | Push = more power. Stops at full dry power; push on through for afterburner. |
 | Gear handle (left of the displays) | Hold and move up / down. Or A in flight. |
 | Triggers | Wheel brakes on the ground, air brake in flight. |
-| Either thumbstick | X = rudder, Y = throttle (release and push again for afterburner). |
+| Left thumbstick | X = rudder, Y = throttle (release and push again for afterburner). |
+| Right thumbstick | Picks and works switches, as in the Cessna. |
 
 | Keyboard | Action |
 | --- | --- |
@@ -128,9 +130,9 @@ flight-path marker on the runway threshold.
 | Thrust levers (centre) | Push. They stop in the detents CL, FLX/MCT and TO/GA. On the ground, pull back past idle for reverse. |
 | Flap lever, speed brake (behind the thrust levers) | Hold and move back / forward. |
 | Gear lever (right of the centre displays) | Hold and move up / down. Or A in flight. |
-| Any switch | Point at it: its name appears. Trigger = press. Or touch it. |
-| Knobs on the autopilot panel | Point at one and use the thumbstick. |
-| Either thumbstick | X = rudder and nosewheel, Y = thrust. Release and push again to pass a detent. |
+| Any switch | Touch it with a fingertip. Or point with the left hand and pull the trigger. Or use the right thumbstick. |
+| Knobs on the autopilot panel | Touch one, hold trigger or grip, twist. Turning takes over from the flight plan, pressing gives back. |
+| Left thumbstick | X = rudder and nosewheel, Y = thrust. Release and push again to pass a detent. |
 
 | Keyboard and mouse | Action |
 | --- | --- |

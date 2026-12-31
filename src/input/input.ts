@@ -322,7 +322,8 @@ export class Input {
   }
   private onYoke = () => SIDES.map((s) => this.hands[s]).filter((h) => h.held === 'yoke');
 
-  private tryGrab(h: HandState) {
+  /** Nearest control that may be grabbed, and how far it is. */
+  private inReach(h: HandState): [ControlId | null, number] {
     const other = this.hands[h.side === 'left' ? 'right' : 'left'];
     let best: ControlId | null = null,
       bd = REACH;
@@ -339,7 +340,12 @@ export class Input {
         best = id;
       }
     }
+    return [best, bd];
+  }
+  private tryGrab(h: HandState) {
+    const [best, bd] = this.inReach(h);
     if (!best) return this.pulse(h, 0.1, 25);
+    h.poke = null;
     h.held = best;
     h.tick = NaN;
     for (const x of best === 'yoke' ? this.onYoke() : [h]) this.rebase(x);
@@ -433,7 +439,8 @@ export class Input {
       // a pointing hand is often a closed one: next to a switch or the tablet it touches instead of grabbing
       const knobAt = h.poke?.turn ? h.poke : this.aims[side]?.turn ? this.aims[side] : null;
       if (knobAt && !h.held && (gripped || click)) this.pinch(h, knobAt);
-      else if (gripped && !h.poke && !h.onMenu) this.tryGrab(h);
+      // but a hand that is on a lever takes the lever
+      else if (gripped && ((!h.poke && !h.onMenu) || this.inReach(h)[1] < 0.075)) this.tryGrab(h);
       if (h.knob && !grip && !h.trigDown) {
         h.knob = null;
         this.pulse(h, 0.2, 12);

@@ -1,5 +1,6 @@
 // Assembles the F-22: airframe + cockpit, posed every frame from the flight state.
 import * as THREE from 'three';
+import { mood } from '../world/mood';
 import type { Flight } from '../sim/flight';
 import type { Jet } from '../sim/f22';
 import type { Aircraft, Pose } from './aircraft';
@@ -94,7 +95,7 @@ export function buildJet(shared: CabinMaterials, hands: Aircraft['hands']) {
     for (const d of parts.doors) d.visible = g > 0.02;
     const on = (a: number, w: number) => (t + a) % 1.25 < w;
     parts.strobes.forEach((s) => (s.visible = on(0, 0.05) || on(0.12, 0.05)));
-    parts.landing.intensity = p.lights && g > 0.9 ? 14000 : 0;
+    parts.landing.intensity = (p.lights && g > 0.9 ? 14000 : 0) * (1 - 0.65 * mood.night);
   }
   return { root, rig, ext, cabin, hands, parts, materials: M, animate };
 }

@@ -17,35 +17,35 @@ export interface Mount {
   elbow: [number, number, number];
 }
 export const MOUNTS: Record<CraftId, Mount> = {
-  // clamped to the door frame beside the seat, holder over the outer knee
+  // clamped to the door beside the seat; the holder is over the outer knee and the arm comes up from below
   c172: {
-    base: [0.25, -0.34, -0.06],
-    stow: [0.095, -0.49, -0.1],
+    base: [0.241, -0.361, 0.059],
+    stow: [0.077, -0.438, -0.101],
     read: [0.13, -0.12, -0.39],
     readDesk: [0.1, -0.05, -0.32],
-    swing: 0.09,
-    link: 0.23,
-    elbow: [0.5, 0.25, 1],
+    swing: 0.117,
+    link: 0.312,
+    elbow: [0.43, -0.91, 0.29],
   },
-  // on the rail under the side window, above the side stick
+  // on the rail under the side window
   a320: {
-    base: [0.63, -0.215, -0.3],
-    stow: [0.47, -0.17, -0.43],
+    base: [0.656, -0.213, -0.597],
+    stow: [0.478, -0.174, -0.438],
     read: [0.27, -0.12, -0.41],
     readDesk: [0.2, -0.06, -0.33],
-    swing: 0,
-    link: 0.235,
-    elbow: [0.1, 0.25, 1],
+    swing: 0.004,
+    link: 0.265,
+    elbow: [-0.085, -0.945, -0.309],
   },
-  // on the canopy rail, behind the throttles
+  // on the canopy sill, ahead of the throttles
   f22: {
-    base: [0.42, -0.29, -0.03],
-    stow: [0.07, -0.45, -0.07],
+    base: [0.438, -0.246, -0.592],
+    stow: [0.328, -0.125, -0.355],
     read: [0.2, -0.12, -0.42],
     readDesk: [0.17, -0.06, -0.32],
-    swing: 0,
-    link: 0.26,
-    elbow: [0.3, 0.4, 1],
+    swing: 0.009,
+    link: 0.205,
+    elbow: [-0.072, -0.653, -0.154],
   },
 };
 /** Screen width, m: a large tablet, big enough to read at arm's length. */

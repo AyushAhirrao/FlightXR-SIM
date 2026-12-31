@@ -86,12 +86,12 @@ export async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer
     for (let y = 0; y < ch; y++)
       for (let x = 0; x < cw; x++) {
         const el = 90 - ((y + 0.5) / ch) * 180, // elevation, deg
-          az = ((x + 0.5) / cw) * 360, // 0 = +x, 270 = ahead
+          az = ((x + 0.5) / cw) * 360, // 180 = +x, 270 = behind the seats, which is what lights the panel
           ahead = Math.max(0, Math.cos(((az - 270) * Math.PI) / 180)),
-          sunny = Math.max(0, Math.cos(((az - (sky.photo.value ? 0 : sunAz)) * Math.PI) / 180));
+          sunny = Math.max(0, Math.cos(((az - (sky.photo.value ? 0 : sunAz + 180)) * Math.PI) / 180));
         const band = el > -12 && el <= 38,
           // after dark the front panel is lit from behind the seats
-          lamp = band && mood.night > 0.9 && Math.sin((az * Math.PI) / 180) > 0.15,
+          lamp = band && mood.night > 0.9 && Math.sin((az * Math.PI) / 180) < -0.15,
           c = el > 38 || lamp ? roof : band ? window : floor,
           k = band && !lamp ? 0.75 + 0.7 * ahead + 0.6 * sunny : flood;
         cd.set([c[0] * k, c[1] * k, c[2] * k, 1], (y * cw + x) * 4);

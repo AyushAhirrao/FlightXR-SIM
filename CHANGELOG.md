@@ -4,6 +4,27 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.12.0]
+### Added
+- Time of day: morning, day, evening and night, with stars, moon, lit runways, city lights where they really are, lit
+  windows and cockpit flood light.
+- Clouds to fly around and through, in patches: surprise, none, some or many. Bumpy inside.
+- Knobs work: touch one, hold trigger or grip, and twist. The A320 autopilot knobs take over from the flight plan when
+  turned and give back when pressed. Map range, screen brightness, panel light and Cessna trim are knobs as well.
+- Right thumbstick picks and works switches from the seat (tablet, Settings: switches or flying). The trigger stays a brake.
+- More working switches in the Cessna and the F-22; autopilot button in both.
+
+### Changed
+- Sharper picture in the headset: higher resolution, less blur away from the middle, adjusted to what the headset can keep up
+  with. Larger, cleaner text on the tablet and all instruments.
+- Touching a switch needs a press from the front, shows a ring and the present setting, and is felt when it works. The drawn
+  finger stops at the surface.
+- The copilot's hands hold stick, yoke and levers properly, lean over to reach, and levers move when the hand is there.
+
+### Fixed
+- The tablet's arm no longer runs through the yoke, the side stick or the dashboard, and never crosses the screen.
+- Text at the edges of the A320 displays was hidden behind the frame.
+
 ## [0.11.0]
 ### Added
 - Flights from one airport to another: Santa Barbara, Oxnard, Los Angeles (LAX) and Santa Ynez on one continuous map with

@@ -39,6 +39,15 @@ describe('tablet arm', () => {
         const a = pose(m.stow),
           b = pose(read),
           base = new THREE.Vector3(...m.base);
+        /** An arm between the eye and the screen hides what is on it. */
+        const hides = (p: THREE.Vector3, pos: THREE.Vector3, q: THREE.Quaternion) => {
+          const l = p.clone().sub(pos).applyQuaternion(q.clone().invert()),
+            eye = pos.clone().negate().applyQuaternion(q.clone().invert());
+          if (l.z < -0.008) return false;
+          const t = eye.z / (eye.z - l.z),
+            hit = eye.clone().lerp(l, t);
+          return l.z >= eye.z || (Math.abs(hit.x) < TABLET * 0.53 && Math.abs(hit.y) < TABLET * 0.37);
+        };
         const check = (p: THREE.Vector3, what: string, r: number, k: number) => {
           for (const [n, c, h] of KEEP[kind])
             expect(
@@ -55,8 +64,13 @@ describe('tablet arm', () => {
             knee = elbow(base, end, m.link, new THREE.Vector3(...m.elbow));
           expect(base.distanceTo(end), `reach at ${k}`).toBeLessThan(m.link * 1.99);
           for (let t = 0; t <= 1; t += 0.1) {
-            check(base.clone().lerp(knee, t), 'arm', 0.012, k);
-            check(knee.clone().lerp(end, t), 'arm', 0.012, k);
+            for (const p of [base.clone().lerp(knee, t), knee.clone().lerp(end, t)]) {
+              check(p, 'arm', 0.012, k);
+              expect(
+                hides(p, pos, q),
+                `arm in front of the screen at ${k}, ${p.toArray().map((x) => x.toFixed(2))}`,
+              ).toBe(false);
+            }
           }
           for (const x of [-0.5, -0.25, 0, 0.25, 0.5])
             for (const y of [-0.34, 0, 0.34]) check(at(x * TABLET, y * TABLET, 0), 'tablet', 0.004, k);

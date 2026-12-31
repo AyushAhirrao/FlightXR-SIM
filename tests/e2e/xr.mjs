@@ -415,10 +415,10 @@ try {
   j = await jet();
   assert.ok(j.L === 'yoke' && j.roll > 0.35, `left-hand stick rolls right: ${JSON.stringify(j)}`);
   await tilt('left', 0, 0);
-  await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, -1));
+  await page.evaluate(() => window.xr.controllers.left.updateAxes('thumbstick', 0, -1));
   await wait(500);
-  assert.ok((await jet()).thr > 0.55, 'right thumbstick adds power');
-  await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, 0));
+  assert.ok((await jet()).thr > 0.55, 'left thumbstick adds power');
+  await page.evaluate(() => window.xr.controllers.left.updateAxes('thumbstick', 0, 0));
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-left.') });
   await press('left', 'squeeze', 0);
   await wait(400);
@@ -530,7 +530,7 @@ try {
         spoil: f.ctl.spoiler,
         apu: f.sys.sw.apumaster,
         hdg: f.ap.hdg,
-        aim: i.aims.right?.id,
+        aim: i.aims.left?.id,
       };
     });
   // captain's side stick with the left hand
@@ -585,27 +585,150 @@ try {
         o = from.clone().applyMatrix4(inv),
         d = t.clone().applyMatrix4(inv).sub(o).normalize(),
         q = s.camera.quaternion.clone().setFromUnitVectors(V.clone().set(0, 0, -1), d);
-      window.xr.controllers.right.position.set(o.x, o.y + window.__head, o.z);
-      window.xr.controllers.right.quaternion.set(q.x, q.y, q.z, q.w);
+      window.xr.controllers.left.position.set(o.x, o.y + window.__head, o.z);
+      window.xr.controllers.left.quaternion.set(q.x, q.y, q.z, q.w);
     }, id);
     await wait(450);
   };
   await aim('sw:apumaster');
   a3 = await bus();
   assert.equal(a3.aim, 'sw:apumaster', 'pointing finds the switch');
-  await press('right', 'trigger', 1);
+  await press('left', 'trigger', 1);
   await wait();
-  await press('right', 'trigger', 0);
+  await press('left', 'trigger', 0);
   assert.equal((await bus()).apu, 1, 'trigger works an overhead switch');
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-ovhd.') });
   await aim('turn:hdg');
   const h0 = (await bus()).hdg;
-  await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, -1));
+  await page.evaluate(() => window.xr.controllers.left.updateAxes('thumbstick', 0, -1));
   await wait(700);
-  await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, 0));
+  await page.evaluate(() => window.xr.controllers.left.updateAxes('thumbstick', 0, 0));
   a3 = await bus();
   assert.ok(a3.hdg > h0 && a3.thr === 0, `thumbstick turns the heading knob: ${h0} -> ${a3.hdg}`);
+  await page.evaluate(() => window.xr.controllers.left.quaternion.set(0, 0, 0, 1));
+  await place('left', dk(-0.9, -0.2, 0.1));
   console.log('ok A320 overhead switch and autopilot knob by pointing');
+  // ---- touching: the right fingertip goes to a point in front of a switch, along its axis ----
+  const reach = async (id, out, twist = 0) => {
+    await page.evaluate(
+      ([id, out, twist]) => {
+        const s = window.__sim,
+          c = window.xr.controllers.right,
+          t = s.input.o.targets.find((t) => t.id === id),
+          V = s.camera.position,
+          n = t.n ? t.n.clone() : V.clone().set(0, 0, 1),
+          inv = s.ac.rig.matrix.clone().invert(),
+          to = t.pos.clone().addScaledVector(n, out),
+          turn = s.camera.quaternion.clone().setFromAxisAngle(n.clone().transformDirection(inv), twist);
+        c.quaternion.set(turn.x, turn.y, turn.z, turn.w);
+        // the fingertip in the hand's own axes, for this attitude
+        const h = s.input.hands.right,
+          grip = h.gp && h.quat.clone(),
+          tip = h.tip.clone().sub(h.pos).applyQuaternion(grip.invert());
+        window.__tip = tip;
+        window.__to = to.applyMatrix4(inv);
+      },
+      [id, out, twist],
+    );
+    await wait(60);
+    // now that the attitude is known, correct the position
+    for (let k = 0; k < 2; k++) {
+      await page.evaluate(() => {
+        const s = window.__sim,
+          c = window.xr.controllers.right,
+          inv = s.ac.rig.matrix.clone().invert(),
+          d = window.__to.clone().sub(s.input.hands.right.tip.clone().applyMatrix4(inv));
+        c.position.set(c.position.x + d.x, c.position.y + d.y, c.position.z + d.z);
+      });
+      await wait(60);
+    }
+  };
+  const ap = () =>
+    page.evaluate(() => {
+      const { flight: f, input: i } = window.__sim;
+      return {
+        spd: f.ap.spd,
+        own: f.ap.own,
+        brk: f.sys.sw.autobrk,
+        poke: i.hands.right.poke?.id,
+        knob: i.hands.right.knob?.id,
+        brake: f.ctl.brakeL,
+        ring: i.aims.stick?.id,
+        turning: i.turning,
+      };
+    });
+  await place('right', dk(0.3, -0.2, -0.3));
+  await wait(500);
+  const p0 = await ap();
+  await reach('sw:autobrk', 0.03);
+  assert.equal((await ap()).poke, 'sw:autobrk', 'the finger is over the switch');
+  assert.equal((await ap()).brk, p0.brk, 'hovering does nothing');
+  await reach('sw:autobrk', -0.008);
+  await wait(400);
+  let q1 = await ap();
+  assert.equal(q1.brk, (p0.brk + 1) % 4, 'touching works the switch once');
+  await reach('sw:autobrk', -0.012);
+  await wait(500);
+  assert.equal((await ap()).brk, q1.brk, 'staying on it does not repeat');
+  await reach('sw:autobrk', 0.03);
+  await reach('sw:autobrk', -0.005);
+  await wait(200);
+  assert.equal((await ap()).brk, (q1.brk + 1) % 4, 'drawing back arms it again');
+  // pinch and twist
+  await place('right', dk(0.1, -0.15, -0.35));
+  await wait();
+  await reach('turn:spd', 0.012);
+  assert.equal((await ap()).poke, 'turn:spd');
+  await press('right', 'trigger', 1);
+  await wait(120);
+  q1 = await ap();
+  assert.ok(q1.knob === 'turn:spd' && q1.brake === 0, `the trigger pinches, no braking: ${JSON.stringify(q1)}`);
+  await reach('turn:spd', 0.012, -0.5);
+  const up = await ap();
+  assert.ok(up.spd > q1.spd && up.own, `twisting right raises the speed: ${q1.spd} -> ${up.spd}`);
+  await reach('turn:spd', 0.012, 0.3);
+  assert.ok((await ap()).spd < up.spd, 'twisting left lowers it');
+  await press('right', 'trigger', 0);
+  await wait(120);
+  assert.equal((await ap()).knob, undefined);
+  console.log('ok touch switch, pinch and twist knob');
+  // right thumbstick: ring, press, turn; the trigger is a brake again
+  await place('right', dk(0.3, -0.3, 0.1));
+  await wait(500);
+  const stick = async (x, y, ms = 120) => {
+    await page.evaluate(([x, y]) => window.xr.controllers.right.updateAxes('thumbstick', x, y), [x, y]);
+    await wait(ms);
+    await page.evaluate(() => window.xr.controllers.right.updateAxes('thumbstick', 0, 0));
+    await wait(120);
+  };
+  await stick(1, 0);
+  const r1 = (await ap()).ring;
+  assert.ok(r1, 'a flick shows the ring');
+  await stick(1, 0);
+  assert.notEqual((await ap()).ring, r1, 'the next flick moves it');
+  await page.evaluate(() => {
+    const i = window.__sim.input;
+    i.aims.stick = i.o.targets.find((t) => t.id === 'turn:spd');
+  });
+  const click = async () => {
+    await press('right', 'thumbstick', 1);
+    await wait(120);
+    await press('right', 'thumbstick', 0);
+    await wait(120);
+  };
+  await click();
+  q1 = await ap();
+  assert.ok(q1.turning, 'pressing the stick takes the knob');
+  await stick(1, 0, 700);
+  assert.ok((await ap()).spd > q1.spd + 2, 'the stick turns it');
+  await press('right', 'trigger', 1);
+  await wait(150);
+  assert.ok((await ap()).brake > 0.9, 'the right trigger still brakes');
+  await press('right', 'trigger', 0);
+  await click();
+  assert.equal((await ap()).turning, false, 'pressing again lets go');
+  await page.evaluate(() => window.xr.controllers.right.quaternion.set(0, 0, 0, 1));
+  console.log('ok right thumbstick works switches and knobs');
   const am = await page.evaluate(() => {
     const { planes, S, camera } = window.__sim,
       ac = planes.a320.model,
