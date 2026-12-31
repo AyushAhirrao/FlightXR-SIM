@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 ## [Unreleased]
 
 ## [0.10.1]
+### Changed
+- Glass reflections are live: sky, clouds and sun move across the windows as the aircraft turns and banks. They only add
+  light, so the frozen dark outlines of the cockpit are gone.
+
 ### Removed
 - Juhu and Navi Mumbai airports. Santa Barbara and Mumbai (VABB) remain; Mumbai loads 1.5 MB less.
 

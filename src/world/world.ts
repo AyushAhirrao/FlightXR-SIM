@@ -54,6 +54,7 @@ async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       }`,
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), mat);
+  dome.name = 'sky';
   dome.frustumCulled = false;
   dome.renderOrder = -10;
   scene.add(dome);

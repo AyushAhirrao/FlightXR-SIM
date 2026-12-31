@@ -545,11 +545,9 @@ export function buildJetframe() {
       };
     const sts = steps(CAN.a + 0.02, CAN.b - 0.02, 0.09),
       g = skin(sts.map(ring));
-    // seen from inside: clear with a trace of the gold film
     const tint = glassMaterial({
       centre: JET_EYE,
       radius: 0.75,
-      tint: [0.3, 0.22, 0.1, 0.045],
       side: THREE.BackSide,
     });
     add(g, tint, glass).renderOrder = 8;

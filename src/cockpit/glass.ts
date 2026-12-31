@@ -1,12 +1,13 @@
-// Windscreens and canopies. The glass reflects like two uncoated surfaces: a faint image of the cockpit, the sky through
-// the other windows and a glint of the sun, all stronger at shallow angles. Dust and wiping marks light up towards the
-// sun. The cockpit image is one small cube map taken while loading, so nothing extra is drawn in flight.
+// Windscreens and canopies. A reflection only ever adds light (screen blending), so nothing dark is left on the glass.
+// What it adds is live: the real sky and clouds, which slide across as the aircraft turns and banks, the sun's glint, and
+// a soft glow of the sunlit cockpit. Two small cube maps are taken while loading; nothing extra is drawn in flight.
 import * as THREE from 'three';
 import { SUN_DIR } from '../world/world';
 import { LOW_MEMORY } from '../world/assets';
 
 let marks: THREE.Texture;
-/** Tileable dust, fine scratches and wiping marks; about 1 mm per pixel. */
+const sky: { value: THREE.Texture } = { value: null }; // shared by all glass, world axes
+/** Tileable dust and a few hairline scratches; about 1 mm per pixel. */
 function wear() {
   if (marks) return marks;
   const n = 512,
@@ -28,23 +29,7 @@ function wear() {
       }
   };
   g.lineCap = 'round';
-  for (let i = 0; i < 26; i++) {
-    // wiping marks: wide faint arcs
-    const x = r() * n,
-      y = r() * n,
-      R = 60 + r() * 110,
-      s = r() * 6,
-      w = 8 + r() * 26,
-      o = 0.02 + r() * 0.035;
-    wrapped(x, y, R + 30, () => {
-      g.strokeStyle = `rgba(255,255,255,${o})`;
-      g.lineWidth = w;
-      g.beginPath();
-      g.arc(0, 0, R, s, s + 0.9);
-      g.stroke();
-    });
-  }
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 24; i++) {
     const x = r() * n,
       y = r() * n,
       l = 10 + r() * 50,
@@ -60,7 +45,7 @@ function wear() {
       g.stroke();
     });
   }
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 700; i++) {
     const x = r() * n,
       y = r() * n,
       q = 0.35 + Math.pow(r(), 6) * 1.5,
@@ -83,25 +68,26 @@ export interface GlassOptions {
   centre: THREE.Vector3;
   /** distance from there to the things reflected, m */
   radius: number;
-  /** colour of the glass itself and its strength */
-  tint?: [number, number, number, number];
   side?: THREE.Side;
   /** shader functions and a statement that opens the shape, using vB */
   shape?: [string, string];
 }
 
 /** Geometry must be in the aircraft frame, without a transform of its own. */
-export function glassMaterial({ centre, radius, tint = [0, 0, 0, 0], side = THREE.DoubleSide, shape }: GlassOptions) {
+export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }: GlassOptions) {
   const m = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    blending: THREE.CustomBlending, // screen: brightens, never darkens
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcColorFactor,
     side,
     uniforms: {
       room: { value: null },
+      sky,
       taken: { value: new THREE.Matrix3() }, // attitude of the aircraft when the cube map was taken
       centre: { value: centre },
       radius: { value: radius },
-      tint: { value: new THREE.Vector4(...tint) },
       sun: { value: SUN_DIR },
       marks: { value: wear() },
     },
@@ -115,8 +101,8 @@ export function glassMaterial({ centre, radius, tint = [0, 0, 0, 0], side = THRE
     fragmentShader: /* glsl */ `
       varying vec3 vB, vN, vEye;
       uniform mat4 modelMatrix;
-      uniform samplerCube room; uniform sampler2D marks;
-      uniform mat3 taken; uniform vec3 centre, sun; uniform float radius; uniform vec4 tint;
+      uniform samplerCube room, sky; uniform sampler2D marks;
+      uniform mat3 taken; uniform vec3 centre, sun; uniform float radius;
       ${shape?.[0] ?? ''}
       void main() {
         ${shape?.[1] ?? ''}
@@ -125,26 +111,35 @@ export function glassMaterial({ centre, radius, tint = [0, 0, 0, 0], side = THRE
         bool inside = dot(N, V) > 0.0;
         if (inside) N = -N;
         float f = 0.04 + 0.96 * pow(1.0 - min(1.0, -dot(N, V)), 5.0);
-        f = min(3.2 * f / (1.0 + f), 0.6); // both surfaces, slightly stronger than bare glass so it reads in a headset
-        vec3 R = reflect(V, N), W = mat3(modelMatrix) * R;
-        float up = W.y;
-        vec3 light = mix(vec3(0.27, 0.25, 0.2), mix(vec3(0.86, 0.94, 1.05), vec3(0.17, 0.32, 0.62), pow(clamp(up, 0.0, 1.0), 0.5)), smoothstep(-0.03, 0.03, up));
+        f = min(4.6 * f / (1.0 + f), 0.55); // both surfaces, stronger than bare glass so it reads in a headset
+        mat3 M = mat3(modelMatrix);
+        vec3 R = reflect(V, N), W = M * R;
+        // the sky as it is in that direction now
+        vec3 light = mix(vec3(0.2, 0.19, 0.15), textureCube(sky, W, 1.0).rgb, smoothstep(-0.06, 0.04, W.y));
+        // plain blue would only be haze: keep it low and let the clouds stand out
+        light *= mix(0.45, 3.2, smoothstep(0.22, 0.8, dot(light, vec3(0.3, 0.5, 0.2))));
         float s = max(dot(W, sun), 0.0);
-        light += vec3(1.0, 0.94, 0.82) * (5.0 * pow(s, 1500.0) + 0.35 * pow(s, 60.0));
+        light += vec3(1.0, 0.94, 0.82) * (9.0 * pow(s, 700.0) + 1.6 * pow(s, 50.0) + 0.5 * pow(s, 9.0));
         if (inside) {
           // follow the ray to a sphere around the pilot, so the image keeps its place when the head moves
           float b = dot(q, R), k = sqrt(max(b * b - dot(q, q) + radius * radius, 0.0));
-          vec4 c = textureCube(room, taken * (q + max(k - b, 0.05) * R), 0.7);
-          light = c.rgb + light * (1.0 - c.a);
+          // strongly blurred: soft window shapes and a glow, no picture of the panel
+          vec4 c = textureCube(room, taken * (q + max(k - b, 0.05) * R), ${LOW_MEMORY ? '3.4' : '4.4'});
+          // the glow follows the sunlight falling into the cockpit
+          vec3 S = transpose(M) * sun;
+          light = light * (1.0 - c.a) + c.rgb * (0.25 + 1.3 * max(dot(S, vec3(0.0, 0.8, 0.6)), 0.0));
         }
-        // forward scattering: marks are nearly invisible until the light is behind them
-        float d = texture2D(marks, vec2(vB.x - vB.z * 0.35, vB.y + vB.z * 0.9) * 2.0).r,
-          to = max(dot(mat3(modelMatrix) * V, sun), 0.0);
-        d *= inside ? 0.07 + 0.55 * pow(to, 5.0) : 0.05;
-        float a = f + tint.a + d;
-        gl_FragColor = vec4((light * f + tint.rgb * tint.a + vec3(0.92, 0.9, 0.85) * d) / a, min(a, 1.0));
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
+        #ifdef TONE_MAPPING
+          light = toneMapping(light);
+        #endif
+        vec3 col = linearToOutputTexel(vec4(light, 1.0)).rgb * f;
+        // forward scattering: dust is invisible until the sun is behind it
+        float d = texture2D(marks, vec2(vB.x - vB.z * 0.35, vB.y + vB.z * 0.9) * 2.0).r;
+        if (inside) {
+          float to = max(dot(M * V, sun), 0.0);
+          col += vec3(1.0, 0.96, 0.88) * (d * 0.4 * pow(to, 7.0) + 0.1 * pow(to, 10.0));
+        }
+        gl_FragColor = vec4(min(col, 1.0), 1.0);
       }`,
   });
   return m;
@@ -166,6 +161,19 @@ export function captureRoom(
     }
   });
   if (!mats.length) return;
+  if (!sky.value) {
+    // the panorama behind everything, once
+    const t = new THREE.WebGLCubeRenderTarget(LOW_MEMORY ? 128 : 256, {
+        type: THREE.HalfFloatType,
+        generateMipmaps: true,
+        minFilter: THREE.LinearMipmapLinearFilter,
+      }),
+      shown = scene.children.filter((c) => c.visible && c.name !== 'sky');
+    shown.forEach((c) => (c.visible = false));
+    new THREE.CubeCamera(0.1, 10, t).update(renderer, scene);
+    shown.forEach((c) => (c.visible = true));
+    sky.value = t.texture;
+  }
   const old = mats[0].uniforms.room.value as THREE.Texture & { renderTarget?: THREE.WebGLRenderTarget };
   const target = new THREE.WebGLCubeRenderTarget(LOW_MEMORY ? 128 : 256, {
     type: THREE.HalfFloatType,
