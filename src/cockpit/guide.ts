@@ -259,7 +259,7 @@ const A320: Page[] = [
       ['Purple diamonds', 'In the centre', '', '', (f) => Math.abs(T(f).loc) < 0.35 && Math.abs(T(f).gs_dev) < 0.5],
       ['Descent', '700-750 ft/min', '', '', (f) => between(T(f).vsFpm, -950, -500)],
     ],
-    note: 'Fly towards the diamond.',
+    note: 'Too fast? Level off, speed brake (K), gear down early.',
   },
   {
     title: 'LANDING',

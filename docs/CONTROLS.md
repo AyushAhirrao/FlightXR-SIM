@@ -106,6 +106,22 @@ flight-path marker on the runway threshold.
 **Takeoff:** parking brake off, thrust to TO/GA, pull gently at 140 kt to about 15° nose up, gear up. At 1,000 ft thrust to
 CL, flaps up in steps, autothrust and autopilot on.
 
+**Landing by hand:** start slowing down early. At idle on the glide path a clean A320 keeps its speed; level flight, flaps,
+gear and the speed brake (K) take it off.
+
+| Distance | Speed | Do |
+| --- | --- | --- |
+| 12 miles, level at 3,000 ft | 200 kt | Flaps 1 |
+| 10 miles | 180 kt | Flaps 2 |
+| 8 miles | 170 kt | Gear down, then start down at 700 ft/min |
+| 6 miles | 160 kt | Flaps 3, then FULL |
+| 4 miles | 140 kt | Hold it with a little thrust |
+| 30 ft / 20 ft | | Raise the nose 2-3° / thrust idle, then reverse on the ground |
+
+With flaps up the aircraft will not fly slower than about 160 kt: the computers lower the nose instead. Add flaps to go
+slower. If **A.FLOOR** appears the aircraft is too slow for its flaps and adds full power by itself, even with the levers at idle:
+add flaps or lower the nose.
+
 **Automatic landing:** ILS FINAL on the panel, then J, H, N (or A/THR, APPR and AP on the autopilot panel). Thrust to idle
 at touchdown. Spoilers and brakes work by themselves.
 

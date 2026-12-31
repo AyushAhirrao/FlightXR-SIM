@@ -104,7 +104,10 @@ export class Airliner extends Flight {
   declare private heldBank: number | null;
   declare alphaMax: number;
   declare vls: number;
-  declare private floor: boolean;
+  /** alpha floor: the computers have taken the thrust because the wing is close to its limit */
+  declare floor: boolean;
+  /** as slow as the computers allow with these flaps: they lower the nose to keep the speed */
+  declare slow: boolean;
 
   protected override under() {
     return UNDER;
@@ -130,7 +133,7 @@ export class Airliner extends Flight {
     this.heldBank = null;
     this.alphaMax = 13 * D;
     this.vls = 0;
-    this.floor = false;
+    this.floor = this.slow = false;
     this.gearPos = 1;
     this.sys ??= new Systems();
     this.sys.ready();
@@ -337,6 +340,8 @@ export class Airliner extends Flight {
     // alpha floor: too slow, full thrust whatever the levers say
     if (!this.onGround && t.agl > 30 && this.aero.alpha > this.alphaMax - 1.2 * D) this.floor = true;
     if (this.onGround || (this.floor && this.aero.alpha < this.alphaMax - 5 * D)) this.floor = false;
+    if (!this.onGround && t.agl > 30 && this.aero.alpha > this.alphaMax - 3.2 * D) this.slow = true;
+    else if (this.onGround || this.aero.alpha < this.alphaMax - 5 * D) this.slow = false;
     let want = leverThrust(clamp(c.thr, 0, 1));
     if (a.athr && !this.onGround) {
       // autothrust works between idle and the lever position (climb detent or above)
@@ -361,7 +366,9 @@ export class Airliner extends Flight {
       e.n2 = 60 + (e.n1 - 20) * 0.47;
       const p = Math.pow(clamp((e.n1 - 20) / 78, 0, 1), 1 / 0.62);
       e.egt += (430 + 420 * p - e.egt) * h * 0.5;
-      const F = full * (0.045 + 0.955 * p);
+      // idle gives little net thrust once moving: the air has to be swallowed first
+      const idle = 0.045 * Math.max(0.2, 1 - 1.9 * this.mach),
+        F = full * (idle + (1 - idle) * p);
       flow += 0.09 + (F / 1e3) * 0.0098; // kg/s
       return this.revPos > 0.1 ? -F * 0.55 : F;
     });
@@ -416,13 +423,17 @@ export class Airliner extends Flight {
     this.vls = 1.23 * Math.sqrt((2 * m * G) / (1.225 * A320.S * (0.2 + cl + 5.6 * this.alphaMax))) * KT;
     // speed brake in flight, all spoilers after touchdown or a rejected take-off
     const dump = this.onGround && c.thr < 0.03 && V > 28 && (s.sw.spoilArm || c.rev > 0),
-      spoilCmd = dump ? 1 : Math.min(c.spoiler, this.conf > 3.5 ? 0 : 1) * 0.5;
+      // the speed brake comes in by itself near the stall and with full flaps
+      brake = this.conf > 3.5 || this.floor || alpha > this.alphaMax - 2 * D ? 0 : c.spoiler,
+      spoilCmd = dump ? 1 : brake * 0.5;
     this.spoil += clamp(spoilCmd - this.spoil, -h * 1.2, h * 1.6);
     const comp = mach < 0.8 ? 1 / Math.sqrt(1 - 0.75 * mach * mach) : 1.39,
       stall = smooth(this.alphaMax + 1.5 * D, this.alphaMax + 7 * D, Math.abs(alpha)),
       ground = 1 + 0.1 * clamp(1 - hgt / A320.b, 0, 1),
       CL =
-        ((0.2 + cl) * (1 - 0.35 * stall) + 5.3 * comp * alpha * (1 - 0.7 * stall)) * ground * (1 - 0.72 * this.spoil),
+        ((0.2 + cl) * (1 - 0.35 * stall) + 5.3 * comp * alpha * (1 - 0.7 * stall)) *
+        ground *
+        (1 - (this.onGround ? 0.72 : 0.25) * this.spoil),
       K = 0.0385 * (1 - 0.35 * clamp(1 - hgt / A320.b, 0, 1)),
       CD =
         0.0195 +

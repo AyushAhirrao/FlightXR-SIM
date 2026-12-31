@@ -1166,17 +1166,17 @@ export function buildLinerpit(M: CabinMaterials) {
       cy = 268,
       k = 6.2;
     // modes
-    const thr = a.athr
-      ? f.onGround
+    const thr = f.floor
+      ? 'A.FLOOR'
+      : a.athr
         ? 'SPEED'
-        : 'SPEED'
-      : f.ctl.thr > 0.98
-        ? 'TOGA'
-        : f.ctl.thr > 0.8
-          ? 'MCT'
-          : 'MAN THR';
+        : f.ctl.thr > 0.98
+          ? 'TOGA'
+          : f.ctl.thr > 0.8
+            ? 'MCT'
+            : 'MAN THR';
     const ver = !a.on ? '' : a.ver === 'GS' ? 'G/S' : a.ver === 'VS' ? 'V/S' : a.ver;
-    text(g, thr, 58, 24, 20, GREEN, 'center');
+    text(g, thr, 58, 24, 20, f.floor ? '#ffb340' : GREEN, 'center');
     text(g, ver, 172, 24, 23, GREEN, 'center');
     text(g, a.on ? a.lat : '', 288, 24, 23, GREEN, 'center');
     text(g, a.appr ? 'LAND' : '', 390, 24, 23, a.lat === 'LOC' ? GREEN : CYAN, 'center');

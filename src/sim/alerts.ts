@@ -22,6 +22,7 @@ export function ecam(f: Airliner): Notice[] {
     ready = s.eng.every((e) => e.run);
   if (s.sw.fire1 || s.sw.fire2) w.push(['ENG FIRE P/B PUSHED', 'warning']);
   if (t.ias > overspeed(f) + 4) w.push(['OVERSPEED', 'warning']);
+  if (f.floor) w.push([c.flaps < 4 ? 'A.FLOOR  MORE FLAPS' : 'A.FLOOR  SPEED LOW', 'caution']);
   if (f.onGround && ready && c.thr > 0.7 && t.ias < 100) {
     if (c.flaps < 1 || c.flaps > 3) w.push(['CONFIG  FLAPS NOT IN T.O', 'warning']);
     if (c.park) w.push(['CONFIG  PARK BRK ON', 'warning']);
