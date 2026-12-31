@@ -6,6 +6,7 @@ import { Alerts } from './sim/alerts';
 import { buildInstruments, type PanelState } from './cockpit/instruments';
 import { buildJet } from './cockpit/jet';
 import { buildLiner } from './cockpit/liner';
+import { captureRoom } from './cockpit/glass';
 import { DECK, deckEye, EYE, JET, JET_EYE, LINER, setSeat } from './cockpit/layout';
 import { Guide } from './cockpit/guide';
 import { type Kind, Menu, NEXT } from './cockpit/menu';
@@ -184,6 +185,7 @@ async function boot() {
   };
   ac.cabin.root.traverse(useCabinLight);
   useCabinLight(ac.parts.liner);
+  jet.cabin.root.traverse(useCabinLight);
   liner.cabin.root.traverse(useCabinLight);
   useCabinLight(liner.parts.liner);
   const parked = frame.region === 'ksba' ? parkAircraft(ac.ext) : [];
@@ -642,6 +644,9 @@ async function boot() {
       onAirport = () => fly(choice);
     }
     renderer.render(scene, camera);
+    // each cockpit is photographed once for the reflections in its own windows
+    if (ticks === 0 || ticks === 2 || ticks === 4 || ticks === 7)
+      captureRoom(renderer, scene, plane.model.root, plane.jet && !plane.liner ? [jet.cabin.hud.mesh] : []);
     if (ticks < 8 && ++ticks === 8) ready();
   });
   (window as any).__sim = {

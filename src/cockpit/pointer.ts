@@ -107,11 +107,13 @@ export class GuideCard {
   }
   place(cabin: THREE.Object3D, eye: THREE.Vector3, kind: 'c172' | 'f22' | 'a320', swapped: boolean) {
     const s = swapped && kind !== 'f22' ? 1 : -1,
-      [x, y, z] = { c172: [0.235, -0.3, -0.52], f22: [0.245, -0.268, -0.585], a320: [0.27, -0.158, -0.6] }[kind];
+      [x, y, z] = { c172: [0.235, -0.3, -0.52], f22: [-0.366, -0.345, -0.556], a320: [0.27, -0.158, -0.6] }[kind];
     cabin.add(this.mesh);
     this.mesh.position.set(s * x, y, z).add(eye);
     const m = new THREE.Matrix4().lookAt(eye, this.mesh.position, new THREE.Vector3(0, 1, 0));
     this.mesh.quaternion.setFromRotationMatrix(m);
+    // clipped almost flat to its housing in the F-22
+    if (kind === 'f22') this.mesh.quaternion.slerp(new THREE.Quaternion(), 0.65);
     this.target.pos.copy(this.mesh.position);
   }
 }

@@ -4,6 +4,19 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.10.0]
+### Added
+- Windscreens and canopies look like glass in all three aircraft: a faint reflection of the cockpit, sky and sun glints,
+  and dust that shows up towards the sun (`src/cockpit/glass.ts`). Nothing extra is drawn in flight.
+
+### Changed
+- F-22 cockpit rebuilt from US Air Force photographs: deep angular glareshield, framed head-up display, control panel with
+  keypad and data windows, keys and knobs around every display, switch consoles, moulded throttles, sill rails and an
+  ejection seat with yellow handles (`src/cockpit/jetpit.ts`, `src/cockpit/jetart.ts`).
+
+### Fixed
+- F-22: blue tint in the shaded parts of the cockpit; a gap behind the headrest.
+
 ## [0.9.0]
 ### Added
 - New sound: recorded piston, turbofan and fighter engines blended by engine speed, cabin air, landing gear, wheels on the

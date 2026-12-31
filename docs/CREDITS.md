@@ -35,8 +35,8 @@ Everything else in the bank (switches, chimes, tyres, warnings, afterburner) is 
 a real F-22 or of Airbus or Honeywell warning voices is included.
 
 The F-22 is original geometry built from published dimensions and checked against photographs. Its real aerodynamic data
-and cockpit details are not public: the flight model uses textbook methods, and the cockpit follows published
-descriptions. Markings are invented.
+is not public: the flight model uses textbook methods. The cockpit was checked against public-domain US Air Force
+photographs of the F-22A and YF-22 on Wikimedia Commons; none is included here. Switch labels and markings are partly invented.
 
 There is no open aerial photography of Mumbai. The ground there is a 10 m satellite photo with roads, runways and
 buildings drawn on it from OpenStreetMap, and most building heights are estimates. ILS frequencies for the Indian

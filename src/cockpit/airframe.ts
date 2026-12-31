@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fromStation } from '../sim/c172';
+import { glassMaterial } from './glass';
+import { EYE } from './layout';
 
 /** [z, half width, bottom y, top y, squareness] nose to tail */
 const SECTIONS: [number, number, number, number, number][] = [
@@ -358,19 +360,13 @@ export function buildAirframe(linerMap: THREE.Texture, linerNormal: THREE.Textur
     lg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   }
   const liner = add(lg, shellMaterial(lm, 'liner', LINER));
-  const gm = new THREE.MeshStandardMaterial({
-    color: 0x05080a,
-    transparent: true,
-    opacity: 1,
-    roughness: 0.06,
-    envMapIntensity: 0.32,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
   const gl = add(
     loft(-0.95, 2.2, 0.006, 56, 0.06),
-    shellMaterial(gm, 'glass', 'if (windows(vB) > 0.006) discard;'),
+    glassMaterial({
+      centre: EYE,
+      radius: 0.8,
+      shape: [WINDOW_GLSL.replace('varying vec3 vB;', ''), 'if (windows(vB) > 0.006) discard;'],
+    }),
     glass,
   );
   gl.renderOrder = 8;

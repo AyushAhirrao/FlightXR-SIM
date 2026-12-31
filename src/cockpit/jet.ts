@@ -10,7 +10,7 @@ import type { CabinMaterials } from './materials';
 import { casts } from './merge';
 
 export function buildJet(shared: CabinMaterials, hands: Aircraft['hands']) {
-  // own copies: this cockpit sits under open sky and uses the outside light
+  // own copies: a little lighter than in a closed cabin, because the canopy lets the sky in all round
   const M = Object.fromEntries(
     Object.entries(shared).map(([k, v]) => [k, (v as THREE.Material).isMaterial ? (v as THREE.Material).clone() : v]),
   ) as unknown as CabinMaterials;
