@@ -12,6 +12,7 @@ export interface Level {
   h: Float32Array;
 }
 const LEVELS = {} as Record<LevelName, Level>;
+const EXT: { level: Level | null; x: number; z: number } = { level: null, x: 0, z: 0 };
 
 function sample(l: Level, x: number, z: number) {
   const s = (l.n - 1) / l.size;
@@ -34,6 +35,15 @@ function sample(l: Level, x: number, z: number) {
 /** Ground height in metres above sea level at runway-frame x, z. */
 export function heightAt(x: number, z: number): number {
   const m = Math.max(Math.abs(x), Math.abs(z));
+  if (m > 40960) {
+    // beyond the first square: the one that continues down the coast, else open sea
+    const e = EXT.level;
+    if (!e) return 0;
+    const u = x - EXT.x,
+      v = z - EXT.z,
+      h = e.size / 2;
+    return Math.abs(u) <= h && Math.abs(v) <= h ? sample(e, u, v) : 0;
+  }
   const l = LEVELS.near && m < 2048 ? LEVELS.near : LEVELS.mid && m < 8192 ? LEVELS.mid : LEVELS.far;
   return l ? sample(l, x, z) : 0;
 }
@@ -145,7 +155,10 @@ function detailNoise(size = 512) {
   return t;
 }
 
+/** Where the drawing origin is in the region's frame: the scene is shifted so the aircraft stays near zero. */
+export const origin = new THREE.Vector3();
 const shared = {
+  uOrigin: { value: origin },
   uNoise: { value: null as THREE.Texture },
   uTime: { value: 0 },
   uRipple: { value: null as THREE.Texture },
@@ -164,39 +177,47 @@ export interface TileUniforms {
  */
 export function terrainMaterial(
   map: THREE.Texture,
-  water: { map: THREE.Texture; span: number } | null,
+  water: { map: THREE.Texture; span: number; x?: number; z?: number } | null,
   detail: number,
   texel = new THREE.Vector2(),
   outer = 0,
   tile: TileUniforms | null = null,
 ) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, envMapIntensity: 0.55 });
-  m.customProgramCacheKey = () => `terrain${water ? 1 : 0}${detail ? 1 : 0}${outer ? 1 : 0}${tile ? 1 : 0}`;
+  m.customProgramCacheKey = () =>
+    `terrain${water ? 1 : 0}${detail ? 1 : 0}${outer ? `${outer}_${water?.x ?? 0}` : 0}${tile ? 1 : 0}`;
   m.onBeforeCompile = (s) => {
     Object.assign(
       s.uniforms,
       shared,
-      { uWater: { value: water?.map }, uSpan: { value: water?.span }, uTexel: { value: texel } },
+      {
+        uWater: { value: water?.map },
+        uSpan: { value: new THREE.Vector3(water?.span ?? 1, water?.x ?? 0, water?.z ?? 0) },
+        uTexel: { value: texel },
+      },
       tile ?? {},
     );
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vW;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(position, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vW; uniform vec3 uOrigin;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvW = (modelMatrix * vec4(position, 1.0)).xyz; vW += uOrigin;',
+      );
     if (outer)
       s.vertexShader = s.vertexShader.replace(
         '#include <uv_vertex>',
-        `#include <uv_vertex>\nvMapUv = position.xz / ${outer.toFixed(1)} + 0.5;`,
+        `#include <uv_vertex>\nvMapUv = ((modelMatrix * vec4(position, 1.0)).xz + uOrigin.xz - vec2(${(water?.x ?? 0).toFixed(1)}, ${(water?.z ?? 0).toFixed(1)})) / ${outer.toFixed(1)} + 0.5;`,
       );
     let f = s.fragmentShader.replace(
       '#include <common>',
       `#include <common>
-      varying vec3 vW; uniform float uTime; uniform vec2 uTexel; uniform sampler2D uRipple, uGrass, uNoise;
-      ${water ? 'uniform sampler2D uWater; uniform float uSpan;' : ''} float wet = 0.0;
+      varying vec3 vW; uniform float uTime; uniform vec2 uTexel; uniform vec3 uOrigin; uniform sampler2D uRipple, uGrass, uNoise;
+      ${water ? 'uniform sampler2D uWater; uniform vec3 uSpan;' : ''} float wet = 0.0;
       ${tile ? 'uniform sampler2D uTile; uniform vec3 uRect; uniform float uFade;' : ''}`,
     );
     f = f.replace(
       '#include <map_fragment>',
-      `float camD = distance(vW, cameraPosition);
+      `float camD = distance(vW - uOrigin, cameraPosition);
       ${
         detail
           ? `// breaking up the photo: a small random offset hides its square pixels, then multi-scale noise adds grain
@@ -211,7 +232,7 @@ export function terrainMaterial(
           : ''
       }
       diffuseColor *= sampledDiffuseColor;
-      ${water ? 'wet = smoothstep(0.35, 0.65, texture2D(uWater, vW.xz / uSpan + 0.5).r);' : ''}
+      ${water ? 'wet = smoothstep(0.35, 0.65, texture2D(uWater, (vW.xz - uSpan.yz) / uSpan.x + 0.5).r);' : ''}
       ${
         detail
           ? `{
@@ -344,35 +365,29 @@ function skirt(l: Level, mat: THREE.Material) {
   return m;
 }
 
-/** Sharp ground around the other airports of a region, laid over the base terrain. */
-interface PatchInfo {
-  id: string;
-  x0: number;
-  x1: number;
-  z0: number;
-  z1: number;
-}
-interface RegionMeta {
-  patches?: PatchInfo[];
-}
-function patchMesh(p: PatchInfo, map: THREE.Texture, water: { map: THREE.Texture; span: number }) {
+/** Sharp ground around another airport, laid over the base terrain. x0, x1, z0, z1 in metres. */
+export function patchMesh(
+  [x0, x1, z0, z1]: number[],
+  map: THREE.Texture,
+  water: { map: THREE.Texture; span: number; x?: number; z?: number },
+) {
   // vertices fall on the 64 m grid of the terrain below, so both surfaces are the same shape
-  const w = Math.round((p.x1 - p.x0) / 64),
-    d = Math.round((p.z1 - p.z0) / 64),
+  const w = Math.round((x1 - x0) / 64),
+    d = Math.round((z1 - z0) / 64),
     P: number[] = [],
     N: number[] = [],
     U: number[] = [],
     I: number[] = [];
   for (let j = 0; j <= d; j++)
     for (let i = 0; i <= w; i++) {
-      const x = p.x0 + i * 64,
-        z = p.z0 + j * 64,
+      const x = x0 + i * 64,
+        z = z0 + j * 64,
         n = new THREE.Vector3(
           heightAt(x - 64, z) - heightAt(x + 64, z),
           128,
           heightAt(x, z - 64) - heightAt(x, z + 64),
         ).normalize();
-      P.push(x, heightAt(x, z), z);
+      P.push(i * 64, heightAt(x, z), j * 64);
       N.push(n.x, n.y, n.z);
       U.push(i / w, j / d);
       if (i < w && j < d) {
@@ -385,14 +400,46 @@ function patchMesh(p: PatchInfo, map: THREE.Texture, water: { map: THREE.Texture
   g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
   g.setIndex(I);
-  const mat = terrainMaterial(map, water, 1, new THREE.Vector2(3.6 / (p.x1 - p.x0), 3.6 / (p.z1 - p.z0)));
+  const mat = terrainMaterial(map, water, 1, new THREE.Vector2(3.6 / (x1 - x0), 3.6 / (z1 - z0)));
   mat.polygonOffset = true;
   mat.polygonOffsetFactor = -1;
   mat.polygonOffsetUnits = -2;
   const m = new THREE.Mesh(g, mat);
   m.receiveShadow = true;
+  m.position.set(x0, 0, z0);
+  m.updateMatrix();
   m.matrixAutoUpdate = false;
   return m;
+}
+
+/** The square that continues the region along the coast. Loaded while flying, or before the start if the flight needs it. */
+export async function loadExtension(
+  scene: THREE.Scene,
+  renderer: THREE.WebGLRenderer,
+  env: THREE.Texture | null,
+  rest: () => Promise<void>,
+) {
+  const D = `${sceneryDir()}ext/`,
+    [index, hz, map, water] = await Promise.all([
+      json<TileIndex>(`${D}tiles.json`),
+      buffer(`${D}h.z`, false),
+      compressed(`${D}base.ktx2`, { aniso: 16, count: false }),
+      texture(`${D}water.png`, { srgb: false, aniso: 2 }),
+    ]);
+  const level: Level = { size: index.n * index.size, n: index.grid, h: await decodeHeights(hz, index.grid) };
+  // both squares share the edge between them: give it exactly the same heights
+  const { far } = LEVELS,
+    s = level.size / (level.n - 1),
+    last = level.n - 1;
+  for (let i = 0; i < level.n; i++) {
+    const x = i * s - level.size / 2 + index.x;
+    if (Math.abs(x) <= 40960) level.h[last * level.n + i] = sample(far, x, -40960);
+  }
+  Object.assign(EXT, { level, x: index.x, z: index.z });
+  const outer = new OuterTerrain(renderer, index, map, water, 0, 'ext/tiles/');
+  outer.lit(env);
+  await outer.create(scene, level, rest);
+  return { outer, water: { map: water, span: level.size, x: index.x, z: index.z } };
 }
 
 export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
@@ -400,7 +447,7 @@ export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRend
     // the sharpest strip covers the main runway: 3 km long at Santa Barbara, 4 km at Mumbai
     fieldLen = frame.region === 'ksba' ? 3072 : 4096;
   const names: LevelName[] = ['near', 'mid', 'far'];
-  const [bins, maps, masks, field, grass, approach, outerH, tiles, meta] = await Promise.all([
+  const [bins, maps, masks, field, grass, approach, outerH, tiles] = await Promise.all([
     Promise.all(['near', 'mid'].map((k) => buffer(`${DIR}${k}_h.bin`))),
     Promise.all(['near_l', 'near_r', 'mid', 'far'].map((k) => compressed(`${DIR}${k}.ktx2`, { aniso: 16 }))),
     Promise.all(names.map((k) => texture(`${DIR}${k}_water.png`, { srgb: false, aniso: 2 }))),
@@ -409,7 +456,6 @@ export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRend
     compressed(`${DIR}approach.ktx2`, { aniso: 16 }),
     buffer(`${DIR}outer_h.z`),
     json<TileIndex>(`${DIR}tiles.json`),
-    json<RegionMeta>(`${DIR}meta.json`),
   ]);
   const sizes = { near: [4096, 129], mid: [16384, 257] } as const;
   (['near', 'mid'] as const).forEach((k, i) => {
@@ -480,18 +526,13 @@ export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRend
     meshLevel(mid, midMat, uvFor(16384), (x, z) => inBox(2048)(x, z) || inApproach(x, z), 8),
     skirt(mid, midMat),
   );
-  const patches = await Promise.all(
-    (meta.patches ?? []).map(async (p) =>
-      patchMesh(p, await compressed(`${DIR}patch_${p.id}.ktx2`, { aniso: 16 }), { map: masks[2], span: 81920 }),
-    ),
-  );
-  if (patches.length) g.add(...patches);
   scene.add(g);
-  const outer = new OuterTerrain(scene, renderer, far, tiles, farMap, masks[2], mid.size / 2);
+  const outer = await new OuterTerrain(renderer, tiles, farMap, masks[2], mid.size / 2).create(scene, far);
   return {
     group: g,
     nearMaps,
     outer,
+    water: { map: masks[2], span: 81920 },
     update(t: number, pos: THREE.Vector3, vel: THREE.Vector3) {
       shared.uTime.value = t % 10000;
       outer.update(pos, vel);

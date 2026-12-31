@@ -1,7 +1,7 @@
 // Airports and regions. A region is one 82 km square of scenery in its own frame: origin at the centre of the main runway,
 // -z along its landing direction. Every other runway in the square has a position and a rotation in that frame.
 export type RegionId = 'ksba' | 'mumbai';
-export type AirportId = 'ksba' | 'vabb';
+export type AirportId = 'ksba' | 'koxr' | 'klax' | 'kiza' | 'vabb';
 
 export interface Runway {
   airport: AirportId;
@@ -46,6 +46,40 @@ const make = (b: Base): Runway => {
   };
 };
 
+const D2R = Math.PI / 180;
+/** Centre of each region's frame, metres per degree there, and true heading of its -z axis: same numbers as tools/geo.py. */
+const GEO: Record<RegionId, { lat: number; lon: number; mlat: number; mlon: number; hdg: number }> = {
+  ksba: {
+    lat: 34.4277165,
+    lon: -119.8446315,
+    mlat: 110925,
+    mlon: 111320 * Math.cos(34.4277165 * D2R) * 1.0017,
+    hdg: 88.56411162 * D2R,
+  },
+  mumbai: { lat: 19.0886468, lon: 72.86418435, mlat: 110692.8, mlon: 105378.6, hdg: 269.157 * D2R },
+};
+/** Latitude and longitude to the region's frame. */
+export function fromLatLon(region: RegionId, lat: number, lon: number): [x: number, z: number] {
+  const g = GEO[region],
+    e = (lon - g.lon) * g.mlon,
+    n = (lat - g.lat) * g.mlat;
+  return [e * Math.cos(g.hdg) - n * Math.sin(g.hdg), -(e * Math.sin(g.hdg) + n * Math.cos(g.hdg))];
+}
+/** Runway from its two ends, the landing end first (OurAirports). */
+function fromEnds(b: Omit<Base, 'x' | 'z' | 'rot' | 'len' | 'hdgMag'>, a: [number, number], c: [number, number]) {
+  const [x0, z0] = fromLatLon(b.region, ...a),
+    [x1, z1] = fromLatLon(b.region, ...c),
+    rot = Math.atan2(x1 - x0, -(z1 - z0));
+  return make({
+    ...b,
+    x: (x0 + x1) / 2,
+    z: (z0 + z1) / 2,
+    rot,
+    len: Math.hypot(x1 - x0, z1 - z0),
+    hdgMag: (((77 + rot / D2R) % 360) + 360) % 360,
+  });
+}
+
 /** KSBA: OurAirports. Mumbai: OpenStreetMap geometry; positions as computed by tools/bake_mumbai.py. */
 export const AIRPORTS: Record<AirportId, Runway> = {
   ksba: {
@@ -72,6 +106,57 @@ export const AIRPORTS: Record<AirportId, Runway> = {
     tdzZ: 621,
     locZ: -1230,
   },
+  koxr: fromEnds(
+    {
+      airport: 'koxr',
+      region: 'ksba',
+      icao: 'KOXR',
+      name: 'Oxnard',
+      id: '25',
+      back: '07',
+      ident: 'IOXR',
+      freq: '108.70',
+      width: 30.5,
+      displaced: 137,
+      elev: 12,
+    },
+    [34.200744, -119.197409],
+    [34.200891, -119.217102],
+  ),
+  klax: fromEnds(
+    {
+      airport: 'klax',
+      region: 'ksba',
+      icao: 'KLAX',
+      name: 'Los Angeles',
+      id: '25L',
+      back: '07R',
+      ident: 'ILAX',
+      freq: '109.90',
+      width: 61,
+      displaced: 0,
+      elev: 32,
+    },
+    [33.937371, -118.3827],
+    [33.933659, -118.419074],
+  ),
+  kiza: fromEnds(
+    {
+      airport: 'kiza',
+      region: 'ksba',
+      icao: 'KIZA',
+      name: 'Santa Ynez',
+      id: '08',
+      back: '26',
+      ident: 'PATH',
+      freq: '---.--',
+      width: 23,
+      displaced: 0,
+      elev: 202,
+    },
+    [34.60739899, -120.0800018],
+    [34.60630035, -120.0709991],
+  ),
   vabb: make({
     airport: 'vabb',
     region: 'mumbai',
@@ -104,6 +189,12 @@ export function useAirport(id: AirportId) {
   frame.region = RWY.region;
   frame.hdgMag = FRAME[RWY.region];
 }
+/** Other paved strips, as rectangles around an airport's runway centre: across from / to, along from / to. */
+export const APRONS: Partial<Record<AirportId, [number, number, number, number][]>> = {
+  klax: [[-1900, 330, -2200, 2200]],
+  koxr: [[-150, -60, -900, 900]],
+  kiza: [[40, 110, -420, 420]],
+};
 export const airportsIn = (r: RegionId) => Object.values(AIRPORTS).filter((a) => a.region === r);
 
 /** Position along (v, positive towards the approach) and across (u, positive right of landing) a runway. */

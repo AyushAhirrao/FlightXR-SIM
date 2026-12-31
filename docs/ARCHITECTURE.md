@@ -76,8 +76,30 @@ python3 tools/bake_tiles.py <cache> && node tools/encode_ktx2.mjs <cache>
 
 `sim/places.ts` lists airports. A region is one square of scenery (`public/scenery/<region>`) in the frame of its main
 runway; other runways have a position and rotation in it. `RWY` is the runway in use and is updated in place by
-`useAirport()`. Changing region reloads the page. To add an airport to a region: an entry there, one in the bake
-script's airport list, and a button in `index.html`.
+`useAirport()`. Changing region reloads the page.
+
+The Santa Barbara region continues down the coast: `public/scenery/ksba/ext` is a second square of 123 km that touches the
+first one, with its own heights, base picture, tiles, and sharp ground and buildings for each airport. `world.extend()` loads
+it in the background, or behind the start page when a flight starts there. Rebuild it with
+`python3 tools/bake_corridor.py <cache>` and `node tools/encode_ktx2.mjs <cache> --corridor`; airports are listed in
+`tools/corridor_airports.json`. `tools/bake_charts.py` makes the planner's maps.
+
+**Far from the origin** 32-bit numbers are too coarse. The scene is shifted so the aircraft stays near zero (`origin` in
+`terrain.ts`), and meshes out there keep their vertices relative to their own position. Shaders that need region coordinates
+add `uOrigin`.
+
+### Flight plans, autopilot and copilot
+
+- `sim/route.ts`: aircraft figures and `makePlan()`: departure, VOR stations on the way, a downwind and base leg if needed, and
+  the final approach, with altitude and speed for every point.
+- `sim/autoflight.ts`: `navigate()` gives track, altitude and speed; the A320 takes them as its NAV and PATH modes, the Cessna
+  and the F-22 are flown through stick, throttle and trim. Also take-off, landing, and skipping ahead.
+- `sim/copilot.ts`: decides what is said and done, without graphics or sound. `cockpit/crew.ts` is the figure.
+- `tests/route.test.ts` flies whole trips from runway to runway. `LOG=1` prints them.
+
+### Start page and tablet
+
+`ui/home.ts` is the start page, `cockpit/efb.ts` the tablet. Both use `ui/chart.ts` (map) and `ui/lessons.ts` (flight school).
 
 Mumbai is baked by `PLACE=mumbai python tools/bake_mumbai.py <cache>` (also needs rasterio) from Sentinel-2 and
 OpenStreetMap, then compressed with `PLACE=mumbai node tools/encode_ktx2.mjs <cache> --region`.

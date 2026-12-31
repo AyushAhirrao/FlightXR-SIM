@@ -1,6 +1,7 @@
 """Builds public/audio/bank.bin (+ bank.json): recorded engine and cabin loops, synthesised cockpit sounds and speech.
 
 usage: python tools/bake_audio.py <cache>
+  ONLY=c.,r.klax   keep the present bank and make only the sounds whose names start like this
   <cache>/raw/*.ogg        recordings listed in docs/CREDITS.md
   <cache>/voices/*.onnx    Piper voices "ljspeech" and "norman" (trained on public-domain speech)
 needs: numpy scipy piper-tts faster-whisper, ffmpeg
@@ -14,6 +15,11 @@ OUT = os.path.join(os.path.dirname(__file__), '..', 'public', 'audio')
 SR = 32000
 rng = np.random.default_rng(7)
 bank = {}
+ONLY = tuple(x for x in os.environ.get('ONLY', '').split(',') if x)
+if ONLY:
+    _old, _bin = json.load(open(f'{OUT}/bank.json')), open(f'{OUT}/bank.bin', 'rb').read()
+    bank = {k: (_bin[v['at']:v['at'] + v['n']], {a: b for a, b in v.items() if a not in ('at', 'n')}) for k, v in _old.items()}
+wanted = lambda name: not ONLY or name.startswith(ONLY)
 
 
 def rec(name, a, b, sr=SR):
@@ -57,6 +63,7 @@ def env(x, a, d):
 
 
 def put(name, x, kbps=64, loop=False, base=None, peak=None):
+    if not wanted(name): return
     x = np.asarray(x, np.float64)
     if peak: x = x / np.abs(x).max() * peak
     x = np.tanh(x * 0.9) / 0.9 if np.abs(x).max() > 0.95 else x
@@ -189,7 +196,7 @@ V = {k: PiperVoice.load(f'{CACHE}/voices/{k}.onnx') for k in ('ljspeech', 'norma
 from faster_whisper import WhisperModel
 ear = WhisperModel('small.en', compute_type='int8')
 HINT = ('Cockpit callouts: fifty, forty, thirty, twenty, ten, retard, minimum, hundred above, V1, rotate, positive climb, sink rate, '
-        'glideslope, stall. Cessna 172 Sierra Foxtrot. Raptor 22. Skyforge 320. Navi Mumbai Tower. Juhu Tower.')
+        'glideslope, stall. Cessna 172 Sierra Foxtrot. Raptor 22. Skyforge 320. Los Angeles Tower, runway two five left. Oxnard Tower. Santa Ynez radio. Flaps, gear down, checklist complete.')
 NUM = {'2500': 'twentyfivehundred', '1000': 'onethousand', '500': 'fivehundred', '400': 'fourhundred', '300': 'threehundred',
        '200': 'twohundred', '172': 'onseventwo', '320': 'threetwenty', '100': 'onehundred', '50': 'fifty', '40': 'forty', '30': 'thirty',
        '20': 'twenty', '10': 'ten', '22': 'twotwo', '07': 'zeroseven', '08': 'zeroeight', '27': 'twoseven'}
@@ -210,6 +217,7 @@ def tighten(x, sr, keep=.09):
         if quiet > keep * sr: out[i] = False
     return x[out]
 def say(name, text, voice, radio=False, speed=1.0, kbps=48, tries=36, ways=()):
+    if not wanted(name): return
     """speaks a line several times and keeps the take that a speech recogniser understands best"""
     best = None
     sr = V[voice].config.sample_rate
@@ -256,10 +264,25 @@ for k, s in {'sink': 'sink rate.', 'pullup': 'pull up!', 'terrain': 'terrain! te
 for k, s in {'c172': 'Cessna one seven two sierra foxtrot,', 'f22': 'Raptor, two two,', 'a320': 'Skyforge three twenty,'}.items():
     say('r.' + k, s, 'ljspeech', True, 1.15, 40)
 for k, (n, r) in {'ksba': ('Santa Barbara tower', 'zero seven'), 'vabb': ('Mumbai tower', 'two seven'),
-                  'vajj': ('Joo hoo tower', 'zero eight'), 'vanm': ('Navi Mumbai tower', 'zero eight')}.items():
+                  'klax': ('Los Angeles tower', 'two five left'), 'koxr': ('Oxnard tower', 'two five'),
+                  'kiza': ('Santa Ynez radio', 'zero eight')}.items():
     say(f'r.{k}.go', f'{n}. Runway {r}, cleared for take off.', 'ljspeech', True, 1.15, 40)
     say(f'r.{k}.land', f'{n}. Runway {r}, cleared to land.', 'ljspeech', True, 1.15, 40)
 say('r.welcome', 'welcome. Taxi to parking when ready.', 'ljspeech', True, 1.15, 40)
+
+# the copilot, as a woman and as a man; the words are in src/sim/copilot.ts
+for k, s in {'hello': 'Good to go. I will handle gear, flaps, and calls.', 'mycontrol': 'I have control. Sit back and watch.',
+             'before': 'Before take off checklist complete.', 'airspeed': 'Airspeed alive.', 'eighty': 'Eighty knots.', 'rotate': 'Rotate.',
+             'gearup': 'Positive climb. Gear up.', 'geardown': 'Gear down.', 'flapsup': 'Flaps up.', 'flaps1': 'Flaps one.',
+             'flaps2': 'Flaps two.', 'flaps3': 'Flaps three.', 'flapsfull': 'Flaps full.', 'flaps10': 'Flaps ten.',
+             'flaps20': 'Flaps twenty.', 'flaps30': 'Flaps thirty.', 'autopilot': 'Autopilot engaged, following the route.',
+             'cruise': 'Level at cruise altitude.', 'next': 'Next waypoint.', 'descent': 'Top of descent. Starting down.',
+             'speedbrake': 'Speed brake.', 'turnfinal': 'Turning towards the final approach.', 'localizer': 'Lined up with the runway.',
+             'landing': 'Landing checklist complete.', 'fast': 'Too fast. Reduce power.', 'slow': 'Too slow. Add power.',
+             'low': 'We are low. Level off.', 'high': 'We are high. Descend a little faster.', 'touchdown': 'Touchdown. Brakes.',
+             'welcome': 'Welcome to your destination. Nice flight.'}.items():
+    for who, voice in (('f', 'ljspeech'), ('m', 'norman')):
+        say(f'c.{k}.{who}', s, voice, speed=1.12, tries=14)
 
 os.makedirs(OUT, exist_ok=True)
 at, index = 0, {}

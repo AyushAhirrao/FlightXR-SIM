@@ -940,7 +940,8 @@ function buildHud(pit: THREE.Object3D) {
     },
     vertexShader: /* glsl */ `
       varying vec3 vP, vE; varying vec2 vQ;
-      void main() { vQ = position.xy; vP = (modelMatrix * vec4(position, 1.0)).xyz; vE = cameraPosition;
+      void main() { vQ = position.xy; // direction from the eye, worked out near the eye: far from the origin world positions are too coarse
+        vP = transpose(mat3(viewMatrix)) * (modelViewMatrix * vec4(position, 1.0)).xyz; vE = vec3(0.0);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D map, nums; uniform vec3 fpv; uniform float gear;

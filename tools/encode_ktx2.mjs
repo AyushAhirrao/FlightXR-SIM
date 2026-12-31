@@ -1,6 +1,7 @@
 // Compress images to KTX2 (Basis ETC1S): they stay compressed in GPU memory, which saves memory, bandwidth and heat on
 // standalone headsets. Usage: node tools/encode_ktx2.mjs <in.png> <out.ktx2> [quality 1-255] [crop] [size]
 //                         or: node tools/encode_ktx2.mjs <cache-dir>   (all baked terrain tiles)
+//                         or: node tools/encode_ktx2.mjs <cache-dir> --corridor   (the coast to Los Angeles)
 //                         or: PLACE=mumbai node tools/encode_ktx2.mjs <cache-dir> --region   (sheets and tiles)
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
@@ -47,7 +48,24 @@ if (b === '--region') {
   for (const f of readdirSync(S).filter((x) => x.endsWith('.png') && x !== 'near.png'))
     console.log(f, await encode(join(S, f), join(region, f.replace('.png', '.ktx2')), 228));
 }
-if (b && b !== '--region') console.log(b, ((await encode(a, b, +(q ?? 160), crop, size)) / 1e6).toFixed(2), 'MB');
+if (b === '--corridor') {
+  // the square towards Los Angeles: base picture, airports, tiles
+  const S = join(a, 'sheets'),
+    ext = join(region, 'ext');
+  for (const f of readdirSync(S).filter((x) => /^ext_.*\.png$/.test(x)))
+    console.log(f, await encode(join(S, f), join(ext, f.replace(/^ext_/, '').replace('.png', '.ktx2')), 205));
+  mkdirSync(join(ext, 'tiles'), { recursive: true });
+  let n = 0,
+    sum = 0;
+  for (const f of readdirSync(join(a, 'ext_tiles')).filter((x) => /^\d+_\d+\.png$/.test(x))) {
+    const dst = join(ext, 'tiles', basename(f, '.png') + '.ktx2');
+    if (existsSync(dst)) continue;
+    sum += await encode(join(a, 'ext_tiles', f), dst, 128);
+    n++;
+  }
+  console.log(n, 'tiles', (sum / 1e6).toFixed(1), 'MB');
+} else if (b && b !== '--region')
+  console.log(b, ((await encode(a, b, +(q ?? 160), crop, size)) / 1e6).toFixed(2), 'MB');
 else {
   const from = join(a, 'tiles'),
     to = `${region}/tiles`;

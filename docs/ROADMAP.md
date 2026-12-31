@@ -19,15 +19,15 @@
 - [ ] Optional JSBSim backend (WASM) for higher-fidelity dynamics
 - [ ] Engine management: magnetos, carb heat, failures (mixture is done)
 - [x] Autopilot (heading, altitude, ILS approach coupling), A320
-- [ ] Checklists and flight instructor mode
+- [x] Checklists and flight instructor mode
 
 ## Real world
-- [ ] Real airports from OurAirports (runways, frequencies, elevation)
-- [ ] Stream terrain and imagery by tile, for flights beyond Santa Barbara
+- [x] Real airports from OurAirports (runways, frequencies, elevation)
+- [x] Stream terrain and imagery by tile, for flights beyond Santa Barbara
 - [ ] Live weather (METAR / TAF): wind, visibility, cloud base, pressure
 - [ ] Real-time traffic (ADS-B) and ATC voice
 - [ ] Navigation database: VORs, NDBs, airways, approaches
-- [ ] Moving map and flight-plan loading
+- [x] Moving map and flight-plan loading
 
 ## Platform
 - [ ] Settings menu in VR (units, difficulty, comfort)

@@ -20,17 +20,19 @@ export abstract class Panel {
   protected flash = -1;
   protected flashT = 0;
   protected acc = 1;
-  private inv = new THREE.Matrix4();
+  protected inv = new THREE.Matrix4();
   private a = new THREE.Vector3();
   private b = new THREE.Vector3();
   private dot: THREE.Mesh;
-  private PH: number;
+  protected PH: number;
 
   /** canvas size in pixels and panel width in metres */
   constructor(
     protected W: number,
     protected H: number,
-    private PW: number,
+    protected PW: number,
+    /** part of the cockpit instead of a see-through overlay */
+    solid = false,
   ) {
     this.PH = (PW * H) / W;
     const c = document.createElement('canvas');
@@ -42,9 +44,9 @@ export abstract class Panel {
     this.tex.anisotropy = 8;
     const face = new THREE.Mesh(
       new THREE.PlaneGeometry(PW, this.PH),
-      new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, toneMapped: false, fog: false }),
+      new THREE.MeshBasicMaterial({ map: this.tex, transparent: !solid, toneMapped: false, fog: false }),
     );
-    face.renderOrder = 20;
+    if (!solid) face.renderOrder = 20;
     this.dot = new THREE.Mesh(
       new THREE.CircleGeometry(0.0035, 20),
       new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: false, transparent: true }),
