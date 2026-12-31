@@ -307,6 +307,40 @@ describe('A320 autopilot', () => {
   });
 });
 
+describe('A320 slowing down', () => {
+  /** Idle thrust on a steady path; returns the speed after `secs` and the highest engine speed on the way. */
+  const glide = (slope: number, flaps: number, gear: boolean, brake: number, secs: number) => {
+    const f = make(),
+      g = (slope * Math.PI) / 180,
+      V = 104;
+    f.turbulence = 0;
+    at(f, 1200, V, flaps);
+    f.vel.set(0, Math.sin(g) * V, -Math.cos(g) * V);
+    f.q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.06 + g);
+    f.ctl.gearDown = gear;
+    f.gearPos = gear ? 1 : 0;
+    f.ctl.spoiler = brake;
+    f.ctl.thr = 0;
+    let n1 = 0;
+    run(f, secs, (i) => {
+      f.ctl.elev = clamp((Math.sin(g) * f.vel.length() - f.vel.y) * 0.15, -1, 1);
+      if (i > 600) n1 = Math.max(n1, f.tel.rpm);
+    });
+    return { ias: f.tel.ias, n1 };
+  };
+  it('needs gear and flaps to slow down on the glide path', () => {
+    const clean = glide(-3, 0, false, 0, 40).ias,
+      dirty = glide(-3, 3, true, 0, 40).ias;
+    expect(clean).toBeGreaterThan(180); // a clean airliner hardly slows on 3 degrees
+    expect(dirty).toBeLessThan(160);
+  });
+  it('slows with the speed brake instead of waking the automatic power', () => {
+    const r = glide(-3, 0, false, 1, 40);
+    expect(r.ias).toBeLessThan(180);
+    expect(r.n1).toBeLessThan(25);
+  });
+});
+
 describe('A320 systems', () => {
   it('starts from cold and dark, one switch at a time', () => {
     const f = make();

@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.10.2]
+### Fixed
+- A320: opening the speed brake could trigger automatic full power and speed the aircraft up; it now slows it down.
+- A320: less thrust at idle in flight, so it slows down better.
+- A320: automatic power near the stall (A.FLOOR) is now shown on the displays. A message says when the aircraft is too
+  slow for its flaps and lowers its nose by itself.
+
 ## [0.10.1]
 ### Changed
 - Glass reflections are live: sky, clouds and sun move across the windows as the aircraft turns and banks. They only add

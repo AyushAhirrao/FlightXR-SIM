@@ -1,6 +1,6 @@
 {
   "name": "skyforge-xr",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "private": true,
   "description": "SkyForge XR — a realistic WebXR flight simulator with physical cockpit controls and haptics.",
   "type": "module",

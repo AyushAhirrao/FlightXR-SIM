@@ -616,7 +616,9 @@ async function boot() {
               : 'OUT OF FUEL'
             : Math.max(Math.abs(flight.pos.x), Math.abs(flight.pos.z)) > 36000
               ? 'EDGE OF THE MAP  ·  turn back'
-              : '';
+              : plane.liner && ((flight as Airliner).floor || (flight as Airliner).slow)
+                ? `TOO SLOW${flight.ctl.flaps < 4 ? ' FOR THESE FLAPS  ·  add flaps' : '  ·  add thrust'}${(flight as Airliner).floor ? '  ·  automatic power' : ''}`
+                : '';
     if (msgT > 0) msgT -= dt;
     if (msgT <= 0 && (want !== sticky || msgT > -1)) {
       msgT = -1;
