@@ -13,6 +13,7 @@ import { Chart, type ChartView } from '../ui/chart';
 import { drawFigure, LESSONS } from '../ui/lessons';
 import { Checklists } from './guide';
 import type { CraftId as Kind } from '../sim/route';
+import { along, elbow, JOINT, MOUNTS, TABLET } from './mount';
 import { Panel } from './panel';
 
 const W = 1280,
@@ -55,6 +56,11 @@ export interface EfbState {
   muted: boolean;
   lights: boolean;
   weather: string;
+  time: string;
+  clouds: string;
+  /** the right thumbstick works switches */
+  pick: boolean;
+  flood: number;
   /** flight being put together on the "New flight" page */
   draft: { from: AirportId; to: AirportId; kind: Kind; cruise: number };
 }
@@ -82,12 +88,14 @@ export class Efb extends Panel {
   private stow = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
   private read = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
   private base = new THREE.Vector3();
+  private elbow = new THREE.Vector3();
+  private link = 0.2;
   private arm: THREE.Mesh[] = [];
   private mount = new THREE.Group();
   private kind: Kind = 'c172';
 
   constructor() {
-    super(W, H, 0.236, true);
+    super(W, H, TABLET, true);
     const metal = new THREE.MeshStandardMaterial({ color: 0x3a3e43, metalness: 0.75, roughness: 0.42 }),
       rubber = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.8 }),
       glass = new THREE.MeshPhysicalMaterial({
@@ -119,7 +127,7 @@ export class Efb extends Panel {
     add(new THREE.CylinderGeometry(0.0016, 0.0016, 0.001, 12).rotateX(Math.PI / 2), rubber, 0, h / 2 - 0.0042, 0);
     // holder on the back
     add(new RoundedBoxGeometry(0.07, 0.05, 0.012, 2, 0.004), metal, 0, 0, -0.018);
-    add(new THREE.SphereGeometry(0.0125, 16, 12), metal, 0, 0, -0.031);
+    add(new THREE.SphereGeometry(0.0125, 16, 12), metal, 0, 0, -JOINT);
     // articulated arm: two links and three joints, always reaching from the clamp to the tablet
     const link = new THREE.CylinderGeometry(0.0075, 0.0075, 1, 14).rotateX(Math.PI / 2).translate(0, 0, 0.5);
     this.arm = [0, 1].map(() => new THREE.Mesh(link, metal));
@@ -144,44 +152,30 @@ export class Efb extends Panel {
     this.kind = kind;
     // the pilot's free side, towards the nearer wall
     const s = swapped ? 1 : -1;
-    const pose = (o: typeof this.stow, x: number, y: number, z: number, look = eye, tip = 0) => {
+    const pose = (o: typeof this.stow, x: number, y: number, z: number) => {
       o.p.set(s * x, y, z).add(eye);
-      const m = new THREE.Matrix4().lookAt(look, o.p, new THREE.Vector3(0, 1, 0));
-      o.q.setFromRotationMatrix(m).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), tip));
+      o.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(eye, o.p, new THREE.Vector3(0, 1, 0)));
     };
-    if (kind === 'a320') {
-      pose(this.stow, 0.47, -0.27, -0.4);
-      pose(this.read, xr ? 0.3 : 0.2, xr ? -0.12 : -0.06, xr ? -0.4 : -0.33);
-      this.base.set(s * 0.6, -0.36, -0.36).add(eye);
-    } else if (kind === 'c172') {
-      pose(this.stow, 0.14, -0.5, -0.26);
-      pose(this.read, xr ? 0.15 : 0.1, xr ? -0.13 : -0.05, xr ? -0.37 : -0.32);
-      this.base.set(s * 0.205, -0.47, -0.66).add(eye);
-    } else {
-      pose(this.stow, 0.13, -0.47, -0.27);
-      pose(this.read, xr ? 0.24 : 0.17, xr ? -0.14 : -0.06, xr ? -0.39 : -0.32);
-      this.base.set(s * 0.43, -0.4, -0.2).add(eye);
-    }
+    const m = MOUNTS[kind],
+      read = xr ? m.read : m.readDesk;
+    pose(this.stow, ...m.stow);
+    pose(this.read, ...read);
+    this.base.set(s * m.base[0], m.base[1], m.base[2]).add(eye);
+    this.elbow.set(s * m.elbow[0], m.elbow[1], m.elbow[2]);
+    this.link = m.link;
     cabin.add(this.root, this.mount);
     this.pose();
     this.acc = 1;
   }
   private pose() {
     const e = this.k * this.k * (3 - 2 * this.k);
-    this.root.position.lerpVectors(this.stow.p, this.read.p, e);
+    along(this.stow.p, this.read.p, e, MOUNTS[this.kind].swing, this.root.position);
     this.root.quaternion.slerpQuaternions(this.stow.q, this.read.q, e);
     this.root.updateMatrix();
     this.inv.copy(this.root.matrix).invert();
-    const end = new THREE.Vector3(0, 0, -0.031).applyMatrix4(this.root.matrix),
+    const end = new THREE.Vector3(0, 0, -JOINT).applyMatrix4(this.root.matrix),
       a = this.base,
-      d = end.clone().sub(a),
-      L = 0.27,
-      len = Math.min(d.length(), L * 1.98),
-      h = Math.sqrt(Math.max(0, L * L - (len * len) / 4)),
-      side = new THREE.Vector3(0, -1, 0.15)
-        .addScaledVector(d, -new THREE.Vector3(0, -1, 0.15).dot(d) / d.lengthSq())
-        .normalize(),
-      knee = a.clone().addScaledVector(d, 0.5).addScaledVector(side, h);
+      knee = elbow(a, end, this.link, this.elbow);
     const put = (m: THREE.Mesh, p: THREE.Vector3, q: THREE.Vector3) => {
       m.position.copy(p);
       m.scale.set(1, 1, p.distanceTo(q));
@@ -200,6 +194,9 @@ export class Efb extends Panel {
   }
   protected hit(u: number, v: number) {
     return this.btns.findIndex((b) => u >= b.x && u < b.x + b.w && v >= b.y && v < b.y + b.h);
+  }
+  protected rects() {
+    return this.btns;
   }
   protected idOf(i: number) {
     return this.btns[i]?.id ?? 'e:none';
@@ -254,6 +251,7 @@ export class Efb extends Panel {
     max = 9999,
   ) {
     const g = this.g;
+    if (px < 25) px = Math.round(px * 1.12 + 1.5); // nothing on here may need leaning in
     g.font = `${w} ${px}px system-ui, "Helvetica Neue", Arial, sans-serif`;
     g.textAlign = al;
     g.textBaseline = 'middle';
@@ -262,7 +260,7 @@ export class Efb extends Panel {
   }
   private wrap(s: string, x: number, y: number, px: number, max: number, col = COL.dim, lh = 1.36) {
     const g = this.g;
-    g.font = `450 ${px}px system-ui, "Helvetica Neue", Arial, sans-serif`;
+    g.font = `450 ${px < 25 ? Math.round(px * 1.12 + 1.5) : px}px system-ui, "Helvetica Neue", Arial, sans-serif`;
     let l = '';
     for (const w of s.split(' ')) {
       if (l && g.measureText(l + ' ' + w).width > max) {
@@ -851,7 +849,18 @@ export class Efb extends Panel {
       ['start', f.running ? 'Engine running' : 'Start the engine', !f.running, '#8a5a10'],
       ['park', 'Parking brake', f.ctl.park, '#8a5a10'],
       ['lights', 'Lights', s.lights, '#1f7a4a'],
-      ['weather', `Weather: ${s.weather}`],
+      ['hour', `Time: ${s.time}`],
+      ['clouds', `Clouds: ${{ random: 'surprise', clear: 'none', few: 'some', many: 'many' }[s.clouds]}`],
+      ['weather', `Wind: ${s.weather}`],
+      ['flood', `Cockpit light: ${Math.round(s.flood * 100)}%`],
+      ...(s.xr
+        ? ([['stick', `Right stick: ${s.pick ? 'switches' : 'flying'}`, s.pick, '#1f7a4a']] as [
+            string,
+            string,
+            boolean,
+            string,
+          ][])
+        : []),
       ['view', 'Outside view'],
       ['center', 'Re-centre view'],
       ['sound', s.muted ? 'Sound off' : 'Sound on', !s.muted, '#1f7a4a'],

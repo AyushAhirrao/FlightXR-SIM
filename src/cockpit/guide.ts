@@ -52,7 +52,7 @@ const C172: Page[] = [
       ['Speed', '74-80 kt', '', '', (f) => between(T(f).ias, 70, 85)],
       ['Nose', '7-10° up', '', '', (f) => between(T(f).pitch, 4, 12)],
       ['Flaps', 'UP above 200 ft', 'V', 'Lever up', (f) => f.ctl.flaps === 0],
-      ['Trim', 'Until it holds itself', '[ ]', 'Right stick'],
+      ['Trim', 'Until it holds itself', '[ ]', 'Trim wheel'],
     ],
     note: 'Too slow? Lower the nose. Stall is at 48-53 kt.',
   },
@@ -199,8 +199,8 @@ const A320: Page[] = [
     rows: [
       ['Both engines', 'RUNNING', 'I', 'Panel: START', (f) => bus(f).sys.eng.every((e) => e.run)],
       ['Flaps', '1 or 2', 'F', 'Flap lever', (f) => between(f.ctl.flaps, 1, 3)],
-      ['Autobrake', 'MAX', 'click', 'Point + trigger', (f) => bus(f).sys.sw.autobrk === 3],
-      ['Ground spoilers', 'ARMED', 'click', 'Point + trigger', (f) => !!bus(f).sys.sw.spoilArm],
+      ['Autobrake', 'MAX', 'click', 'Touch it', (f) => bus(f).sys.sw.autobrk === 3],
+      ['Ground spoilers', 'ARMED', 'click', 'Touch it', (f) => !!bus(f).sys.sw.spoilArm],
       ['Speed brake lever', 'IN', 'K', 'Lever', (f) => f.ctl.spoiler < 0.05],
       ['Parking brake', 'OFF', 'P', 'A button', (f) => !f.ctl.park],
     ],
@@ -276,7 +276,7 @@ const A320: Page[] = [
   {
     title: 'AUTOPILOT LANDING',
     rows: [
-      ['1  Speed knob', '140 at 5 miles', 'wheel', 'Point + thumbstick', (f) => between(bus(f).ap.spd, 132, 150)],
+      ['1  Speed knob', '140 at 5 miles', 'wheel', 'Hold trigger, twist', (f) => between(bus(f).ap.spd, 132, 150)],
       ['2  Autothrust', 'ON', 'J', 'A/THR button', (f) => bus(f).ap.athr],
       ['3  Approach', 'ON', 'H', 'APPR button', (f) => bus(f).ap.appr],
       ['4  Autopilot', 'ON', 'N', 'AP button', (f) => bus(f).ap.on],

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { frame } from '../sim/places';
 import { buffer, compressed, json, sceneryDir, texture } from './assets';
+import { sky } from './mood';
 import { decodeHeights, OuterTerrain, type TileIndex } from './outer';
 
 type LevelName = 'near' | 'mid' | 'far';
@@ -172,6 +173,37 @@ export interface TileUniforms {
   uFade: { value: number };
 }
 /**
+ * Street and house lights where the night photograph from space is bright. They sit on a street grid whose spacing
+ * follows the size of a pixel on the ground, so they stay points from any height and never shimmer.
+ */
+const CITY = /* glsl */ `
+  uniform float uNight; uniform sampler2D uCity; uniform vec4 uCityRect;
+  float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  vec3 lampGrid(vec2 p, float s, float px, float m) {
+    p /= s; px /= s;
+    vec2 c = floor(p); float h = h21(c);
+    if (h > m) return vec3(0.0);
+    vec2 u = p - c - 0.5 - (vec2(h21(c + 17.0), h21(c + 41.0)) - 0.5) * vec2(0.62, 0.16);
+    float r = max(0.055, px * 0.62), g = exp(-dot(u, u) / (r * r)) * min(1.0, 0.055 / r + 0.12);
+    float k = h21(c + 5.0);
+    vec3 col = k < 0.55 ? vec3(1.0, 0.56, 0.2) : k < 0.92 ? vec3(1.0, 0.86, 0.66) : vec3(0.72, 0.86, 1.0);
+    return col * g * (0.5 + 1.6 * h21(c + 71.0));
+  }
+  vec3 cityLights(vec2 w) {
+    vec2 q = (w - uCityRect.xy) / uCityRect.zw;
+    vec2 dx = dFdx(w), dy = dFdy(w);
+    if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return vec3(0.0);
+    float m = textureLod(uCity, q, 0.0).r; m = m * m * 0.8;
+    if (m < 0.003) return vec3(0.0);
+    float a = length(dx), b = length(dy), big = max(a, b), px = sqrt(a * b);
+    float l = max(0.0, log2(px * 26.0 / 34.0)), k = floor(l);
+    vec2 p = mat2(0.978, -0.208, 0.208, 0.978) * w;
+    float s = 34.0 * exp2(k);
+    vec3 c = lampGrid(p, s, big, m) * (1.0 - (l - k)) + lampGrid(p, s * 2.0, big, m) * (l - k);
+    return c * 2.6 + vec3(1.0, 0.6, 0.3) * m * 0.035;
+  }
+`;
+/**
  * `detail` adds close-up grain. With `tile`, a sharper photo of one square fades in over the base map, and texture
  * coordinates come from the position instead of a vertex attribute.
  */
@@ -194,6 +226,9 @@ export function terrainMaterial(
         uWater: { value: water?.map },
         uSpan: { value: new THREE.Vector3(water?.span ?? 1, water?.x ?? 0, water?.z ?? 0) },
         uTexel: { value: texel },
+        uNight: sky.night,
+        uCity: sky.city,
+        uCityRect: sky.cityRect,
       },
       tile ?? {},
     );
@@ -213,7 +248,8 @@ export function terrainMaterial(
       `#include <common>
       varying vec3 vW; uniform float uTime; uniform vec2 uTexel; uniform vec3 uOrigin; uniform sampler2D uRipple, uGrass, uNoise;
       ${water ? 'uniform sampler2D uWater; uniform vec3 uSpan;' : ''} float wet = 0.0;
-      ${tile ? 'uniform sampler2D uTile; uniform vec3 uRect; uniform float uFade;' : ''}`,
+      ${tile ? 'uniform sampler2D uTile; uniform vec3 uRect; uniform float uFade;' : ''}
+      ${CITY}`,
     );
     f = f.replace(
       '#include <map_fragment>',
@@ -267,6 +303,10 @@ export function terrainMaterial(
         vec3 wn = normalize(vec3(a.x * 0.55, 1.0, a.y * 0.55));
         normal = normalize(mix(normal, (viewMatrix * vec4(wn, 0.0)).xyz, wet));
       }`,
+    );
+    f = f.replace(
+      '#include <emissivemap_fragment>',
+      'if (uNight > 0.3) totalEmissiveRadiance += cityLights(vW.xz) * smoothstep(0.3, 1.0, uNight) * (1.0 - wet);',
     );
     s.fragmentShader = f;
   };

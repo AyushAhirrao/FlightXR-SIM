@@ -122,8 +122,14 @@ export interface PokeTarget {
   hot: number;
   /** shown next to the pointer */
   label?: string;
-  /** a knob: turned with the thumbstick or mouse wheel while pointed at */
+  /** a knob: turned by pinching and twisting, with a thumbstick, or with the mouse wheel */
   turn?: boolean;
+  /** out of the panel, towards the hand; straight back if left out */
+  n?: THREE.Vector3;
+  /** present setting, shown under the name */
+  value?: () => string;
+  /** the part that turns with it, about its own y axis */
+  spin?: THREE.Object3D;
 }
 
 export function buildCabin(M: CabinMaterials) {
@@ -323,7 +329,7 @@ export function buildCabin(M: CabinMaterials) {
     cyl(0.013, 0.013, 0.004, M.black, key).rotateZ(Math.PI / 2).position.z = 0.03;
     root.add(key);
     label('OFF  R  L  BOTH  START', x, y + 0.025, sz, 0.0045);
-    targets.push({ id: 'start', pos: V(x, y, z + 0.03), r: 0.032, hot: 0 });
+    targets.push({ id: 'start', label: 'START ENGINE', pos: V(x, y, z + 0.034), r: 0.026, hot: 0 });
     root.userData.key = key;
   }
   // rocker switches
@@ -337,19 +343,33 @@ export function buildCabin(M: CabinMaterials) {
     r.rotation.x = n === 'LAND' ? 0.22 : -0.22;
     rockers[n] = r;
     label(n, x, y + 0.023, sz, 0.0042, root, 0.024);
-    if (n === 'LAND') targets.push({ id: 'lights', pos: V(x, y, SUB_Z + 0.012), r: 0.022, hot: 0 });
+    const act = { LAND: 'lights', BCN: 'ext:beacon', NAV: 'ext:nav', STROBE: 'ext:strobe', TAXI: 'ext:taxi' }[n],
+      name = { LAND: 'LANDING LIGHT', BCN: 'BEACON', NAV: 'NAV LIGHTS', STROBE: 'STROBES', TAXI: 'TAXI LIGHT' }[n];
+    if (act) targets.push({ id: act, label: name, pos: V(x, y, SUB_Z + 0.013), r: 0.0125, hot: 0 });
   });
   // dimmer knobs
   for (const [x, y, t] of [
     [468, 508, 'PANEL LT'],
     [468, 548, 'RADIO LT'],
   ] as [number, number, string][]) {
-    cyl(0.009, 0.0105, 0.016, M.black)
-      .rotateX(Math.PI / 2)
-      .position.set(px(x), py(y), SUB_Z + 0.008);
-    cyl(0.006, 0.006, 0.02, M.chrome)
-      .rotateX(Math.PI / 2)
-      .position.set(px(x), py(y), SUB_Z + 0.01);
+    const k = new THREE.Group();
+    k.position.set(px(x), py(y), SUB_Z);
+    k.rotation.x = Math.PI / 2;
+    k.userData.dyn = true;
+    root.add(k);
+    cyl(0.009, 0.0105, 0.016, M.black, k).position.y = 0.008;
+    rbox(0.0016, 0.0012, 0.007, 0.0004, M.white, 0, 0.0164, -0.0045, k);
+    const dial = t === 'PANEL LT';
+    targets.push({
+      id: dial ? 'turn:panel' : 'turn:screens',
+      label: dial ? 'PANEL LIGHT' : 'SCREEN BRIGHTNESS',
+      pos: V(px(x), py(y), SUB_Z + 0.02),
+      r: 0.014,
+      hot: 0,
+      turn: true,
+      spin: k,
+    });
+    cyl(0.006, 0.006, 0.02, M.chrome, k).position.y = 0.0075;
     label(t, px(x), py(y) + 0.017, sz, 0.004, root, 0.04);
   }
   // parking brake handle
@@ -359,7 +379,7 @@ export function buildCabin(M: CabinMaterials) {
   rbox(0.05, 0.014, 0.014, 0.006, M.black, 0, 0, 0.026, park);
   root.add(park);
   label('PARKING BRAKE', px(92), py(556) + 0.0155, sz + 0.004, 0.0042);
-  targets.push({ id: 'park', pos: V(px(92), py(556), SUB_Z + 0.04), r: 0.034, hot: 0 });
+  targets.push({ id: 'park', label: 'PARKING BRAKE', pos: V(px(92), py(556), SUB_Z + 0.034), r: 0.026, hot: 0 });
 
   // ---------- throttle and mixture ----------
   const plunger = (x: number, y: number, knob: (g: THREE.Group) => void) => {
@@ -490,6 +510,14 @@ export function buildCabin(M: CabinMaterials) {
       r.rotation.x = -a;
     }
     root.add(trim);
+    targets.push({
+      id: 'turn:trim',
+      label: 'TRIM WHEEL',
+      pos: V(TRIM.x, TRIM.y, TRIM.z + TRIM.r + 0.002),
+      r: 0.022,
+      hot: 0,
+      turn: true,
+    });
     label('NOSE\nDOWN', TRIM.x, TRIM.y + 0.079, TRIM.z - 0.0185, 0.0045, root, 0.03);
     label('NOSE\nUP', TRIM.x, TRIM.y - 0.082, TRIM.z - 0.0185, 0.0045, root, 0.03);
   }
@@ -757,6 +785,7 @@ export function buildCabin(M: CabinMaterials) {
   }
 
   for (const o of [
+    ...Object.values(rockers),
     throttle,
     mixture,
     flap,
@@ -764,7 +793,6 @@ export function buildCabin(M: CabinMaterials) {
     trim,
     trimInd,
     park,
-    rockers.LAND,
     root.userData.key as THREE.Object3D,
     compass,
     ...pedals,

@@ -1,6 +1,7 @@
 // Panel instruments. Dial faces are static textures; needles, cards and balls are real geometry, so the panel reads as
 // depth in VR and costs no canvas redraws. Only the glass displays are redrawn, a few times a second.
 import * as THREE from 'three';
+import { crisp, crispTexture, glow } from './crisp';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Alerts } from '../sim/alerts';
 import type { Flight, Telemetry } from '../sim/flight';
@@ -88,8 +89,9 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
     depthWrite: false,
     envMapIntensity: 0.5,
   });
-  const faceMat = (map: THREE.Texture, alpha = false) =>
-    new THREE.MeshStandardMaterial({
+  const lit: THREE.MeshStandardMaterial[] = [needleMat, orange];
+  const faceMat = (map: THREE.Texture, alpha = false) => {
+    const m = new THREE.MeshStandardMaterial({
       map,
       roughness: 0.85,
       envMapIntensity: 0.8,
@@ -98,6 +100,9 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       transparent: alpha,
       alphaTest: alpha ? 0.4 : 0,
     });
+    lit.push(m);
+    return crisp(m, 'print');
+  };
 
   const bezelGeo = new THREE.LatheGeometry(
     [
@@ -697,11 +702,10 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
     c.height = H;
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.generateMipmaps = false;
-    tex.minFilter = THREE.LinearFilter;
+    crispTexture(tex);
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }),
+      crisp(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), 'screen'),
     );
     m.position.set(x, y, z);
     parent.add(m);
@@ -762,7 +766,21 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
     );
     for (let i = 0; i < 4; i++) keys([688], 240 + i * 14, z);
     knob(688, 309, 0.0062);
-    targets.push({ id: 'range', pos: new THREE.Vector3(px(612), py(271), PANEL_Z + 0.02), r: 0.045, hot: 0 });
+    targets.push({
+      id: 'turn:range',
+      label: 'MAP RANGE',
+      pos: new THREE.Vector3(px(688), py(309), PANEL_Z + 0.029),
+      r: 0.013,
+      hot: 0,
+      turn: true,
+    });
+    targets.push({
+      id: 'auto',
+      label: 'AUTOPILOT',
+      pos: new THREE.Vector3(px(549), py(350), PANEL_Z + 0.029),
+      r: 0.014,
+      hot: 0,
+    });
     z = unit(537, 326, 697, 377); // GPS
     screen(root, px(613), py(346), z + 0.0003, 92 * PX, 27 * PX, 368, 108, 3, (g, t) => {
       g.fillStyle = '#04120a';
@@ -842,6 +860,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
     targets,
     update(t: Telemetry, s: PanelState, dt: number) {
       for (const u of updaters) u(t, s, dt);
+      for (const m of lit) m.emissiveIntensity = 1 + 24 * glow.dials.value;
       for (const b of targets) b.hot = Math.max(0, b.hot - dt);
       let budget = 1; // at most one canvas upload per frame keeps the frame time flat
       for (const c of screens) {

@@ -7,6 +7,32 @@ import { buffer, texture } from '../world/assets';
 
 export type CrewLook = 'f' | 'm';
 type Side = 'L' | 'R';
+/** How a hand meets a control. */
+export type GripKind = 'post' | 'over' | 'pinch' | 'point' | 'rest';
+export interface Hold {
+  /** the middle of what is held, aircraft frame */
+  at: THREE.Vector3;
+  grip: GripKind;
+  /** direction of an upright grip (stick, yoke horn), if it is not simply up */
+  axis?: THREE.Vector3;
+}
+/**
+ * For each: where the fingers point and the palm faces, for the right hand; the contact point along the fingers and out
+ * of the palm, m; and how far the fingers and thumb are bent.
+ */
+const GRIPS: Record<
+  GripKind,
+  { f: number[]; p: number[]; at: [number, number]; bend: number; index: number; thumb: number }
+> = {
+  // a fist around something upright
+  post: { f: [-0.12, -0.05, -1], p: [-1, 0, 0.1], at: [0.082, 0.03], bend: 1.12, index: 1.0, thumb: 0.55 },
+  // a hand laid over a lever or knob from behind, fingers curled round it
+  over: { f: [0, -0.22, -1], p: [0, -1, 0.2], at: [0.098, 0.03], bend: 0.85, index: 0.8, thumb: 0.4 },
+  // thumb and first finger on something small
+  pinch: { f: [-0.1, -0.12, -1], p: [-0.35, -1, 0.1], at: [0.135, 0.034], bend: 0.75, index: 0.55, thumb: 0.35 },
+  point: { f: [-0.1, 0.02, -1], p: [-0.3, -1, 0], at: [0.178, 0.004], bend: 1.15, index: 0.05, thumb: 0.5 },
+  rest: { f: [-0.22, -0.2, -1], p: [0, -1, 0.15], at: [0, 0], bend: 0.38, index: 0.32, thumb: 0.1 },
+};
 const v3 = () => new THREE.Vector3();
 const A = v3(),
   B = v3(),
@@ -26,8 +52,18 @@ export class CrewMember {
   private talk = 0;
   private blink = 2;
   private gaze = { x: 0, y: 0, tx: 0, ty: 0, next: 0 };
-  private reach: { side: Side; to: THREE.Vector3; t: number; hold: number } | null = null;
-  private hands: Record<Side, THREE.Vector3> = { L: v3(), R: v3() };
+  private reach: { side: Side; to: () => Hold; t: number; hold: number; done?: () => void } | null = null;
+  /** wrist position and attitude, and finger bend, in the cabin's axes */
+  private hands: Record<Side, { p: THREE.Vector3; q: THREE.Quaternion; c: number[] }> = {
+    L: { p: v3(), q: new THREE.Quaternion(), c: [0.4, 0.3, 0.1] },
+    R: { p: v3(), q: new THREE.Quaternion(), c: [0.4, 0.3, 0.1] },
+  };
+  /** hand bone attitude when the fingers point along x and the palm faces y of the grip frame */
+  private frameOf = { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
+  private fingers: { b: THREE.Bone; q: THREE.Quaternion; s: Side; k: number; f: number }[] = [];
+  private spine = { q: new THREE.Quaternion(), lean: 0, turn: 0, want: 0, way: new THREE.Vector3(0, 0, -1) };
+  /** eye point of the seat, aircraft frame */
+  readonly seat = v3();
   /** where each hand rests, relative to the eye */
   idle: Record<Side, THREE.Vector3> = { L: v3(), R: v3() };
 
@@ -180,35 +216,147 @@ export class CrewMember {
         v3().set(s * 0.12, 1, -0.4),
       );
       this.aim(`${n}_Foot`, `${n}_Toe0`, v3().set(s * 0.12, -0.25, -1));
-      // fingers half closed
-      for (let f = 1; f <= 4; f++) for (const k of ['', '1', '2']) this.bones[`${n}_Finger${f}${k}`]?.rotateZ(0.42);
     }
+    this.eye = eye.clone();
+    this.spine.q.copy(this.bones.Spine.quaternion);
+    this.spine.lean = 0;
+    this.measure();
     for (const s of ['L', 'R'] as const) {
-      this.hands[s].copy(this.idle[s]).add(eye);
+      this.goal(s, this.lap(s), this.hands[s]);
       this.arm(s);
     }
     cabin.add(this.root);
-    this.eye = eye.clone();
     for (const n of ['Neck', 'Head', 'MJaw', 'LEye', 'REye', 'LEyeBlinkTop', 'REyeBlinkTop', 'Spine2'])
       this.base[n] = this.bones[n].quaternion.clone();
   }
   private eye = v3();
   private base: Record<string, THREE.Quaternion> = {};
 
-  private arm(s: Side) {
-    const out = s === 'R' ? 1 : -1;
-    this.limb(`${s}_UpperArm`, `${s}_Forearm`, `${s}_Hand`, this.hands[s], v3().set(out * 0.55, -1, 0.25));
+  /** Directions of the fingers and the palm in each hand bone, taken from the figure itself. */
+  private measure() {
+    this.fingers = [];
+    for (const s of ['L', 'R'] as const) {
+      const at = (n: string) => v3().setFromMatrixPosition(this.bones[`${s}_${n}`].matrixWorld),
+        h = at('Hand'),
+        f = at('Finger2').sub(h).normalize(),
+        // across the knuckles, from the little finger to the first
+        k = at('Finger1').sub(at('Finger4')).normalize(),
+        p = v3()
+          .crossVectors(f, k)
+          .multiplyScalar(s === 'R' ? -1 : 1)
+          .normalize();
+      this.frameOf[s]
+        .copy(this.basis(f, p, new THREE.Quaternion()))
+        .invert()
+        .multiply(this.bones[`${s}_Hand`].getWorldQuaternion(new THREE.Quaternion()));
+      for (let i = 0; i <= 4; i++)
+        ['', '1', '2'].forEach((n, j) => {
+          const b = this.bones[`${s}_Finger${i}${n}`];
+          if (b) this.fingers.push({ b, q: this.rest.get(b).clone(), s, k: i, f: [0.85, 1.05, 0.7][j] });
+        });
+    }
+  }
+  private basis(f: THREE.Vector3, p: THREE.Vector3, out: THREE.Quaternion) {
+    const y = v3().copy(p).addScaledVector(f, -p.dot(f)).normalize();
+    return out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f, y, v3().crossVectors(f, y)));
+  }
+  private lap(s: Side): Hold {
+    return { at: v3().copy(this.idle[s]).add(this.eye), grip: 'rest' };
+  }
+  /** Where the wrist has to be, and how it is turned, for a hand to hold something. */
+  private goal(s: Side, h: Hold, out: { p: THREE.Vector3; q: THREE.Quaternion; c: number[] }) {
+    const g = GRIPS[h.grip],
+      m = s === 'R' ? 1 : -1,
+      f = v3()
+        .set(g.f[0] * m, g.f[1], g.f[2])
+        .normalize(),
+      p = v3().set(g.p[0] * m, g.p[1], g.p[2]);
+    if (h.axis) {
+      const q = Q.setFromUnitVectors(v3().set(0, 1, 0), h.axis);
+      f.applyQuaternion(q);
+      p.applyQuaternion(q);
+    }
+    p.addScaledVector(f, -p.dot(f)).normalize();
+    this.basis(f, p, out.q).multiply(this.frameOf[s]);
+    out.p.copy(h.at).addScaledVector(f, -g.at[0]).addScaledVector(p, -g.at[1]);
+    out.c = [g.bend, g.index, g.thumb];
   }
 
-  /** Move a hand to a point (aircraft frame), stay a moment and return. */
-  touch(to: THREE.Vector3, hold = 0.7) {
-    this.reach = { side: to.x > this.eye.x ? 'R' : 'L', to: to.clone(), t: 0, hold };
+  private arm(s: Side) {
+    const out = s === 'R' ? 1 : -1,
+      h = this.hands[s];
+    this.limb(`${s}_UpperArm`, `${s}_Forearm`, `${s}_Hand`, h.p, v3().set(out * 0.55, -1, 0.25));
+    const fore = this.bones[`${s}_Forearm`],
+      hand = this.bones[`${s}_Hand`];
+    // the forearm takes half of the wrist's roll, as bones do
+    const want = Q.copy(h.q).multiply(Q2.copy(hand.getWorldQuaternion(new THREE.Quaternion())).invert()),
+      ax = v3().setFromMatrixPosition(hand.matrixWorld).sub(E.setFromMatrixPosition(fore.matrixWorld)).normalize(),
+      roll = 2 * Math.atan2(want.x * ax.x + want.y * ax.y + want.z * ax.z, want.w),
+      half = new THREE.Quaternion().setFromAxisAngle(ax, Math.atan2(Math.sin(roll), Math.cos(roll)) * 0.5);
+    fore.getWorldQuaternion(Q2).premultiply(half);
+    fore.quaternion.copy(fore.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(Q2));
+    fore.updateMatrixWorld(true);
+    hand.quaternion.copy(fore.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(h.q));
+    for (const j of this.fingers) {
+      if (j.s !== s) continue;
+      const bend = j.k === 0 ? h.c[2] : j.k === 1 ? h.c[1] : h.c[0];
+      j.b.quaternion.copy(j.q);
+      j.b.rotateZ(bend * j.f);
+    }
+    hand.updateMatrixWorld(true);
+    this.miss[s] = A.setFromMatrixPosition(hand.matrixWorld).distanceTo(h.p);
+  }
+
+  /** Move a hand to a control, work it (`done` runs when the hand is there), and return. The control may be moving. */
+  touch(to: () => Hold, done?: () => void, hold = 0.9) {
+    this.reach?.done?.();
+    this.reach = { side: to().at.x > this.eye.x ? 'R' : 'L', to, t: 0, hold, done };
   }
   speak(secs: number) {
     this.talk = secs;
   }
 
-  update(dt: number, hold: Partial<Record<Side, THREE.Vector3>> = {}) {
+  /** How far each wrist is from where it should be, m: more than a centimetre means the arm is too short. */
+  readonly miss: Record<Side, number> = { L: 0, R: 0 };
+
+  private bow(lean: number, turn: number) {
+    const b = this.bones.Spine;
+    b.quaternion.copy(this.spine.q);
+    b.updateMatrixWorld(true);
+    b.getWorldQuaternion(Q2).premultiply(
+      Q.setFromAxisAngle(A.set(0, 1, 0).cross(this.spine.way), lean).multiply(
+        new THREE.Quaternion().setFromAxisAngle(B.set(0, 1, 0), turn),
+      ),
+    );
+    b.quaternion.copy(b.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(Q2));
+    b.updateMatrixWorld(true);
+  }
+  private twistFor(lean: number, s: Side) {
+    return lean * 0.85 * Math.max(0, -this.spine.way.z) * (s === 'L' ? -1 : 1);
+  }
+  /** Find how far to lean so that the arm reaches a wrist position; gets there in a few frames. */
+  private stretch(s: Side, to: THREE.Vector3) {
+    const at = (n: string) => v3().setFromMatrixPosition(this.bones[`${s}_${n}`].matrixWorld),
+      w = this.spine;
+    // towards the control, but never backwards
+    const from = at('UpperArm');
+    w.way
+      .lerp(
+        v3()
+          .set(to.x - from.x, 0, Math.min(-0.12, to.z - from.z))
+          .normalize(),
+        0.2,
+      )
+      .normalize();
+    this.bow(w.want, this.twistFor(w.want, s));
+    const S = at('UpperArm'),
+      E1 = at('Forearm'),
+      arm = S.distanceTo(E1) + E1.distanceTo(at('Hand')),
+      need = S.distanceTo(to) - arm * 0.97;
+    w.want = THREE.MathUtils.clamp(w.want + need * 1.2, 0, 0.88);
+  }
+
+  update(dt: number, hold: Partial<Record<Side, Hold>> = {}) {
     this.t += dt;
     if (!this.root.parent) return;
     // arms are solved in the cabin's axes: take the cabin's own motion out while doing it
@@ -216,23 +364,56 @@ export class CrewMember {
     this.root.removeFromParent();
     this.root.updateMatrixWorld(true);
     const ease = (k: number) => k * k * (3 - 2 * k),
-      go = 0.75;
-    let busy: Side | null = null;
+      go = 0.75,
+      A1 = { p: v3(), q: new THREE.Quaternion(), c: [0, 0, 0] },
+      B1 = { p: v3(), q: new THREE.Quaternion(), c: [0, 0, 0] };
+    let busy: Side | null = null,
+      side: Side = 'R',
+      lean = 0;
     if (this.reach) {
       const r = this.reach;
       r.t += dt;
-      const k = r.t < go ? ease(r.t / go) : r.t < go + r.hold ? 1 : 1 - ease(Math.min(1, (r.t - go - r.hold) / go));
+      if (r.t >= go && r.done) {
+        r.done();
+        r.done = undefined;
+      }
+      const k = r.t < go ? ease(r.t / go) : r.t < go + r.hold ? 1 : 1 - ease(Math.min(1, (r.t - go - r.hold) / go)),
+        h = this.hands[r.side];
       busy = r.side;
-      P.copy(hold[r.side] ?? A.copy(this.idle[r.side]).add(this.eye));
-      // the wrist stops short of the control, and the path rises a little
-      B.copy(r.to).add(C.set(0, 0.035, 0.075));
-      this.hands[r.side].lerpVectors(P, B, k).y += Math.sin(Math.PI * k) * 0.05;
+      this.goal(r.side, hold[r.side] ?? this.lap(r.side), A1);
+      this.goal(r.side, r.to(), B1);
+      h.p.lerpVectors(A1.p, B1.p, k).y += Math.sin(Math.PI * k) * 0.06;
+      h.q.slerpQuaternions(A1.q, B1.q, k);
+      // the hand opens on the way and closes on the control
+      const open = Math.sin(Math.PI * k) * 0.5;
+      h.c = A1.c.map((c, i) => Math.max(0.05, c + (B1.c[i] - c) * k - open));
+      // lean forward and turn the shoulder in when the arm alone is too short
+      this.stretch(r.side, B1.p);
+      lean = this.spine.want * k;
+      side = r.side;
       if (r.t > 2 * go + r.hold) this.reach = null;
     }
+    if (!busy) {
+      const s = (['L', 'R'] as const).filter((q) => hold[q]).pop();
+      if (s) {
+        this.goal(s, hold[s], A1);
+        this.stretch(s, A1.p);
+        lean = this.spine.want;
+        side = s;
+      }
+    }
+    const soft = 1 - Math.exp(-dt * (busy ? 14 : 4));
+    this.spine.lean += (lean - this.spine.lean) * soft;
+    this.spine.turn += (this.twistFor(lean, side) - this.spine.turn) * soft;
+    this.bow(this.spine.lean, this.spine.turn);
     for (const s of ['L', 'R'] as const) {
       if (s !== busy) {
-        P.copy(hold[s] ?? A.copy(this.idle[s]).add(this.eye));
-        this.hands[s].lerp(P, 1 - Math.exp(-dt * 5));
+        const h = this.hands[s],
+          k = 1 - Math.exp(-dt * (hold[s] ? 14 : 5));
+        this.goal(s, hold[s] ?? this.lap(s), A1);
+        h.p.lerp(A1.p, k);
+        h.q.slerp(A1.q, k);
+        h.c = h.c.map((c, i) => c + (A1.c[i] - c) * k);
       }
       this.arm(s);
     }
@@ -248,7 +429,7 @@ export class CrewMember {
     };
     const g = this.gaze;
     if (this.reach && this.reach.t < go) {
-      P.copy(this.reach.to).sub(this.eye);
+      P.copy(this.reach.to().at).sub(this.eye);
       g.tx = Math.atan2(-P.x, -P.z);
       g.ty = Math.atan2(P.y, Math.hypot(P.x, P.z));
       g.next = this.t + 1.5;
@@ -277,6 +458,8 @@ export class CrewMember {
     cabin.add(this.root);
   }
   dispose() {
+    this.reach?.done?.();
+    this.reach = null;
     this.root.removeFromParent();
   }
 }

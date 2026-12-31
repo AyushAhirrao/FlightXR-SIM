@@ -276,6 +276,7 @@ export interface AirframeParts {
   blur: THREE.Mesh;
   strobes: THREE.Sprite[];
   beacon: THREE.Sprite;
+  navs: THREE.Sprite[];
   landing: THREE.SpotLight;
   landingGlow: THREE.Sprite;
   nose: THREE.Object3D;
@@ -558,6 +559,12 @@ export function buildAirframe(linerMap: THREE.Texture, linerNormal: THREE.Textur
   surf.strobes = [-1, 1].map((s) => {
     const g = glowSprite(0xffffff, 0.7);
     g.position.set(s * 5.55, 0.83, LE + 0.5);
+    ext.add(g);
+    return g;
+  });
+  surf.navs = [-1, 1].map((s) => {
+    const g = glowSprite(s < 0 ? 0xff1a10 : 0x18ff50, 0.34);
+    g.position.set(s * 5.55, 0.83, LE + 0.12);
     ext.add(g);
     return g;
   });

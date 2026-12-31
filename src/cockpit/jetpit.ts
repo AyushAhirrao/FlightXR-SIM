@@ -2,6 +2,7 @@
 // panel, side stick, throttles, landing-gear handle, seat and a collimated head-up display.
 // Shapes and arrangement were checked against public-domain US Air Force photographs of the F-22A and YF-22 cockpits.
 import * as THREE from 'three';
+import { crisp, crispTexture } from './crisp';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Telemetry } from '../sim/flight';
 import { F22, F22_CG } from '../sim/f22';
@@ -322,8 +323,7 @@ export function buildJetpit(M: CabinMaterials) {
     c.height = H;
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.generateMipmaps = false;
-    tex.minFilter = THREE.LinearFilter;
+    crispTexture(tex);
     return { g: c.getContext('2d'), tex };
   };
   const text = (g: Ctx, s: string, x: number, y: number, px: number, col = WHITE, al: CanvasTextAlign = 'left') => {
@@ -350,7 +350,7 @@ export function buildJetpit(M: CabinMaterials) {
     const { g, tex } = canvasTex(px, Math.round((px * h) / size));
     const m = mesh(
       new THREE.PlaneGeometry(size, h),
-      new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false }),
+      crisp(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false }), 'screen'),
       p,
     );
     m.position.set(x, y, 0.0126);
@@ -383,12 +383,24 @@ export function buildJetpit(M: CabinMaterials) {
   const map = display(0, 0.0, 0.203, 512, 4, (g, t, s) => drawMap(g, t, s, 512, 512));
   panel.updateMatrix();
   pit.updateMatrix();
-  targets.push({
-    id: 'range',
-    pos: map.position.clone().applyMatrix4(panel.matrix).add(JET_EYE),
-    r: 0.07,
-    hot: 0,
-  });
+  // the knobs on the upper corners of the map display
+  for (const [id, label, s] of [
+    ['turn:screens', 'SCREEN BRIGHTNESS', -1],
+    ['turn:range', 'MAP RANGE', 1],
+  ] as const)
+    targets.push({
+      id,
+      label,
+      pos: map.position
+        .clone()
+        .add(new THREE.Vector3(s * 0.1113, 0.1113, 0.012))
+        .applyMatrix4(panel.matrix)
+        .add(JET_EYE),
+      n: new THREE.Vector3(0, 0, 1).transformDirection(panel.matrix),
+      r: 0.013,
+      hot: 0,
+      turn: true,
+    });
   // left: engines and fuel
   display(-0.225, 0.012, 0.159, 384, 6, (g, t, s) => {
     clear(g, 384, 384, 'ENGINES');
@@ -573,6 +585,25 @@ export function buildJetpit(M: CabinMaterials) {
     pit.add(icp);
     box(0.17, 0.086, 0.07, 0.005, M.black, 0, 0, -0.035, icp);
     for (let i = 0; i < 9; i++) plain(0.0118, 0.0098, 0.005, key, (i - 4) * 0.0172, 0.0335, 0.002, icp);
+    icp.updateMatrix();
+    (
+      [
+        ['auto', 'AUTOPILOT', 0],
+        ['gear', 'LANDING GEAR', 2],
+        ['lights', 'LANDING LIGHT', 4],
+        ['park', 'PARKING BRAKE', 6],
+        ['start', 'START ENGINES', 8],
+      ] as const
+    ).forEach(([id, label, i]) =>
+      targets.push({
+        id,
+        label,
+        pos: new THREE.Vector3((i - 4) * 0.0172, 0.0335, 0.005).applyMatrix4(icp.matrix).add(JET_EYE),
+        n: new THREE.Vector3(0, 0, 1).transformDirection(icp.matrix),
+        r: 0.013,
+        hot: 0,
+      }),
+    );
     for (let i = 0; i < 12; i++)
       plain(0.0112, 0.0112, 0.005, key, -0.068 + (i % 3) * 0.0145, 0.0125 - Math.floor(i / 3) * 0.0145, 0.002, icp);
     for (let i = 0; i < 5; i++) {
@@ -584,7 +615,7 @@ export function buildJetpit(M: CabinMaterials) {
     const { g, tex } = canvasTex(300, 224);
     const m = mesh(
       new THREE.PlaneGeometry(0.075, 0.056),
-      new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false }),
+      crisp(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false }), 'screen'),
       icp,
     );
     m.position.set(0.0275, -0.0098, 0.0006);

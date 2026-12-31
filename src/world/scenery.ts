@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { airportsIn, frame, fromRunway, type Runway, toRunway } from '../sim/places';
 import { buffer, json, LOW_MEMORY, sceneryDir, texture } from './assets';
+import { sky } from './mood';
 import { heightAt, heightAt as groundAt } from './terrain';
 
 function canvas(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, repeat = true) {
@@ -66,6 +67,22 @@ export async function buildBuildings(
     roughness: 0.9,
     envMapIntensity: 0.5,
   }));
+  // some windows are lit after dark
+  wallMat.onBeforeCompile = (q) => {
+    q.uniforms.uNight = sky.night;
+    q.fragmentShader = q.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `if (uNight > 0.3) {
+          vec2 cell = floor(vMapUv * vec2(2.0, 1.0));
+          float h = fract(sin(dot(cell + floor(vColor.rg * 97.0), vec2(127.1, 311.7))) * 43758.5453);
+          vec2 u = fract(vMapUv) * 256.0; u.x = mod(u.x, 128.0);
+          float pane = step(30.0, u.x) * step(u.x, 98.0) * step(70.0, u.y) * step(u.y, 172.0);
+          totalEmissiveRadiance += pane * step(0.6, h) * mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.88, 0.7), fract(h * 9.0)) * (0.25 + 0.6 * fract(h * 31.0)) * smoothstep(0.3, 1.0, uNight);
+        }`,
+      );
+  };
   const roofMats = aerial.map((map) => new THREE.MeshStandardMaterial({ map, roughness: 0.95, envMapIntensity: 0.5 }));
   if (!main) for (const m of roofMats) m.envMap = env;
   const tones = [0xffffff, 0xf3e6cf, 0xe6d6c0, 0xd9d9d6, 0xf7f0e4, 0xcdb9a4].map((c) => new THREE.Color(c));
@@ -486,6 +503,63 @@ function buildRunway(scene: THREE.Object3D, RWY: Runway, [d, n, r]: THREE.Textur
   }
   for (let k = 1; k <= 7; k++) for (let i = -2; i <= 2; i++) app.push([i * 1.1, H + 61 * k]);
   for (let i = -6; i <= 6; i++) if (Math.abs(i) > 2) app.push([i * 2.6, H + 305]);
+  // the light itself: a point that stays visible from miles away, as real runway lights do
+  const spots: number[] = [];
+  const shine = (list: [number, number][], c: number, size: number, flash?: (i: number) => number) => {
+    const k = new THREE.Color(c);
+    list.forEach(([x, z], i) => spots.push(x, heightAt(x, z) + 0.45, z, k.r, k.g, k.b, size, flash ? flash(i) : 0));
+  };
+  const last = (z: number) => z < -H + 600 || (RWY.len < 1500 && z < -H + 300),
+    precise = RWY.len > 1500,
+    centre: [number, number][] = [],
+    zone: [number, number][] = [],
+    rabbit: [number, number][] = [],
+    far: [number, number][] = [],
+    taxi: [number, number][] = [];
+  shine(
+    edge.filter(([, z]) => !last(z)),
+    0xffe9c8,
+    1,
+  );
+  shine(
+    edge.filter(([, z]) => last(z)),
+    0xffb838,
+    1,
+  );
+  shine(thr, 0x28ff60, 1.2);
+  shine(end, 0xff2414, 1.1);
+  if (precise) {
+    for (let z = -H + 15; z < H - RWY.displaced; z += 30) centre.push([0.6, z]);
+    for (let z = 30; z < 900; z += 30)
+      for (const s of [-1, 1]) for (const o of [9.5, 11, 12.5]) zone.push([s * o, H - RWY.displaced - z]);
+    for (let k = 8; k <= 14; k++) for (let i = -2; i <= 2; i++) far.push([i * 1.1, H + 61 * k]);
+    for (let k = 14; k >= 5; k--) rabbit.push([0, H + 61 * k]);
+    shine(centre, 0xfff2e0, 0.5);
+    shine(zone, 0xfff2e0, 0.55);
+    shine(app, 0xfff0d8, 1.3);
+    shine(far, 0xfff0d8, 1.3);
+    shine(rabbit, 0xffffff, 3, (i) => 0.02 + i * 0.033);
+  }
+  if (RWY.airport === 'ksba') for (let z = -H; z < H; z += 45) for (const x of [99, 136]) taxi.push([x, z]);
+  shine(taxi, 0x2848ff, 0.8);
+  {
+    const n = spots.length / 8,
+      P = new Float32Array(n * 3),
+      C = new Float32Array(n * 3),
+      S = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      P.set(spots.slice(i * 8, i * 8 + 3), i * 3);
+      C.set(spots.slice(i * 8 + 3, i * 8 + 6), i * 3);
+      S.set(spots.slice(i * 8 + 6, i * 8 + 8), i * 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    g.setAttribute('tint', new THREE.BufferAttribute(C, 3));
+    g.setAttribute('how', new THREE.BufferAttribute(S, 2));
+    const p = new THREE.Points(g, lightMaterial());
+    p.renderOrder = -6;
+    scene.add(p);
+  }
   lamps(edge, 0xfff0d0, 1.6);
   lamps(thr, 0x30ff70, 1.4);
   lamps(end, 0xff3020, 1.4);
@@ -514,6 +588,7 @@ function buildRunway(scene: THREE.Object3D, RWY: Runway, [d, n, r]: THREE.Textur
       }),
     );
     glow.scale.setScalar(0.009);
+    glow.renderOrder = -6;
     glow.position.copy(lm.position).z += 0.3;
     glow.material.color = mat.color;
     scene.add(box, lm, glow);
@@ -525,6 +600,33 @@ function buildRunway(scene: THREE.Object3D, RWY: Runway, [d, n, r]: THREE.Textur
       for (const l of papi) l.m.color.setHex(ang > l.a ? 0xffffff : 0xff1a08);
     },
   };
+}
+
+let _lights: THREE.ShaderMaterial;
+/** Airfield lights: a hot core with a soft halo, never smaller than a couple of pixels, dimmer with distance and haze. */
+function lightMaterial() {
+  return (_lights ??= new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { night: sky.night, time: sky.time, inside: sky.inside },
+    vertexShader: /* glsl */ `
+      attribute vec3 tint; attribute vec2 how; uniform float night, time, inside; varying vec3 c;
+      void main() {
+        vec4 v = modelViewMatrix * vec4(position, 1.0); float d = -v.z;
+        float px = 1500.0 * projectionMatrix[1][1] * 0.5 * (0.3 + 1.1 * night) * how.x / max(d, 1.0);
+        gl_PointSize = clamp(px, 1.5 + 2.6 * night * sqrt(how.x), 34.0);
+        float k = how.y > 0.0 ? step(fract(time * 2.0 - how.y), 0.07) * 2.0 : 1.0;
+        c = tint * k * mix(0.22 * exp(-d / 2500.0), 1.25 * exp(-d / 14000.0) + 0.12, smoothstep(0.0, 1.0, night)) * smoothstep(28000.0, 20000.0, d) * (1.0 - inside * 0.85);
+        gl_Position = projectionMatrix * v;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec3 c;
+      void main() { float r = length(gl_PointCoord - 0.5) * 2.0; float a = max(0.0, 1.0 - r);
+        gl_FragColor = vec4(c * (a * a * 0.8 + smoothstep(0.45, 0.1, r)), 1.0);
+        #include <colorspace_fragment>
+      }`,
+  }));
 }
 
 let _glow: THREE.Texture;
