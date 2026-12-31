@@ -51,9 +51,8 @@ turn pages by hand; AUTO follows the flight again.
 
 ## Airports
 
-Choose Santa Barbara, Mumbai, Juhu or Navi Mumbai on the start card. In flight, NEXT AIRPORT on the panel points the ILS
-and the map at the next airport of the region so you can fly there; on the ground it moves you to it. Juhu's runway is
-1,130 m long: fine for the Cessna, too short for the A320.
+Choose Santa Barbara or Mumbai on the start card, or GO TO MUMBAI / GO TO SANTA BARBARA on the panel. Changing airport
+loads its scenery and starts you on the runway.
 
 ## Swap sides
 

@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.10.1]
+### Removed
+- Juhu and Navi Mumbai airports. Santa Barbara and Mumbai (VABB) remain; Mumbai loads 1.5 MB less.
+
 ## [0.10.0]
 ### Added
 - Windscreens and canopies look like glass in all three aircraft: a faint reflection of the cockpit, sky and sun glints,

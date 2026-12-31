@@ -277,8 +277,9 @@ describe('A320 autopilot', () => {
     expect(RWY.thrZ - f.pos.z).toBeLessThan(RWY.len);
     expect(f.tel.gs).toBeLessThan(25);
   });
-  it('lands itself at Navi Mumbai, a runway pointing another way', () => {
-    useAirport('vanm');
+  it('lands itself on a runway that is not lined up with the map', () => {
+    useAirport('vabb');
+    Object.assign(RWY, { x: -11800, z: 21000, rot: 3.023109, hdgMag: 82 });
     try {
       const f = make();
       f.reset('final');
