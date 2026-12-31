@@ -26,8 +26,9 @@ import { type AirportId, AIRPORTS, frame, RWY, useAirport } from './sim/places';
 import { makePlan, PERF } from './sim/route';
 import type { SwitchId } from './sim/systems';
 import { Home, type Setup, type Weather } from './ui/home';
-import { onProgress } from './world/assets';
+import { onProgress, restartProgress } from './world/assets';
 import { CAST_CABIN, CAST_GROUND } from './world/shadows';
+import { LEAN, surface } from './world/lean';
 import { mood } from './world/mood';
 import { buildWorld, heightAt, isPaved } from './world/world';
 import { Panes } from './xr/panes';
@@ -96,6 +97,7 @@ const headMsg = headText(0.88, 0.132, -0.02),
   headDbg = headText(0.7, 0.06, -0.3);
 let msgT = 0;
 function banner(text: string, color = '#fff', secs = 4) {
+  if (!ui.hidden) stage.textContent = text;
   msgEl.textContent = text;
   msgEl.style.color = color;
   msgEl.style.opacity = '1';
@@ -158,7 +160,7 @@ const setup: Setup = (() => {
 })();
 const keep = () => store('setup', JSON.stringify(setup));
 useAirport(setup.from);
-/** Another region needs its scenery loaded, so it reloads the page. */
+/** Before the first scenery is there, choosing another region simply starts the page again. */
 function elsewhere() {
   keep();
   const u = new URL(location.href);
@@ -168,13 +170,16 @@ function elsewhere() {
 
 // the start page works while the scenery is still loading
 let prepare = () => {};
+let relocate: ((to: AirportId) => Promise<boolean>) | null = null;
 const home = new Home({
   setup,
   changed: (k) => {
     keep();
     if (k === 'from' && AIRPORTS[setup.from].region !== frame.region) {
       setup.to = setup.from;
-      return elsewhere();
+      keep();
+      if (!relocate) return elsewhere();
+      return void relocate(setup.from);
     }
     prepare();
   },
@@ -218,7 +223,15 @@ async function boot() {
   jet.cabin.root.traverse(useCabinLight);
   liner.cabin.root.traverse(useCabinLight);
   useCabinLight(liner.parts.liner);
-  const parked = frame.region === 'ksba' ? parkAircraft(ac.ext) : [];
+  const parked = parkAircraft(ac.ext);
+  // the landing lamps do not reach the cockpit, and on a headset the fine plastic grain would only be noise
+  for (const o of [ac.cabin.root, ac.parts.liner, jet.cabin.root, liner.cabin.root, liner.parts.liner, efb.root])
+    o.traverse((c) => {
+      const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      if (!m?.isMeshStandardMaterial) return;
+      if (LEAN && m.normalMap === ac.materials.grain) m.normalMap = null;
+      if (!m.defines || !('LEAN_CABIN' in m.defines)) surface(m, 'cabin');
+    });
   mergeStatic(ac.ext);
   mergeStatic(ac.cabin.root);
   mergeStatic(jet.ext);
@@ -313,7 +326,15 @@ async function boot() {
     ranges: [10, 20, 40],
     shade: [DECK.clone().add(new THREE.Vector3(0, -0.1, -0.2)), 21, new THREE.Vector3(0, 0.5, 0.5), 1.55],
   };
-  for (const p of Object.values(planes)) p.flight.turbulence = 1;
+  for (const p of Object.values(planes)) {
+    p.flight.turbulence = 1;
+    // aircraft waiting in the hangar need no positions
+    const { root } = p.model,
+      all = root.updateMatrixWorld;
+    root.updateMatrixWorld = (force) => {
+      if (root.visible) all.call(root, force);
+    };
+  }
   let ticks = 0,
     plane = planes.c172,
     flight = plane.flight;
@@ -333,6 +354,8 @@ async function boot() {
     pitch: -0.12,
     frozen: false,
     rate: 1,
+    /** frames for which lamps are kept in the picture, so that their shaders are ready before the start */
+    warm: 0,
     flying: false,
     /** cockpit light and display brightness, set with knobs */
     flood: 1,
@@ -371,6 +394,7 @@ async function boot() {
       if (plane.liner) (flight as Airliner).turnKnob(k as 'spd', by);
     },
     onAction: (id) => {
+      if (covered) return; // nothing to work on while the scenery is being exchanged
       const now = performance.now();
       if (now - (last[id] ?? -1e9) < 350) return;
       last[id] = now;
@@ -475,9 +499,22 @@ async function boot() {
         ui.hidden = false;
         home.tab('fly');
       } else if (id === 'airport') {
-        setup.from = setup.to = frame.region === 'ksba' ? 'vabb' : 'ksba';
-        banner(`Loading ${AIRPORTS[setup.from].name}…`, '#cfe3ff', 9);
-        elsewhere();
+        const to = frame.region === 'ksba' ? 'vabb' : 'ksba';
+        void (async () => {
+          if (await move(to)) {
+            setup.from = setup.to = to;
+            setup.cruise = PERF[setup.kind].cruiseFt[0];
+            keep();
+          }
+          home.sync();
+          // taken off the headset in the meantime: wait on the start page
+          if (ui.hidden) await begin();
+          else {
+            fly(setup.kind);
+            uncover();
+          }
+          if (!ui.hidden) prepare();
+        })();
       } else if (id === 'start') flight.start();
       else if (id === 'park') {
         if (plane.liner) (flight as Airliner).sys.press('park', flight.onGround);
@@ -748,17 +785,92 @@ async function boot() {
     });
   }
 
+  // ---------- loading while the headset stays on ----------
+  const lamps: Record<Kind, THREE.SpotLight[]> = {
+    c172: [ac.parts.landing],
+    f22: [jet.parts.landing],
+    a320: liner.parts.landing,
+  };
+  let calm = 0,
+    covered = '',
+    moving = false;
+  /** Dark with a line of text: the flight waits, the head stays free to move. */
+  function cover(text: string) {
+    if (!covered) {
+      input.letGo();
+      efb.show(undefined, false);
+    }
+    covered = text;
+    S.flying = false;
+    S.rate = 1;
+    dark = 1;
+    banner(text, '#cfe3ff', 600);
+  }
+  function uncover() {
+    if (!covered) return;
+    covered = '';
+    dark = 0;
+    banner('', '#fff', 0);
+  }
+  /** Exchange the scenery for another region's. If that fails, the old one is fetched again. False if we stayed. */
+  async function move(to: AirportId): Promise<boolean> {
+    if (moving) return false;
+    moving = true;
+    const back = RWY.airport,
+      show = (id: AirportId, lead: string) => {
+        let last = -1;
+        const say = (part: number) => {
+          const p = Math.min(99, Math.floor(part * 100));
+          if (p === last) return;
+          last = p;
+          cover(`${lead} ${AIRPORTS[id].name}  ·  ${p}%`);
+        };
+        say(0);
+        restartProgress((n, total) => say(n / total));
+        // give the dark screen time to appear before the heavy work starts
+        return new Promise((r) => setTimeout(r, 350));
+      };
+    let ok = true;
+    try {
+      await show(to, 'Loading');
+      await world.travel(to);
+    } catch (e) {
+      console.warn('region', to, e);
+      ok = false;
+      for (;;) {
+        try {
+          await show(back, `Could not load ${AIRPORTS[to].name}. Back to`);
+          await world.travel(back);
+          break;
+        } catch (e2) {
+          console.warn('region', back, e2);
+          cover('No connection. Trying again…');
+          await new Promise((r) => setTimeout(r, 4000));
+        }
+      }
+    }
+    restartProgress(() => {});
+    await home.region();
+    moving = false;
+    return ok;
+  }
+
   /** Plan the chosen flight and put the aircraft on the runway. */
   async function begin() {
+    // all loading happens now, behind a dark screen, so the first minutes in the air are smooth
     const far = setup.from !== 'ksba' || setup.to !== 'ksba',
-      now = setup.from !== 'ksba' && setup.from !== 'vabb';
-    if (far && !world.extended) {
-      const p = world.extend(now);
-      if (now) {
-        banner(`Loading ${AIRPORTS[setup.from].name}…`, '#cfe3ff', 60);
-        await p;
-        banner('', '#fff', 0);
-        if (!world.extended) return banner(`Could not load ${AIRPORTS[setup.from].name}`, '#f88', 5);
+      name = () => AIRPORTS[setup.from].name;
+    cover(`Preparing ${name()}…`);
+    await wait(260);
+    if (frame.region === 'ksba' && far && !world.extended) {
+      await world.extend(true);
+      if (!world.extended) {
+        // stay where the ground is
+        setup.from = setup.to = 'ksba';
+        keep();
+        home.sync();
+        cover('Could not load the other airports  ·  check your connection');
+        await wait(3500);
       }
     }
     Object.assign(draft, { from: setup.from, to: setup.to, kind: setup.kind, cruise: setup.cruise });
@@ -767,11 +879,23 @@ async function boot() {
     daylight();
     world.setClouds(setup.clouds);
     crew.reset();
-    S.rate = 1;
-    S.flying = true;
     efb.page = 'flight';
-    // real ground heights replace the coarse ones once they are there
-    void world.extend().then(() => nav.plan && (nav.plan.ground = Math.max(nav.plan.ground, 0)));
+    await Promise.race([world.settle(flight.pos.x, flight.pos.z), wait(20000)]);
+    S.warm = 5;
+    // a few pictures behind the dark screen: shaders and textures reach the graphics chip now
+    await steady();
+    if (!renderer.xr.isPresenting && !ui.hidden) return uncover();
+    S.rate = 1;
+    uncover();
+    S.flying = true;
+    banner(plane.name, '#cfe3ff', 2.5);
+  }
+  const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+  /** Until pictures come evenly, 4 seconds at most. */
+  async function steady() {
+    const end = performance.now() + 4000;
+    calm = 0;
+    while (calm < 24 && performance.now() < end) await wait(50);
   }
   /** Buttons of the "New flight" page on the tablet. */
   function plannerAct(id: string) {
@@ -922,6 +1046,23 @@ async function boot() {
     fetchBank().catch(() => {}); // start() reports a failure
   };
 
+  // choosing Mumbai or California on the start page
+  relocate = async (to) => {
+    if (moving) return false;
+    enable(false);
+    load.hidden = false;
+    const ok = await move(to);
+    if (!ok) setup.from = setup.to = RWY.airport;
+    keep();
+    // what was chosen in the meantime counts
+    if (AIRPORTS[setup.from].region !== frame.region) return relocate(setup.from);
+    uncover();
+    fly(setup.kind);
+    home.sync();
+    load.hidden = true;
+    prepare();
+    return ok;
+  };
   const governor = new Governor();
   const clock = new THREE.Timer(),
     hud = $('hud');
@@ -964,6 +1105,7 @@ async function boot() {
       t = flight.tel,
       xr = renderer.xr.isPresenting;
     S.time += dt;
+    calm = clock.getDelta() < 0.03 ? calm + 1 : 0;
     if (dark > 0 || after) {
       veil.visible = true;
       const m = veil.material as THREE.MeshBasicMaterial;
@@ -980,7 +1122,7 @@ async function boot() {
     }
     const auto = plane.liner && (flight as Airliner).ap.athr;
     // on the start page the aircraft waits on the runway
-    const live = !S.frozen && (S.flying || ticks < 9);
+    const live = !S.frozen && (S.flying || ticks < 8);
     if (S.rate > 1 && (!engaged() || flight.onGround || nav.stage === 'approach' || nav.stage === 'landing')) {
       S.rate = 1;
       banner('NORMAL TIME', '#cfe3ff', 1.5);
@@ -1014,8 +1156,11 @@ async function boot() {
     input.mateFlies = crew.mode === 'fly' && plane.liner && engaged();
     input.show(dt, engaged() || crew.mode === 'fly');
     plane.model.animate(flight, input, S.time, dt);
+    // a lamp that is off still costs time in every pixel, unless it is not there at all
+    if (S.warm > 0) S.warm--;
+    for (const l of lamps[kindNow()]) l.visible = l.intensity > 0 || S.warm > 0;
     world.update(flight, S.time);
-    for (const p of parked) p.visible = p.position.distanceToSquared(flight.pos) < 1.4e6;
+    for (const p of parked) p.visible = frame.region === 'ksba' && p.position.distanceToSquared(flight.pos) < 1.4e6;
     // clouds are bumpy inside
     if (live) flight.turbulence = S.rough + world.inCloud * 1.3;
     labels.update(
@@ -1190,6 +1335,7 @@ async function boot() {
       return flight;
     },
     panes,
+    move,
     get mate() {
       return mate;
     },

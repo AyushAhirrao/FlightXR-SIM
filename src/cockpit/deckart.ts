@@ -9,6 +9,8 @@ const INK = '#e9eef0';
 /** Canvas texture of w x h millimetres. */
 export function art(w: number, h: number, px: number, draw: (g: Mm) => void) {
   const c = document.createElement('canvas');
+  // finer than the headset shows, up to a size every graphics chip takes easily
+  px = Math.min(px * 1.3, 2600 / Math.max(w, h));
   c.width = Math.round(w * px);
   c.height = Math.round(h * px);
   const g = c.getContext('2d');
@@ -109,9 +111,17 @@ export function plate(g: Mm, x: number, y: number, w: number, h: number, screws 
       screw(g, x + a, y + b, Math.min(2.6, h / 12));
 }
 export function word(g: Mm, s: string, x: number, y: number, mm = 4.4, col = INK, w = 600) {
-  g.font = `${w} ${mm}px "Helvetica Neue", Arial, sans-serif`;
   g.fillStyle = col;
-  s.split('\n').forEach((l, i) => g.fillText(l, x, y + i * mm * 1.15));
+  // real legends are too small for a headset: a quarter taller and bolder, but hardly wider, so nothing collides
+  const small = mm < 7,
+    size = small ? mm * 1.26 : mm,
+    font = (weight: number, px: number) => `${weight} ${px}px "Helvetica Neue", Arial, sans-serif`;
+  s.split('\n').forEach((l, i, all) => {
+    g.font = font(w, mm);
+    const wide = g.measureText(l).width * (small ? 1.1 : 1);
+    g.font = font(small ? 700 : w, size);
+    g.fillText(l, x, y + (i - (small ? (all.length - 1) * 0.04 : 0)) * mm * (small ? 1.24 : 1.15), wide + 0.01);
+  });
 }
 /** Square push button with a dark face and optional lit text. */
 export function button(g: Mm, x: number, y: number, w = 13, h = 11, t = '', col = '#cfd6da') {

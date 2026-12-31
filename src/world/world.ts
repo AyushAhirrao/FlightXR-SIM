@@ -2,15 +2,16 @@
 import * as THREE from 'three';
 import type { Flight } from '../sim/flight';
 import { WIND } from '../sim/flight';
-import { airportsIn, APRONS, frame, toRunway } from '../sim/places';
-import { compressed, initTextures, json, sceneryDir, texture } from './assets';
+import { type AirportId, airportsIn, APRONS, frame, toRunway, useAirport } from '../sim/places';
+import { compressed, initTextures, json, made, sceneryDir, texture } from './assets';
 import { buildClouds } from './clouds';
+import { leanLighting, surface } from './lean';
 import { type Cover, hour, mood, setMood, sky, SUN_DIR, type TimeOfDay } from './mood';
 import { buildBuildings, buildRunways, buildTrees, buildWindsock } from './scenery';
 import type { OuterTerrain } from './outer';
 import { buildSun } from './shadows';
 import { buildSky } from './sky';
-import { buildTerrain, heightAt, loadExtension, origin, patchMesh } from './terrain';
+import { buildTerrain, clearTerrain, heightAt, loadExtension, origin, patchMesh } from './terrain';
 
 export { heightAt, origin };
 
@@ -36,12 +37,16 @@ export interface World {
   clouds: ReturnType<typeof buildClouds>;
   /** environment map for everything inside the cabin */
   cabinEnv: THREE.Texture;
-  outer: OuterTerrain;
+  readonly outer: OuterTerrain | undefined;
   fitShadows(cabin: THREE.Vector3, size: number, centre: THREE.Vector3, half?: number): void;
   update(f: Flight, t: number): void;
   /** Load the country beyond the first 82 km square. `quick` when a loading screen is up. Resolves at once if done. */
   extend(quick?: boolean): Promise<void>;
   readonly extended: boolean;
+  /** Load and build what can be seen from a place. */
+  settle(x: number, z: number): Promise<void>;
+  /** Exchange the region for the one of this airport. Rejects if it cannot be loaded; nothing is left then. */
+  travel(to: AirportId): Promise<void>;
 }
 interface OtherAirport {
   id: string;
@@ -50,67 +55,176 @@ interface OtherAirport {
   patches: number[][];
 }
 
+/**
+ * Land does not move: its thousand positions are worked out again only when the whole scene is shifted or something is
+ * added, not in every picture.
+ */
+function freeze(g: THREE.Group) {
+  const all = g.updateMatrixWorld;
+  let known = 0,
+    x = NaN,
+    z = NaN;
+  // `force` says nothing here: the scene above sets it in every picture
+  g.updateMatrixWorld = () => {
+    const at = g.parent ? g.parent.matrixWorld.elements : g.matrixWorld.elements;
+    if (known === g.children.length && at[12] === x && at[14] === z) {
+      for (const c of g.children) if (c.userData.moves) c.updateMatrixWorld(true);
+      return;
+    }
+    known = g.children.length;
+    x = at[12];
+    z = at[14];
+    all.call(g, true);
+  };
+}
+
+/** Runways, walls, trees: matt, and lit by the open sky. */
+function dress(o: THREE.Object3D, env: THREE.Texture | null) {
+  o.traverse((c) => {
+    const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    if (!m?.isMeshStandardMaterial) return;
+    if (env) m.envMap = env;
+    if (!Object.keys(m.defines ?? {}).some((k) => k.startsWith('LEAN_'))) surface(m, 'matt');
+  });
+}
+
+/** Everything that belongs to one region and goes when the aircraft moves to another one. */
+async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?: () => Promise<void>) {
+  const group = new THREE.Group(),
+    bag = (made.bag = new Set<THREE.Texture>());
+  let dead = false;
+  const alive = () => !dead;
+  /** Free the graphics memory: a headset has no room for two regions. */
+  const drop = () => {
+    dead = true;
+    for (const t of [terrain, ext]) if (t) t.outer.dead = true;
+    group.removeFromParent();
+    group.traverse((o) => {
+      const m = o as THREE.InstancedMesh;
+      m.geometry?.dispose();
+      if (m.isInstancedMesh) m.dispose();
+      for (const q of m.material ? [m.material].flat() : []) {
+        for (const v of Object.values(q))
+          if ((v as { isCanvasTexture?: boolean })?.isCanvasTexture) (v as THREE.Texture).dispose();
+        q.dispose();
+      }
+    });
+    for (const t of bag) t.dispose();
+    bag.clear();
+    if (made.bag === bag) made.bag = null;
+  };
+  let terrain: Awaited<ReturnType<typeof buildTerrain>> = null,
+    ext: Awaited<ReturnType<typeof loadExtension>> | null = null,
+    loading: Promise<void> | null = null,
+    rush = false;
+  const pause = () => new Promise<void>((r) => (rush ? r() : setTimeout(r, 30))),
+    breathe = rest ?? (async () => {});
+
+  try {
+    const [t, city] = await Promise.all([
+      buildTerrain(group, renderer, rest),
+      texture(`${sceneryDir()}lights.png`, { srgb: false, aniso: 2 }),
+    ]);
+    terrain = t;
+    sky.city.value = city;
+    if (frame.region === 'ksba') sky.cityRect.value.set(-40960, -163840, 122880, 204800);
+    else sky.cityRect.value.set(-40960, -40960, 81920, 81920);
+    await breathe();
+    const runway = await buildRunways(group, airportsIn(frame.region).slice(0, 1));
+    await breathe();
+    await buildBuildings(group, terrain.nearMaps);
+    await breathe();
+    const trees = await buildTrees(group),
+      sock = buildWindsock(group, WIND);
+    // reflections of the sky, for everything that has none of its own
+    dress(group, scene.environment);
+    scene.add(group);
+    freeze(group);
+    const fields: { a: OtherAirport; done: Promise<void> | null }[] = [],
+      lights = [runway];
+
+    /** Sharp ground and buildings of an airport, fetched once it comes into view. */
+    const field = async (a: OtherAirport) => {
+      const inside = a.z > -40960,
+        water = inside ? terrain.water : ext.water;
+      const photos: THREE.Texture[] = [];
+      for (let k = 0; k < a.patches.length; k++) {
+        const map = await compressed(`scenery/ksba/ext/${a.id}_${k}.ktx2`, { aniso: 16, count: false });
+        if (dead) return map.dispose();
+        const m = patchMesh(a.patches[k], map, water);
+        photos.push(map);
+        (m.material as THREE.MeshStandardMaterial).envMap = scene.environment;
+        group.add(m);
+        await pause();
+      }
+      const town = new THREE.Group();
+      town.position.set(a.x, 0, a.z);
+      if (dead) return;
+      await buildBuildings(town, photos, `ext/b_${a.id}.json`, a, scene.environment, a.patches);
+      dress(town, scene.environment);
+      if (!dead) group.add(town);
+    };
+    const fetchField = (a: OtherAirport) => field(a).catch((e) => console.warn('airport scenery', a.id, e));
+    const extend = async () => {
+      const e = await loadExtension(group, renderer, scene.environment, pause, alive);
+      if (dead) return;
+      ext = e;
+      lights.push(await buildRunways(group, airportsIn('ksba').slice(1), scene.environment));
+      dress(group, scene.environment);
+      for (const a of await json<OtherAirport[]>('scenery/ksba/ext/airports.json')) fields.push({ a, done: null });
+    };
+    return {
+      drop,
+      get terrain() {
+        return terrain;
+      },
+      get extended() {
+        return !!ext;
+      },
+      extend(quick: boolean) {
+        if (frame.region !== 'ksba') return Promise.resolve();
+        rush ||= quick;
+        return (loading ??= extend().catch((e) => {
+          loading = null;
+          if (alive()) console.warn('scenery beyond the first map', e);
+        }));
+      },
+      /** Everything seen from here, before a flight starts: nothing is left to build in the first seconds. */
+      async settle(x: number, z: number) {
+        await Promise.all(
+          fields.filter((q) => Math.hypot(q.a.x - x, q.a.z - z) < 32000).map((q) => (q.done ??= fetchField(q.a))),
+        );
+      },
+      update(f: Flight, t: number) {
+        terrain.update(t, f.pos, f.vel);
+        ext?.outer.update(f.pos, f.vel);
+        for (const q of fields)
+          if (!q.done && Math.hypot(q.a.x - f.pos.x, q.a.z - f.pos.z) < 32000) q.done = fetchField(q.a);
+        // the country towards Los Angeles, before it comes into view
+        if (!ext && !loading && frame.region === 'ksba' && f.pos.z < -6000) void this.extend(false);
+        trees(f.pos);
+        for (const l of lights) l.update(f.pos);
+        sock(t);
+      },
+    };
+  } catch (e) {
+    drop();
+    throw e;
+  }
+}
+
 export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Promise<World> {
   initTextures(renderer);
   const fog = (scene.fog = new THREE.FogExp2(0, mood.haze));
   fog.color.copy(sky.horizon.value);
   const sun = buildSun(scene, SUN_DIR);
-
-  const [terrain, light, city] = await Promise.all([
-      buildTerrain(scene, renderer),
-      buildSky(scene, renderer),
-      texture(`${sceneryDir()}lights.png`, { srgb: false, aniso: 2 }),
-    ]),
+  leanLighting();
+  const [first, light] = await Promise.all([loadLand(scene, renderer), buildSky(scene, renderer)]),
     { cabinEnv } = light;
-  sky.city.value = city;
-  if (frame.region === 'ksba') sky.cityRect.value.set(-40960, -163840, 122880, 204800);
-  else sky.cityRect.value.set(-40960, -40960, 81920, 81920);
+  let land: typeof first | null = first;
   const clouds = buildClouds(scene),
     white = new THREE.Color();
   let deep = 0;
-  const [runway, , trees] = await Promise.all([
-    buildRunways(scene, airportsIn(frame.region).slice(0, 1)),
-    buildBuildings(scene, terrain.nearMaps),
-    buildTrees(scene),
-  ]);
-  const sock = buildWindsock(scene, WIND);
-  const fields: { a: OtherAirport; asked: boolean }[] = [],
-    lights = [runway];
-  let ext: Awaited<ReturnType<typeof loadExtension>> | null = null,
-    loading: Promise<void> | null = null,
-    rush = false;
-  const pause = () => new Promise<void>((r) => (rush ? r() : setTimeout(r, 30)));
-
-  /** Sharp ground and buildings of an airport, fetched once it comes into view. */
-  async function field(a: OtherAirport) {
-    const inside = a.z > -40960,
-      water = inside ? terrain.water : ext.water;
-    const photos: THREE.Texture[] = [];
-    for (let k = 0; k < a.patches.length; k++) {
-      const map = await compressed(`${sceneryDir()}ext/${a.id}_${k}.ktx2`, { aniso: 16, count: false }),
-        m = patchMesh(a.patches[k], map, water);
-      photos.push(map);
-      (m.material as THREE.MeshStandardMaterial).envMap = scene.environment;
-      scene.add(m);
-      await pause();
-    }
-    const town = new THREE.Group();
-    town.position.set(a.x, 0, a.z);
-    scene.add(town);
-    await buildBuildings(town, photos, `ext/b_${a.id}.json`, a, scene.environment, a.patches);
-  }
-  const extend = async () => {
-    ext = await loadExtension(scene, renderer, scene.environment, pause);
-    lights.push(await buildRunways(scene, airportsIn(frame.region).slice(1), scene.environment));
-    for (const a of await json<OtherAirport[]>(`${sceneryDir()}ext/airports.json`)) fields.push({ a, asked: false });
-  };
-  const nearFields = (x: number, z: number, r: number) =>
-    fields
-      .filter((q) => !q.asked && Math.hypot(q.a.x - x, q.a.z - z) < r)
-      .map((q) => {
-        q.asked = true;
-        return field(q.a).catch((e) => console.warn('airport scenery', q.a.id, e));
-      });
   return {
     cabinEnv,
     clouds,
@@ -123,18 +237,24 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       sun.light(mood.light, mood.power);
     },
     setClouds: (c) => clouds.set(c),
-    outer: terrain.outer,
+    get outer() {
+      return land?.terrain.outer;
+    },
     fitShadows: sun.fit,
     get extended() {
-      return !!ext;
+      return !!land?.extended;
     },
-    extend(quick = false) {
-      if (frame.region !== 'ksba') return Promise.resolve();
-      rush ||= quick;
-      return (loading ??= extend().catch((e) => {
-        loading = null;
-        console.warn('scenery beyond the first map', e);
-      }));
+    extend: (quick = false) => land?.extend(quick) ?? Promise.resolve(),
+    settle: (x, z) => land?.settle(x, z) ?? Promise.resolve(),
+    async travel(to) {
+      land?.drop();
+      land = null;
+      clearTerrain();
+      useAirport(to);
+      setMood(hour); // the sun's direction depends on the region
+      origin.set(0, 0, 0);
+      // a short break between the heavy steps keeps the picture alive
+      land = await loadLand(scene, renderer, () => new Promise((r) => setTimeout(r, 12)));
     },
     update(f, t) {
       sky.time.value = t % 1000;
@@ -150,12 +270,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
         origin.set(Math.round(f.pos.x / cell) * cell, 0, Math.round(f.pos.z / cell) * cell);
       scene.position.set(-origin.x, 0, -origin.z);
       sun.update(f.pos, f.q, f.tel.agl > 260, origin);
-      terrain.update(t, f.pos, f.vel);
-      ext?.outer.update(f.pos, f.vel);
-      nearFields(f.pos.x, f.pos.z, 32000);
-      trees(f.pos);
-      for (const l of lights) l.update(f.pos);
-      sock(t);
+      land?.update(f, t);
     },
   };
 }

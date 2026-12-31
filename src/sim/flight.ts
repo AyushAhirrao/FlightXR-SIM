@@ -281,7 +281,9 @@ export class Flight {
     [this.pos.x, this.pos.z] = fromRunway(RWY, this.pos.x, this.pos.z);
     this.vel.sub(this.wind).applyQuaternion(turn);
     this.wind.copy(WIND).applyQuaternion(turn); // always a light headwind
-    if (this.vel.lengthSq() > 1) this.vel.add(this.wind);
+    // parked is parked: the wind that blew before must not turn into speed over the ground
+    if (this.onGround) this.vel.set(0, 0, 0);
+    else this.vel.add(this.wind);
     this.q.premultiply(turn);
   }
 

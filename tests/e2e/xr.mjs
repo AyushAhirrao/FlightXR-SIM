@@ -779,6 +779,18 @@ try {
   });
   for (const [k, v] of Object.entries(am)) assert.ok(v > 0.02, `A320 ${k} moves the wrong way (${v})`);
   console.log('ok A320 control surfaces');
+  // another region: the headset stays on, the flight starts again there
+  for (const to of ['vabb', 'ksba']) {
+    await page.evaluate(() => {
+      window.__sim.S.flying = true;
+      window.__sim.input.act('airport');
+    });
+    await wait(700);
+    await page.waitForFunction((to) => window.__sim.S.flying && window.__sim.setup.from === to, to, { timeout: 60000 });
+    const r = await page.evaluate(() => [window.__sim.renderer.xr.isPresenting, window.__sim.flight.crashed]);
+    assert.deepEqual(r, [true, false], `in ${to}, still in the headset`);
+  }
+  console.log('ok changing region without leaving the headset');
   assert.deepEqual(errors, []);
   console.log('XR interaction test passed');
 } catch (e) {

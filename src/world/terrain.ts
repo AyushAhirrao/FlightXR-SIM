@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { frame } from '../sim/places';
 import { buffer, compressed, json, sceneryDir, texture } from './assets';
+import { LEAN, surface } from './lean';
 import { sky } from './mood';
 import { decodeHeights, OuterTerrain, type TileIndex } from './outer';
 
@@ -274,7 +275,7 @@ export function terrainMaterial(
       ${
         detail
           ? `// breaking up the photo: a small random offset hides its square pixels, then multi-scale noise adds grain
-      vec4 nA = texture2D(uNoise, vW.xz / 46.0), nB = texture2D(uNoise, vW.zx / 171.0 + 0.3);
+      vec4 nA = texture2D(uNoise, vW.xz / 46.0), nB = ${LEAN ? 'vec4(0.5)' : 'texture2D(uNoise, vW.zx / 171.0 + 0.3)'};
       float near1 = 1.0 - smoothstep(250.0, 1500.0, camD);
       vec4 sampledDiffuseColor = texture2D(map, vMapUv + (nA.rg - 0.5) * uTexel * near1);`
           : 'vec4 sampledDiffuseColor = texture2D(map, vMapUv);'
@@ -299,8 +300,12 @@ export function terrainMaterial(
         diffuseColor.rgb *= clamp(1.0 + mix(soil, bush, veg) * near1 * (1.0 - wet) * amp, 0.35, 1.9);
         // standing on it: scanned grass
         float k = (1.0 - wet) * (1.0 - smoothstep(15.0, 90.0, camD));
-        vec3 g1 = texture2D(uGrass, vW.xz * 0.42).rgb;
-        diffuseColor.rgb *= mix(vec3(1.0), clamp(g1 * 6.0, 0.4, 1.8), k * amp * 0.8);
+        ${
+          LEAN
+            ? ''
+            : `vec3 g1 = texture2D(uGrass, vW.xz * 0.42).rgb;
+        diffuseColor.rgb *= mix(vec3(1.0), clamp(g1 * 6.0, 0.4, 1.8), k * amp * 0.8);`
+        }
       }`
           : ''
       }
@@ -327,7 +332,7 @@ export function terrainMaterial(
     );
     s.fragmentShader = f;
   };
-  return m;
+  return surface(m, 'ground');
 }
 
 /** Build one level as chunks so off-screen parts are culled. `skip` returns true for cells covered by a finer level. */
@@ -471,10 +476,12 @@ export function patchMesh(
 
 /** The square that continues the region along the coast. Loaded while flying, or before the start if the flight needs it. */
 export async function loadExtension(
-  scene: THREE.Scene,
+  scene: THREE.Object3D,
   renderer: THREE.WebGLRenderer,
   env: THREE.Texture | null,
   rest: () => Promise<void>,
+  /** false once the region has been left: nothing of it may be put in place any more */
+  alive: () => boolean = () => true,
 ) {
   const D = `${sceneryDir()}ext/`,
     [index, hz, map, water] = await Promise.all([
@@ -492,6 +499,7 @@ export async function loadExtension(
     const x = i * s - level.size / 2 + index.x;
     if (Math.abs(x) <= 40960) level.h[last * level.n + i] = sample(far, x, -40960);
   }
+  if (!alive()) throw new Error('left the region');
   Object.assign(EXT, { level, x: index.x, z: index.z });
   const outer = new OuterTerrain(renderer, index, map, water, 0, 'ext/tiles/');
   outer.lit(env);
@@ -499,7 +507,13 @@ export async function loadExtension(
   return { outer, water: { map: water, span: level.size, x: index.x, z: index.z } };
 }
 
-export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
+/** Forget the heights of the region being left. */
+export function clearTerrain() {
+  for (const k of Object.keys(LEVELS) as LevelName[]) delete LEVELS[k];
+  EXT.level = null;
+}
+
+export async function buildTerrain(scene: THREE.Object3D, renderer: THREE.WebGLRenderer, rest?: () => Promise<void>) {
   const DIR = sceneryDir(),
     // the sharpest strip covers the main runway: 3 km long at Santa Barbara, 4 km at Mumbai
     fieldLen = frame.region === 'ksba' ? 3072 : 4096;
@@ -536,9 +550,9 @@ export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRend
         fine.h[b * fine.n + a] = sample(coarse, a * s - fine.size / 2, b * s - fine.size / 2);
       }
 
-  shared.uRipple.value = rippleNormals();
+  shared.uRipple.value ??= rippleNormals();
   shared.uGrass.value = grass;
-  shared.uNoise.value = detailNoise();
+  shared.uNoise.value ??= detailNoise();
   // warp amplitude: about 1.8 photo pixels
   const tx = (w: number, h: number) => new THREE.Vector2(3.6 / w, 3.6 / h);
   const uvFor =
@@ -584,7 +598,7 @@ export async function buildTerrain(scene: THREE.Scene, renderer: THREE.WebGLRend
     skirt(mid, midMat),
   );
   scene.add(g);
-  const outer = await new OuterTerrain(renderer, tiles, farMap, masks[2], mid.size / 2).create(scene, far);
+  const outer = await new OuterTerrain(renderer, tiles, farMap, masks[2], mid.size / 2).create(scene, far, rest);
   return {
     group: g,
     nearMaps,

@@ -95,7 +95,7 @@ const CONTROLS: Record<'all' | CraftId, [string, string, string][]> = {
 };
 
 export class Home {
-  readonly chart: Chart;
+  chart: Chart;
   plan: Plan;
   private view: ChartView | null = null;
   private map = $<HTMLCanvasElement>('map');
@@ -122,6 +122,14 @@ export class Home {
         this.showLesson(this.lesson);
       })
       .catch(() => {});
+  }
+  /** The region has changed: its own map, airports and heights. */
+  async region() {
+    this.chart = new Chart(frame.region);
+    this.view = null;
+    this.sync();
+    await this.chart.ready;
+    this.refresh();
   }
   private get s() {
     return this.host.setup;

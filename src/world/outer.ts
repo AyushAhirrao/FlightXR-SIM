@@ -73,6 +73,10 @@ export class OuterTerrain {
   private base: THREE.MeshStandardMaterial;
   private busy = 0;
   private failed = new Set<Tile>();
+  /** folder of its region, whatever region comes later */
+  private home = sceneryDir();
+  /** the region has been left */
+  dead = false;
   private frame = 0;
   private last = performance.now();
 
@@ -111,13 +115,13 @@ export class OuterTerrain {
     this.base.envMap = env;
   }
   /** Builds the tiles; with `rest`, a few rows at a time so the picture keeps moving. */
-  async create(scene: THREE.Scene, level: Level, rest?: () => Promise<void>) {
+  async create(scene: THREE.Object3D, level: Level, rest?: () => Promise<void>) {
     await this.build(scene, level, rest);
     this.join(scene);
     return this;
   }
 
-  private async build(scene: THREE.Scene, l: Level, rest?: () => Promise<void>) {
+  private async build(scene: THREE.Object3D, l: Level, rest?: () => Promise<void>) {
     const { n, size, tiles } = this.index,
       q = (l.n - 1) / n, // cells per tile side
       s = l.size / (l.n - 1),
@@ -223,7 +227,7 @@ export class OuterTerrain {
   }
 
   /** Coarsest grid of neighbouring tiles joined together: most of the view is far away, and this saves draw calls. */
-  private join(scene: THREE.Scene) {
+  private join(scene: THREE.Object3D) {
     const groups = new Map<string, Tile[]>();
     for (const t of this.tiles) {
       const k = `${Math.floor(t.i / SIDE)}_${Math.floor(t.j / SIDE)}`;
@@ -272,6 +276,7 @@ export class OuterTerrain {
   }
 
   update(pos: THREE.Vector3, vel: THREE.Vector3) {
+    if (this.dead) return;
     const now = performance.now(),
       dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
@@ -329,7 +334,11 @@ export class OuterTerrain {
     s.tile = t;
     t.slot = s;
     try {
-      const tex = await compressed(`${sceneryDir()}${this.dir}${t.i}_${t.j}.ktx2`, { aniso: 8, count: false });
+      const tex = await compressed(`${this.home}${this.dir}${t.i}_${t.j}.ktx2`, { aniso: 8, count: false });
+      if (this.dead) {
+        tex.dispose();
+        return;
+      }
       this.renderer.initTexture(tex);
       s.u.uTile.value = tex;
       s.u.uRect.value.set(t.x, t.z, this.index.size);

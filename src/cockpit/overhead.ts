@@ -371,7 +371,7 @@ function background() {
   for (const it of ITEMS) {
     const r = it.k === 'fire' ? 24 : it.k === 'knob' ? 15 : it.k === 'tog' ? 13 : 9;
     g.fillStyle = '#f4f6f7';
-    g.font = `600 ${it.k === 'fire' ? 10 : 5.6}px Arial, sans-serif`;
+    g.font = `700 ${it.k === 'fire' ? 10 : 6.6}px "Arial Narrow", Arial, sans-serif`;
     g.fillText(it.label, it.x, it.y - r - (it.k === 'fire' ? 9 : 5));
     if (it.k === 'tog') {
       g.fillStyle = '#c9d0d4';
@@ -383,7 +383,7 @@ function background() {
       g.arc(it.x, it.y, 4.4, 0, 7);
       g.fill();
       g.fillStyle = '#f4f6f7';
-      g.font = '600 5px Arial, sans-serif';
+      g.font = '700 5.8px "Arial Narrow", Arial, sans-serif';
       const n = it.id ? (POSITIONS[it.id] ?? 2) : 2,
         three =
           it.id === 'nose' ? ['T.O', 'TAXI', 'OFF'] : it.id === 'dome' ? ['BRT', 'DIM', 'OFF'] : ['ON', 'AUTO', 'OFF'];
@@ -488,7 +488,7 @@ export function buildOverhead(M: CabinMaterials, targets: PokeTarget[], toDeck: 
   guards.forEach((k, i) => place(guardM, i, k, 0));
 
   // lit legends: one transparent canvas over all buttons, redrawn only when something changes
-  const LP = 1.6,
+  const LP = 2.4,
     lc = document.createElement('canvas');
   lc.width = OH.w * LP;
   lc.height = OH.h * LP;
@@ -572,7 +572,7 @@ export function buildOverhead(M: CabinMaterials, targets: PokeTarget[], toDeck: 
         const l = sys.light(it.id);
         l.forEach(([t, c], i) => {
           const y = it.y + (l.length > 1 ? (i ? 4.2 : -4.2) : t === 'OFF' || t === 'ON' ? 4.2 : -4.2);
-          g.font = `bold ${t.length > 4 ? 4.6 : 6}px Arial, sans-serif`;
+          g.font = `bold ${t.length > 4 ? 5.2 : 6.8}px "Arial Narrow", Arial, sans-serif`;
           g.fillStyle = c;
           g.fillText(t, it.x, y);
           if (t === 'OFF' || t === 'ON') {

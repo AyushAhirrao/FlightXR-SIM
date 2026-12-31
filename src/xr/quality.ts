@@ -5,14 +5,14 @@ import type * as THREE from 'three';
 
 /** Share of the picture size, and blur towards the edges (0 none .. 1 most). Sharpest first. */
 export const STEPS: [number, number][] = [
-  [1, 0],
-  [1, 0.35],
-  [0.92, 0.6],
-  [0.84, 0.85],
+  [1, 0.15],
+  [1, 0.5],
+  [0.92, 0.75],
+  [0.84, 1],
   [0.76, 1],
 ];
 /** Picture size against the browser's default; never above the panel's own resolution. */
-export const WANTED = 1.4;
+export const WANTED = 1.35;
 
 export class Governor {
   step = 1;

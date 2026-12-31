@@ -4,7 +4,7 @@ import { AutoFlight } from '../src/sim/autoflight';
 import { Copilot } from '../src/sim/copilot';
 import { Jet } from '../src/sim/f22';
 import { Flight } from '../src/sim/flight';
-import { type AirportId, AIRPORTS, airportsIn, toRunway, useAirport } from '../src/sim/places';
+import { type AirportId, AIRPORTS, airportsIn, RWY, toRunway, useAirport } from '../src/sim/places';
 import { type CraftId, makePlan, NM } from '../src/sim/route';
 
 const DT = 1 / 60;
@@ -110,4 +110,51 @@ describe('flying a plan from one airport to another', () => {
   it('continues normally after skipping ahead', () => {
     for (const craft of ['a320', 'c172', 'f22'] as const) landed(trip(craft, 'ksba', 'klax', 9000, 'fly', 3));
   });
+});
+
+describe('standing on every runway', () => {
+  for (const id of Object.keys(AIRPORTS) as AirportId[])
+    for (const [name, make] of [
+      [
+        'Cessna',
+        () =>
+          new Flight(
+            () => RWY.elev,
+            () => true,
+          ),
+      ],
+      [
+        'F-22',
+        () =>
+          new Jet(
+            () => RWY.elev,
+            () => true,
+          ),
+      ],
+      [
+        'A320',
+        () =>
+          new Airliner(
+            () => RWY.elev,
+            () => true,
+          ),
+      ],
+    ] as [string, () => Flight][])
+      it(`${name} at ${id}: stays put, whatever the wind was before`, () => {
+        useAirport('ksba');
+        const f = make();
+        f.wind.set(9, 0, -11); // a gusty day somewhere else
+        useAirport(id);
+        for (let round = 0; round < 2; round++) {
+          f.reset('runway');
+          expect(f.vel.length()).toBe(0);
+          // the slowest pictures a headset may give
+          for (let i = 0; i < 120; i++) {
+            f.step(0.05);
+            expect(f.crashed, f.crashReason).toBe(false);
+            expect(Math.abs(f.tel.pitch)).toBeLessThan(5);
+          }
+          expect(f.vel.length()).toBeLessThan(0.3);
+        }
+      });
 });
