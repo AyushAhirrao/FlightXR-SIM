@@ -37,6 +37,8 @@ export class AutoFlight {
   on = false;
   /** who works the throttle and flies take-off and landing */
   crewFlies = false;
+  /** between stand and runway: the flight has not begun yet, or is over */
+  taxiing = false;
   private pitchCmd = 0;
   private thrInt = 0;
   private vsF = 0;
@@ -125,7 +127,7 @@ export class AutoFlight {
       agl = t.agl / FT_M;
     if (f.onGround) {
       if (this.stage === 'landing' || this.stage === 'approach' || this.stage === 'landed') this.stage = 'landed';
-      else this.stage = t.gs > 12 || f.ctl.thr > 0.5 ? 'takeoff' : 'parked';
+      else this.stage = !this.taxiing && (t.gs > 12 || f.ctl.thr > 0.5) ? 'takeoff' : 'parked';
     } else if (this.stage === 'parked' || this.stage === 'takeoff') {
       this.stage = agl > (p.craft === 'c172' ? 400 : 800) ? 'climb' : 'takeoff';
     } else if (goNm < perf.join + 0.5) this.stage = goNm < 2.2 || agl < 500 ? 'landing' : 'approach';

@@ -554,6 +554,12 @@ const pieces: Partial<Record<Part, THREE.BufferGeometry>> = {};
 // ---------- shadows of aircraft: the outline from above, soft ----------
 const shadowG = new Map<PlaneType, THREE.BufferGeometry>(),
   shadowM = new Map<PlaneType, THREE.MeshBasicMaterial>();
+/** Shadow of one moving aircraft. */
+export function flatShadow(t: PlaneType) {
+  const m = new THREE.Mesh(shadowGeometry(t), shadowMaterial(t));
+  m.renderOrder = 2;
+  return m;
+}
 function shadowGeometry(t: PlaneType) {
   if (!shadowG.has(t)) {
     const s = PLANES[t],

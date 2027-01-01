@@ -34,17 +34,20 @@ function sample(l: Level, x: number, z: number) {
   return fu + fv <= 1 ? a + (b - a) * fu + (c - a) * fv : d + (c - d) * (1 - fu) + (b - d) * (1 - fv);
 }
 
+/** Ground outside the region, set by the endless map. */
+export const beyond: { height: ((x: number, z: number) => number | null) | null } = { height: null };
+
 /** Ground height in metres above sea level at runway-frame x, z. */
 export function heightAt(x: number, z: number): number {
   const m = Math.max(Math.abs(x), Math.abs(z));
   if (m > 40960) {
     // beyond the first square: the one that continues down the coast, else open sea
     const e = EXT.level;
-    if (!e) return 0;
+    if (!e) return beyond.height?.(x, z) ?? 0;
     const u = x - EXT.x,
       v = z - EXT.z,
       h = e.size / 2;
-    return Math.abs(u) <= h && Math.abs(v) <= h ? sample(e, u, v) : 0;
+    return Math.abs(u) <= h && Math.abs(v) <= h ? sample(e, u, v) : (beyond.height?.(x, z) ?? 0);
   }
   const l = LEVELS.near && m < 2048 ? LEVELS.near : LEVELS.mid && m < 8192 ? LEVELS.mid : LEVELS.far;
   return l ? sample(l, x, z) : 0;

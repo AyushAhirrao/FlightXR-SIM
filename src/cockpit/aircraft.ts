@@ -109,7 +109,8 @@ export async function buildAircraft() {
     parts.strobes.forEach((s) => (s.visible = x.strobe && (on(0, 0.05) || on(0.12, 0.05))));
     parts.beacon.visible = x.beacon && t % 1.4 < 0.18;
     parts.navs.forEach((s) => (s.visible = x.nav));
-    parts.landing.intensity = (p.lights ? 9000 : x.taxi ? 3000 : 0) * (1 - 0.65 * mood.night);
+    parts.landing.intensity =
+      (p.lights ? 9000 : x.taxi ? 3000 : 0) * (1 - 0.65 * mood.night) * (f.onGround && f.tel.gs < 25 ? 0.35 : 1);
     parts.landingGlow.visible = p.lights || x.taxi;
   }
   return { root, rig, ext, cabin, hands, parts, materials: M, animate };

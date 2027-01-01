@@ -64,6 +64,8 @@ export interface Hearing {
   /** continuous warnings */
   stall: boolean;
   chime: boolean;
+  /** between stand and runway */
+  taxi: boolean;
 }
 
 export class Sound {
@@ -239,6 +241,12 @@ export class Sound {
     // the engines step back a little while somebody speaks
     this.world.gain.setTargetAtTime(0.62, now, 0.05);
     this.world.gain.setTargetAtTime(1, this.busy, 0.25);
+  }
+  /** Line up: the tower says the runway is free. */
+  cleared(kind: CraftKind) {
+    if (this.told.has('go')) return;
+    this.told.add('go');
+    this.radio(kind, 'go');
   }
   private radio(kind: CraftKind, what: 'go' | 'land') {
     this.say(['static', `r.${kind}`, `r.${RWY.airport}.${what}`, 'static']);
@@ -501,7 +509,7 @@ export class Sound {
     // ---------- tower ----------
     if (!dead) {
       const once = (id: string, when: boolean) => when && !this.told.has(id) && !!this.told.add(id);
-      if (once('go', t.onGround && t.gs < 3 && f.running && this.clock > 2.5 && !this.told.has('up')))
+      if (once('go', !h.taxi && t.onGround && t.gs < 3 && f.running && this.clock > 2.5 && !this.told.has('up')))
         this.radio(h.kind, 'go');
       if (!t.onGround && t.agl > 60) this.told.add('up').delete('home');
       if (

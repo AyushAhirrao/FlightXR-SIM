@@ -326,7 +326,7 @@ function buildRunway(scene: THREE.Object3D, RWY: Runway) {
     polygonOffsetUnits: -14,
   });
   const marks = new THREE.Mesh(mergeGeometries(quads), markMat);
-  marks.position.y = y + 0.045;
+  marks.position.y = y + 0.09;
   marks.receiveShadow = true;
   marks.renderOrder = 1;
   scene.add(marks);
@@ -354,7 +354,7 @@ function buildRunway(scene: THREE.Object3D, RWY: Runway) {
         polygonOffsetUnits: -16,
       }),
     );
-    p.position.set(x, y + 0.046, z);
+    p.position.set(x, y + 0.092, z);
     p.rotation.y = ry;
     p.renderOrder = order;
     p.receiveShadow = true;

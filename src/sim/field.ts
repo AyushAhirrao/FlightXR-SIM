@@ -108,6 +108,9 @@ export function smoothLine(p: Pt[], soft = 11, step = 3): Pt[] {
   return resample(q, step);
 }
 
+/** Length of a line, m. */
+export const lengthOf = (p: Pt[]) => p.reduce((l, a, i) => l + (i ? dist(a, p[i - 1]) : 0), 0);
+
 /** Ways to taxi, as the pilot sees them. */
 export interface Route {
   p: Pt[];
@@ -313,16 +316,33 @@ export class Field {
       if (part.size > this.main.size) this.main = part;
     }
   }
+  private buckets: Map<number, number[]> | null = null;
   nearest(p: Pt, ok: (n: number) => boolean = () => true) {
-    let best = -1,
-      bd = Infinity;
-    for (const i of this.main) {
-      const l = dist(this.nodes[i], p);
-      if (l < bd && ok(i)) {
-        bd = l;
-        best = i;
+    const B = 120,
+      key = (i: number, j: number) => i * 65536 + j,
+      cx = Math.floor(p[0] / B),
+      cz = Math.floor(p[1] / B);
+    if (!this.buckets) {
+      this.buckets = new Map();
+      for (const i of this.main) {
+        const k = key(Math.floor(this.nodes[i][0] / B), Math.floor(this.nodes[i][1] / B));
+        if (!this.buckets.has(k)) this.buckets.set(k, []);
+        this.buckets.get(k).push(i);
       }
     }
+    let best = -1,
+      bd = Infinity;
+    // rings of squares around the place, until no closer one can follow
+    for (let r = 0; r < 120 && bd > (r - 1) * B; r++)
+      for (let i = -r; i <= r; i++)
+        for (let j = -r; j <= r; j += Math.abs(i) === r || !r ? 1 : 2 * r)
+          for (const n of this.buckets.get(key(cx + i, cz + j)) ?? []) {
+            const l = dist(this.nodes[n], p);
+            if (l < bd && ok(n)) {
+              bd = l;
+              best = n;
+            }
+          }
     return best;
   }
 
@@ -543,7 +563,11 @@ export class Field {
 
   // ---------- routes ----------
   /** Shortest way that an aircraft can turn along. `first`: direction at the start, if it matters. */
-  private path(from: number, goal: (n: number) => number | null, first: number | null = null): number[] | null {
+  private path(
+    from: number,
+    goal: (n: number, way: number) => number | null,
+    first: number | null = null,
+  ): number[] | null {
     const cost = new Float64Array(this.edges.length).fill(Infinity),
       prev = new Int32Array(this.edges.length).fill(-1),
       heap: [number, number][] = [],
@@ -584,7 +608,7 @@ export class Field {
       if (c > cost[k]) continue;
       if (c >= best) break;
       const e = this.edges[k],
-        extra = goal(e.b);
+        extra = goal(e.b, way(e));
       if (extra !== null && c + extra < best) {
         best = c + extra;
         end = k;
@@ -631,7 +655,7 @@ export class Field {
   }
   private finish(p: Pt[], nodes: number[]): Route {
     const q = smoothLine(p);
-    return { p: q, via: this.names(nodes), length: q.reduce((l, a, i) => l + (i ? dist(a, q[i - 1]) : 0), 0) };
+    return { p: q, via: this.names(nodes), length: lengthOf(q) };
   }
 
   /** From a network node to the start of the main runway, lined up on it at the end. `first`: direction the aircraft points. */
@@ -654,33 +678,24 @@ export class Field {
       on = (along: number): Pt => [r.x - along * Math.sin(r.rot), r.z + along * Math.cos(r.rot)];
     p[p.length - 1] = on(v);
     const turn = Math.min(v - 30, r.startZ - 10);
-    p.push(on(turn), on(turn - 25));
+    p.push(on(turn), on(turn - 30), on(turn - 60));
     return this.finish(p, nodes);
   }
   /** From the runway (`along` its axis, rolling out) to a stand. */
   toStand(along: number, s: Stand): Route | null {
     const r = this.rwy,
       on = (v: number): Pt => [r.x - v * Math.sin(r.rot), r.z + v * Math.cos(r.rot)];
-    let best: number[] | null = null,
-      bl = Infinity,
-      entry = 0;
-    for (const n of this.main) {
+    // searched from the stand towards the runway, and walked the other way round: one search for all turn-offs
+    const found = this.path(s.node, (n, way) => {
       const [u, v] = toRunway(r, ...this.nodes[n]);
-      if (Math.abs(u) > r.width / 2 + 2 || v > along - 40 || v < -r.len / 2 - 10) continue;
-      if (along - v > 1600 && best) continue;
-      const q = this.path(n, (k) => (k === s.node ? 0 : null), r.rot);
-      if (!q) continue;
-      const l = q.reduce((c, a, i) => c + (i ? dist(this.nodes[a], this.nodes[q[i - 1]]) : 0), 0) + (along - v) * 1.6,
-        // sharp exits are for slow aircraft
-        t = Math.abs(turnTo(r.rot, bearing(this.nodes[q[0]], this.nodes[q[Math.min(2, q.length - 1)]])));
-      const c = l + (t > 1.7 ? 2500 : 0);
-      if (c < bl) {
-        bl = c;
-        best = q;
-        entry = v;
-      }
-    }
-    if (!best) return null;
+      if (Math.abs(u) > r.width / 2 + 2 || v > along - 40 || v < -r.len / 2 - 10) return null;
+      // sharp turn-offs are for slow aircraft
+      const t = Math.abs(turnTo(r.rot, way + Math.PI));
+      return (along - v) * 1.6 + (t > 1.75 ? 2500 : 0);
+    });
+    if (!found) return null;
+    const best = found.reverse(),
+      entry = toRunway(r, ...this.nodes[best[0]])[1];
     const p: Pt[] = [
       on(along),
       on(entry + Math.min(25, (along - entry) / 2)),
@@ -688,6 +703,14 @@ export class Field {
     ];
     this.tail(p, s);
     return this.finish(p, best);
+  }
+  /** From anywhere on the network to a stand. */
+  between(from: number, s: Stand, first: number | null = null): Route | null {
+    const q = this.path(from, (k) => (k === s.node ? 0 : null), first);
+    if (!q) return null;
+    const p = q.map((n) => this.nodes[n]);
+    this.tail(p, s);
+    return this.finish(p, q);
   }
   private tail(p: Pt[], s: Stand) {
     const stop = s.p[s.p.length - 1];
@@ -710,13 +733,13 @@ export class Field {
       gear = ahead(stop, s.hdg, -wheelbase),
       inLine = Math.abs(turnTo(s.hdg, way)) < 0.35;
     // straight out, then tail away from the route: ends on the lane, nose towards the route
-    const lane = ahead(join, way, -wheelbase * 3),
+    const lane = ahead(join, way, -wheelbase * 2.4),
       raw: Pt[] = inLine ? [gear, ahead(gear, s.hdg, -12)] : [gear, join, lane],
       back = smoothLine(raw, Math.min(13, dist(gear, join) * 0.3), 1.5),
       end = back[back.length - 1],
       out = this.toRunway(s.node, need, way) ?? plan;
     const q = smoothLine([end, ...out.p.filter((p, i) => i > 3 || dist(p, end) > wheelbase * 2)]);
-    return { back, out: { p: q, via: out.via, length: out.length + dist(end, join) } };
+    return { back, out: { p: q, via: out.via, length: lengthOf(q) } };
   }
   /** Straight out of a stand under own power, for aircraft that can turn on the spot. */
   leave(s: Stand, need: number): Route | null {
@@ -724,7 +747,7 @@ export class Field {
     if (!r) return null;
     const stop = s.p[s.p.length - 1],
       q = smoothLine([stop, ...[...s.p].reverse().slice(1), ...r.p], 5);
-    return { ...r, p: q };
+    return { ...r, p: q, length: lengthOf(q) };
   }
 
   /** Stand for an aircraft of this span, near the runway; `pick` 0..1 chooses among the good ones. */

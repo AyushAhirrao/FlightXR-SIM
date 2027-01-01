@@ -22,7 +22,7 @@ export async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer
     uniforms: { map: { value: map }, ...sky },
     vertexShader: `varying vec3 d; void main() { d = position; vec4 p = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }`,
     fragmentShader: /* glsl */ `uniform sampler2D map; uniform vec3 horizon, mid, top, glowCol, lit, shade, sun, photoSun, sunCol;
-      uniform float photo, night, inside; varying vec3 d;
+      uniform float photo, night, inside, murk; varying vec3 d;
       void main() { vec3 n = normalize(d); float e = max(n.y, 0.0);
         vec2 uv = vec2(atan(n.z, n.x) * 0.15915494 + 0.5, 0.5 - asin(e) * 0.31830989);
         vec3 c = textureGrad(map, uv, dFdx(uv) * step(abs(dFdx(uv.x)), 0.3), dFdy(uv) * step(abs(dFdy(uv.x)), 0.3)).rgb;
@@ -39,6 +39,9 @@ export async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer
           if (night > 0.9) c += sunCol * 0.05 * pow(s, 900.0);
         }
         c = mix(horizon, c, smoothstep(-0.005, 0.075, n.y));
+        // a grey day: the blue goes first, then the clouds dissolve into mist from the horizon up
+        vec3 grey = mix(horizon, vec3(dot(horizon, vec3(0.3, 0.5, 0.2))) * 1.06, 0.75);
+        c = mix(c, grey * (1.0 - 0.18 * e), clamp(murk * 1.5 - 0.5 * e * (1.0 - murk), 0.0, 1.0));
         c = mix(c, mix(shade, lit, 0.6), inside);
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>

@@ -7,6 +7,9 @@
 | Building footprints | © OpenStreetMap contributors | [ODbL](https://www.openstreetmap.org/copyright) |
 | Satellite photography, Mumbai | Contains modified Copernicus Sentinel-2 data 2025, via [Earth Search](https://earth-search.aws.element84.com/v1) | [Free and open](https://sentinels.copernicus.eu/web/sentinel/terms-conditions) |
 | Runways, roads, water, Mumbai | © OpenStreetMap contributors | [ODbL](https://www.openstreetmap.org/copyright) |
+| Ground beyond the detailed regions | [Sentinel-2 cloudless](https://s2maps.eu) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 & 2017), streamed while flying | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Real weather | [Open-Meteo](https://open-meteo.com/), asked once per flight | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), free for non-commercial use |
+| Taxiways, stands, jet bridges, terminals, hangars | © OpenStreetMap contributors, `tools/bake_airport.py` | [ODbL](https://www.openstreetmap.org/copyright) |
 | Runway data | [OurAirports](https://ourairports.com/data/) | Public domain |
 | Sky, asphalt, leather, vinyl, carpet, grass textures, tree scans | [Poly Haven](https://polyhaven.com) | CC0 |
 | Texture transcoder | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | Apache 2.0 |

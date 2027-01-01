@@ -24,3 +24,14 @@ Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor
   hand can grab and move the yoke, throttle and flaps. Not part of CI, because it needs a GPU browser.
 - `?debug` shows live controller state in the headset; `window.__sim` exposes the running simulation.
 - Haptic strength, comfort and frame rate can only be judged on a real headset.
+
+## Adding an airport to the ground kit
+
+1. Add its id, region, latitude, longitude and radius to `tools/airports.json`.
+2. `python3 tools/bake_airport.py <cache-dir> <id>` fetches the layout from OpenStreetMap and writes
+   `public/scenery/<region>/fields/<id>.json`.
+3. Add its runway to `AIRPORTS` in `src/sim/places.ts`.
+4. `npx vitest run tests/field.test.ts tests/ground.test.ts`: routes from the stands to the runway and back are checked, and an
+   A320, a Cessna and an F-22 taxi there by themselves.
+
+`src/world/airfield/` turns the layout into ground, paint, lights, signs, buildings, aircraft, bridges and traffic.

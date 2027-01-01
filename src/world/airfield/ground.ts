@@ -134,9 +134,6 @@ function surfaceMaterial(map: THREE.Texture, normal: THREE.Texture, env: THREE.T
             float lane = floor(ac / 7.5 + 0.5);
             c *= 0.94 + 0.12 * h2(vec2(lane, floor(al / 210.0 + h2(vec2(lane, 3.0)))));
             c *= 1.0 - 0.45 * max(seam(ac + 3.75, 7.5, 0.022, fx), seam(al, 210.0, 0.03, fy));
-            // mended cracks: wandering lines of tar
-            float wob = (n1.r - 0.5) * 9.0 + (n2.g - 0.5) * 22.0, lost = smoothstep(0.52, 0.62, n2.b);
-            c *= 1.0 - (rwy ? 0.28 : 0.5) * lost * seam(al + wob, 31.0, 0.028, fy + fx);
           }
           // wheels: two dark tracks on taxiways, oil along the middle
           if (!rwy && hw > 7.0 && kind != 4.0) {
@@ -351,13 +348,20 @@ export function layGround(g: Ground, f: Field) {
   for (const a of f.aprons) g.area(a.ring, CONCRETE);
   const strips = f.strips.map((s) => ({ ...s, q: resample(s.p, 12) }));
   for (const s of strips)
-    g.strip(s.q, s.width / 2, s.concrete ? CONCRETE : ASPHALT, undefined, s.lane ? 0.5 : 1, 0, 0.012);
+    g.strip(s.q, s.width / 2, s.concrete ? CONCRETE : ASPHALT, undefined, s.lane ? 0.5 : 1, 0, 0.03);
   for (const s of f.stands) {
     const stop = s.p[s.p.length - 1],
       back = ahead(stop, s.hdg, -14);
     // stand line with its stop bar
-    g.guide(resample(s.p, 6), true, 0.03);
-    g.paint([ahead(stop, s.hdg - Math.PI / 2, 1.4), ahead(stop, s.hdg + Math.PI / 2, 1.4)], 0.35, 'yellow', 0, 0, 0.03);
+    g.guide(resample(s.p, 6), true, 0.078);
+    g.paint(
+      [ahead(stop, s.hdg - Math.PI / 2, 1.4), ahead(stop, s.hdg + Math.PI / 2, 1.4)],
+      0.35,
+      'yellow',
+      0,
+      0,
+      0.078,
+    );
     // red safety line around the place of an airliner
     if (s.bridge) {
       const at = (u: number, v: number) => ahead(ahead(back, s.hdg, v), s.hdg + Math.PI / 2, u);
@@ -381,19 +385,19 @@ export function layGround(g: Ground, f: Field) {
         'red',
         0,
         0,
-        0.03,
+        0.078,
       );
     }
   }
   strips.forEach((s, i) => {
-    g.guide(s.q, s.concrete, 0.03);
+    g.guide(s.q, s.concrete, 0.078);
     if (s.lane) return;
     // double yellow edge, only where the pavement really ends
     for (const side of [-1, 1]) {
       let run: Pt[] = [];
       const edge = sides(s.q, s.width / 2 - 0.7).map((e) => e[side < 0 ? 0 : 1]),
         flush = () => {
-          if (run.length > 1) g.paint(run, 0.5, 'yellow', -1, 0, 0.03);
+          if (run.length > 1) g.paint(run, 0.5, 'yellow', -1, 0, 0.078);
           run = [];
         };
       for (const p of edge) {
@@ -411,17 +415,17 @@ export function layGround(g: Ground, f: Field) {
       return [ahead(m, h.way - Math.PI / 2, w), ahead(m, h.way + Math.PI / 2, w)];
     };
     if (!h.runway) {
-      g.paint(line(0), 0.3, 'yellow', 0.9, 0, 0.032);
+      g.paint(line(0), 0.3, 'yellow', 0.9, 0, 0.08);
       continue;
     }
-    g.paint(line(0.45), 2.9, 'black', 0, 0, 0.028);
+    g.paint(line(0.45), 2.9, 'black', 0, 0, 0.074);
     for (const [d, dash] of [
       [-0.45, 0],
       [0.15, 0],
       [0.75, 0.9],
       [1.35, 0.9],
     ])
-      g.paint(line(d), 0.3, 'yellow', dash, 0, 0.034);
+      g.paint(line(d), 0.3, 'yellow', dash, 0, 0.082);
   }
   // the other runways of the airport
   for (const r of f.runways) {
@@ -431,17 +435,17 @@ export function layGround(g: Ground, f: Field) {
       hw = r.width / 2,
       way = bearing(r.a, r.b),
       cross = Math.abs(toRunway(f.rwy, ...r.a)[0]) > 30;
-    g.strip(q, hw, r.concrete ? RUNWAY_CONCRETE : RUNWAY, rubber(l, 0), 0, 0, 0.02);
+    g.strip(q, hw, r.concrete ? RUNWAY_CONCRETE : RUNWAY, rubber(l, 0), 0, 0, 0.05);
     if (!cross) continue;
-    for (const s of [-1, 1]) g.paint(q, 0.9, 'white', 0, s * (hw - 0.9), 0.036);
-    g.paint(resample([ahead(r.a, way, 70), ahead(r.b, way, -70)], 20), 0.9, 'white', 30, 0, 0.036);
+    for (const s of [-1, 1]) g.paint(q, 0.9, 'white', 0, s * (hw - 0.9), 0.085);
+    g.paint(resample([ahead(r.a, way, 70), ahead(r.b, way, -70)], 20), 0.9, 'white', 30, 0, 0.085);
     for (const [end, w] of [
       [r.a, way],
       [r.b, way + Math.PI],
     ] as [Pt, number][])
       for (let i = 0, n = Math.floor((hw - 3) / 3.5); i < n; i++)
         for (const s of [-1, 1])
-          g.paint([ahead(end, w, 6), ahead(end, w, 51)], 1.75, 'white', 0, s * (2.7 + i * 3.5), 0.036);
+          g.paint([ahead(end, w, 6), ahead(end, w, 51)], 1.75, 'white', 0, s * (2.7 + i * 3.5), 0.085);
   }
 }
 /** How black a runway is along its length, landings from both ends. */
@@ -457,7 +461,7 @@ export function layRunway(g: Ground, r: Runway, concrete: boolean) {
     line = (a: number, b: number) => resample([on(a), on(b)], 15),
     side = r.width > 36 ? 7.5 : 3;
   // blast pads and shoulders first, slightly lower
-  g.strip(line(h + 60, -h - 60), r.width / 2 + side, SHOULDER, undefined, 0, 0, 0.008);
+  g.strip(line(h + 60, -h - 60), r.width / 2 + side, SHOULDER, undefined, 0, 0, 0.012);
   g.strip(
     line(h + 2, -h - 2),
     r.width / 2 + 0.75,

@@ -7,12 +7,14 @@ import type { Cover, TimeOfDay } from '../world/mood';
 import { Chart, type ChartView } from './chart';
 import { drawFigure, type Lesson, LESSONS } from './lessons';
 
-export type Weather = 'calm' | 'breezy' | 'gusty';
+export type Weather = 'live' | 'calm' | 'breezy' | 'gusty';
 export interface Setup {
   kind: CraftId;
   from: AirportId;
   to: AirportId;
   cruise: number;
+  /** whole trip with pushback and taxiing, or straight on the runway */
+  start: 'gate' | 'runway';
   crew: CrewMode;
   look: 'f' | 'm' | 'none';
   weather: Weather;
@@ -227,6 +229,15 @@ export class Home {
         .join('');
       for (const b of e.querySelectorAll('button')) b.onclick = () => on(b.dataset.v);
     };
+    seg(
+      'start',
+      [
+        ['gate', s.kind === 'a320' ? 'At the gate' : 'Parked'],
+        ['runway', 'On the runway'],
+      ],
+      s.start,
+      (v) => this.set('start', v as Setup['start']),
+    );
     const solo = s.kind === 'f22';
     seg(
       'crew',
@@ -291,6 +302,7 @@ export class Home {
     seg(
       'weather',
       [
+        ['live', 'Real, now'],
         ['calm', 'Calm'],
         ['breezy', 'Breezy'],
         ['gusty', 'Gusty'],
@@ -331,6 +343,16 @@ export class Home {
     });
     $('fixes').innerHTML = rows.join('');
     const steps: [string, string][] = [
+      ...(this.s.start === 'gate'
+        ? ([
+            [
+              'On the ground',
+              p.craft === 'a320'
+                ? 'Press A (or P) for pushback. The engines start by themselves. Then follow the green lights, 20 kt at most.'
+                : 'Release the parking brake with A (or P) and follow the green lights to the runway.',
+            ],
+          ] as [string, string][])
+        : []),
       [
         'Before take-off',
         `Flaps ${f.takeoffFlaps}. Runway ${A.id} is ${num(A.len)} m long. Parking brake off, full power.`,

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { LOW_MEMORY, texture } from './assets';
 import { type Cover, sky, SUN_DIR } from './mood';
+import { heightAt } from './terrain';
 
 /** Height for width of the photographs in clouds.webp, from tools/bake_clouds.py. */
 const ASPECT = [0.517, 0.613, 0.366, 0.551, 0.601, 0.573],
@@ -180,6 +181,7 @@ function buildCards(scene: THREE.Scene) {
         sunCol: sky.sunCol,
         photo: sky.photo,
         night: sky.night,
+        murk: sky.murk,
         far: { value: CELL * (REACH + 0.1) },
       },
       vertexShader: /* glsl */ `
@@ -195,17 +197,18 @@ function buildCards(scene: THREE.Scene) {
           gl_Position = projectionMatrix * viewMatrix * vec4(c + r * q.x * at.w + u * position.y * at.w * how.z, 1.0);
         }`,
       fragmentShader: /* glsl */ `
-        uniform sampler2D map; uniform vec3 horizon, lit, shade, sun, sunCol; uniform float far, night, photo;
+        uniform sampler2D map; uniform vec3 horizon, lit, shade, sun, sunCol; uniform float far, night, photo, murk;
         varying vec2 vUv; varying vec3 vIn; varying float vD, vS;
         void main() {
           vec4 t = texture2D(map, vUv);
-          float a = t.a * smoothstep(${NEAR.toFixed(1)}, ${FAR.toFixed(1)}, vD) * (1.0 - smoothstep(far * 0.72, far, vD));
+          float a = t.a * smoothstep(${NEAR.toFixed(1)}, ${FAR.toFixed(1)}, vD) * (1.0 - smoothstep(far * 0.72, far, vD)) * (1.0 - 0.75 * murk);
           if (a < 0.004) discard;
           float l = clamp(dot(t.rgb, vec3(0.4, 0.4, 0.2)) * 1.55 - 0.12, 0.0, 1.0);
           vec3 day = t.rgb * (0.98 + 0.22 * vS), other = mix(shade, lit, clamp(l * 0.75 + 0.3 * vS, 0.0, 1.0));
           vec3 c = mix(other, day, photo);
-          c += sunCol * (1.0 - night) * (0.25 + 0.45 * (1.0 - photo)) * pow(max(dot(vIn, sun), 0.0), 9.0) * (1.0 - t.a);
+          c += sunCol * (1.0 - night) * (1.0 - murk) * (0.25 + 0.45 * (1.0 - photo)) * pow(max(dot(vIn, sun), 0.0), 9.0) * (1.0 - t.a);
           c = mix(horizon, c, exp(-pow(vD * 0.000052, 2.0)));
+          c = mix(c, vec3(dot(horizon, vec3(0.3, 0.5, 0.2))) * (0.86 + 0.16 * dot(c, vec3(0.4))), murk * 0.88);
           gl_FragColor = vec4(c, a);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -270,6 +273,7 @@ export function buildClouds(scene: THREE.Scene) {
       sun: sky.sun,
       sunCol: sky.sunCol,
       night: sky.night,
+      murk: sky.murk,
       far: { value: CELL * (REACH + 0.1) },
     },
     vertexShader: /* glsl */ `
@@ -286,7 +290,7 @@ export function buildClouds(scene: THREE.Scene) {
         gl_Position = projectionMatrix * viewMatrix * vec4(c + (r * position.x + u * position.y) * at.w * 1.75, 1.0);
       }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D map; uniform vec3 horizon, lit, shade, sun, sunCol; uniform float far, night;
+      uniform sampler2D map; uniform vec3 horizon, lit, shade, sun, sunCol; uniform float far, night, murk;
       varying float vNear; varying vec2 vUv, vQ; varying vec3 vUp, vSide, vIn; varying float vD, vH, vS;
       void main() {
         if (dot(vQ, vQ) > 0.98) discard; // the corners belong to the next picture
@@ -298,8 +302,9 @@ export function buildClouds(scene: THREE.Scene) {
         float l = clamp(0.24 + 0.22 * dot(n, sun) + 0.3 * vS + 0.26 * vH + (t.r - 0.5) * 0.5 + 0.12 * vQ.y, 0.0, 1.0);
         vec3 c = mix(shade, lit, l);
         // light shining through thin edges when the sun is behind
-        c += sunCol * (1.0 - night) * 0.7 * pow(max(dot(vIn, sun), 0.0), 9.0) * (1.0 - t.a);
+        c += sunCol * (1.0 - night) * (1.0 - murk) * 0.7 * pow(max(dot(vIn, sun), 0.0), 9.0) * (1.0 - t.a);
         c = mix(horizon, c, exp(-pow(vD * 0.000052, 2.0)));
+          c = mix(c, vec3(dot(horizon, vec3(0.3, 0.5, 0.2))) * (0.86 + 0.16 * dot(c, vec3(0.4))), murk * 0.88);
         gl_FragColor = vec4(c, a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -342,7 +347,10 @@ export function buildClouds(scene: THREE.Scene) {
         for (let a = -REACH; a <= REACH; a++)
           for (let b = -REACH; b <= REACH; b++) {
             const c = cloudAt(i + a, j + b, cover, seed);
-            if (c) list.push(c);
+            if (!c) continue;
+            // above the ground, also where the country itself is high
+            c.y = Math.max(c.y, heightAt(c.x, c.z) + 650);
+            list.push(c);
           }
         tick = 0;
       }

@@ -45,6 +45,7 @@ const UNDER: Undercarriage = {
   maxLoad: 1.2e6,
   maxStroke: 0.48,
   maxSink: 6.5,
+  steer: 0.9,
 };
 
 /** Standard atmosphere to 25 km. */

@@ -23,6 +23,7 @@ import { Jet } from './sim/f22';
 import { AutoFlight } from './sim/autoflight';
 import { Copilot, type Reach } from './sim/copilot';
 import { Flight, type Telemetry, WIND } from './sim/flight';
+import { GroundOps, WHEELS } from './sim/ground';
 import { type AirportId, AIRPORTS, frame, RWY, useAirport } from './sim/places';
 import { makePlan, PERF } from './sim/route';
 import type { SwitchId } from './sim/systems';
@@ -31,6 +32,10 @@ import { onProgress, restartProgress } from './world/assets';
 import { CAST_CABIN, CAST_GROUND } from './world/shadows';
 import { LEAN, surface } from './world/lean';
 import { mood } from './world/mood';
+import { type Now, weatherAt } from './world/weather';
+import { airfields, loadField } from './world/airfield';
+import { Greens, Tug } from './world/airfield/guide';
+import { Traffic } from './world/airfield/traffic';
 import { buildWorld, heightAt, isPaved } from './world/world';
 import { Panes } from './xr/panes';
 import { applyStep, Governor, prepareSession, STEPS } from './xr/quality';
@@ -143,9 +148,10 @@ const setup: Setup = (() => {
     from: 'ksba',
     to: 'koxr',
     cruise: 4500,
+    start: 'gate',
     crew: 'assist',
     look: 'f',
-    weather: 'breezy',
+    weather: 'live',
     time: 'day',
     clouds: 'random',
     sharp: true,
@@ -391,6 +397,10 @@ async function boot() {
   };
   const nav = new AutoFlight(heightAt),
     crew = new Copilot(),
+    ops = new GroundOps(),
+    greens = new Greens(scene),
+    tug = new Tug(scene, scene.environment),
+    traffic = new Traffic(scene, scene.environment),
     draft: EfbState['draft'] = { from: setup.from, to: setup.to, kind: setup.kind, cruise: setup.cruise };
 
   const last: Record<string, number> = {};
@@ -450,7 +460,7 @@ async function boot() {
         keep();
         home.sync();
         if (id === 'hour') blink(daylight);
-        else world.setClouds(setup.clouds);
+        else world.setClouds(coverNow());
         return;
       }
       if (id === 'flood') return flood(S.flood > 1.4 ? 0.2 : S.flood + 0.3);
@@ -477,7 +487,15 @@ async function boot() {
         store('muted', sound.muted ? '1' : '0');
         return banner(sound.muted ? 'SOUND OFF' : 'SOUND ON', '#cfe3ff', 1.5);
       }
+      if (id === 'ops:go') return depart();
+      if (id === 'ops:gate') return blink(() => void restartAtGate());
+      if (id === 'ops:auto') {
+        ops.auto = !ops.auto;
+        if (!ops.auto) flight.ctl.brakeL = flight.ctl.brakeR = 0;
+        return banner(ops.auto ? 'COPILOT TAXIS' : 'YOU HAVE CONTROL', '#cfe3ff', 2);
+      }
       if (id === 'rwy' || id === 'final') {
+        leaveGround();
         const start = id === 'rwy',
           // the destination, if its ground is there already
           to = world.extended || AIRPORTS[setup.to].region !== 'ksba' || setup.to === 'ksba' ? setup.to : setup.from;
@@ -514,11 +532,13 @@ async function boot() {
         banner(S.rate > 1 ? `TIME x${S.rate}` : 'NORMAL TIME', '#cfe3ff', 1.5);
       } else if (id.startsWith('skip:')) skip(id === 'skip:final');
       else if (id === 'weather') {
-        const w: Weather[] = ['calm', 'breezy', 'gusty'];
-        setup.weather = w[(w.indexOf(setup.weather) + 1) % 3];
+        const w: Weather[] = ['live', 'calm', 'breezy', 'gusty'];
+        setup.weather = w[(w.indexOf(setup.weather) + 1) % 4];
         keep();
         home.sync();
         weather();
+        world.setClouds(coverNow());
+        void askWeather(true);
       } else if (id === 'home') {
         S.flying = false;
         ui.hidden = false;
@@ -542,6 +562,8 @@ async function boot() {
         })();
       } else if (id === 'start') flight.start();
       else if (id === 'park') {
+        if (ops.phase === 'gate') return depart();
+        if (ops.phase === 'push') return banner('Wait for the ground crew', '#cfe3ff', 2);
         if (plane.liner) (flight as Airliner).sys.press('park', flight.onGround);
         else flight.ctl.park = !flight.ctl.park;
       } else if (id === 'lights') {
@@ -654,8 +676,34 @@ async function boot() {
     S.reflect = true;
   }
   /** Wind and rough air, set after every restart. */
+  let today: Now | null = null;
+  /** Ask for the real weather, and use it once it is there. Without an answer it stays an ordinary day. */
+  async function askWeather(tell = false) {
+    const id = setup.from;
+    if (setup.weather !== 'live') return;
+    const now = await weatherAt(id);
+    if (setup.weather !== 'live' || setup.from !== id) return;
+    today = now;
+    weather();
+    world.setClouds(coverNow());
+    if (tell) banner(now ? now.text : 'No weather report. Breezy.', '#cfe3ff', 4);
+  }
+  const coverNow = () => (today && setup.clouds === 'random' ? today.clouds : setup.clouds);
   function weather() {
-    const [wind, rough] = { calm: [0.15, 0.1], breezy: [1, 1], gusty: [2.2, 2.2] }[setup.weather];
+    const live = setup.weather === 'live' && AIRPORTS[setup.from].region === frame.region ? today : null;
+    const grey = live?.grey ?? 0,
+      haze = live?.haze ?? 0;
+    if (grey !== world.grey || haze !== world.haze) {
+      world.grey = grey;
+      world.haze = haze;
+      world.setTime(setup.time, S.flood);
+    }
+    if (live) {
+      flight.wind.set(live.wind[0], 0, live.wind[1]);
+      S.rough = flight.turbulence = live.rough;
+      return;
+    }
+    const [wind, rough] = { calm: [0.15, 0.1], breezy: [1, 1], gusty: [2.2, 2.2], live: [1, 1] }[setup.weather];
     flight.wind
       .copy(WIND)
       .applyAxisAngle(up.set(0, 1, 0), -RWY.rot)
@@ -823,6 +871,100 @@ async function boot() {
     return out;
   };
 
+  // ---------- on the ground ----------
+  /** the jet bridge that belongs to the player's stand */
+  const gangway = () => {
+    if (!ops.stand?.bridge || !ops.field) return;
+    airfields.get(ops.field.id)?.apron.bridge(ops.stand, ops.bridge, 'a320');
+  };
+  let bridged = -1;
+  function leaveGround() {
+    if (ops.stand && ops.bridge) {
+      ops.bridge = 0;
+      gangway();
+    }
+    ops.off();
+    nav.taxiing = false;
+    greens.update(1, () => []);
+    tug.update(0, { p: [0, 0], hdg: 0 });
+  }
+  /** Brake released at the gate. */
+  function depart() {
+    if (ops.phase !== 'gate') return;
+    ops.auto = crew.mode === 'fly';
+    ops.leave(flight);
+    if (plane.liner) input.lights = setup.time !== 'day';
+  }
+  /** Put the aircraft on a stand of the departure airport. False when its layout is not known. */
+  async function toGate() {
+    leaveGround();
+    const field = await loadField(setup.from);
+    if (!field || !ops.park(field, flight, kindNow())) return false;
+    const s = ops.stand.p[ops.stand.p.length - 1];
+    airfields.get(setup.from)?.apron.clear(s, WHEELS[kindNow()].span);
+    bridged = -1;
+    nav.taxiing = true;
+    sound.reset(true);
+    input.letGo();
+    return true;
+  }
+  async function restartAtGate() {
+    nav.load(makePlan(setup.kind, setup.from, setup.to, setup.cruise, planHeight));
+    useAirport(setup.from);
+    flight.reset('runway');
+    weather();
+    alerts.reset();
+    crew.reset();
+    S.rate = 1;
+    await world.settle(flight.pos.x, flight.pos.z);
+    if (!(await toGate())) banner('No gate here: starting on the runway', '#ffb95e', 3);
+    efb.show('flight', false);
+  }
+  function groundStep(dt: number) {
+    // rolling out after landing: where to park
+    if (
+      nav.plan &&
+      nav.stage === 'landed' &&
+      ops.phase === 'off' &&
+      flight.onGround &&
+      !flight.crashed &&
+      !ops.route &&
+      flight.tel.gs < (plane.liner ? 48 : plane.jet ? 45 : 30) &&
+      !homeward
+    ) {
+      homeward = true;
+      const a = airfields.get(RWY.airport),
+        ok = ops.arrive(a?.f ?? null, flight, kindNow(), (q) => !!a?.apron.stands.has(q));
+      if (ok) {
+        ops.auto = crew.mode === 'fly';
+        ops.touch = Math.round(landedAt);
+        if (!ops.auto) flight.ctl.brakeL = flight.ctl.brakeR = 0;
+        a.apron.clear(ops.stand.p[ops.stand.p.length - 1], WHEELS[kindNow()].span);
+        flight.ctl.rev = 0;
+      }
+    }
+    if (nav.stage !== 'landed') homeward = false;
+    const e = ops.step(dt, flight);
+    nav.taxiing = ops.busy;
+    if (e) {
+      banner(e.text, e.colour ?? '#cfe3ff', e.secs ?? 3);
+      if (e.say === 'g.cleared') sound.cleared(kindNow());
+      else if (e.say) sound.say(['static', e.say, 'static']);
+    }
+    greens.update(dt, () => ops.greens(360));
+    if (ops.stand?.bridge && Math.abs(ops.bridge - bridged) > 1e-4) {
+      bridged = ops.bridge;
+      gangway();
+    }
+    if (ops.phase === 'push' || tugged) {
+      tugged = ops.tug > 0.01;
+      tug.update(ops.tug, ops.tugAt(flight));
+    }
+  }
+  let homeward = false,
+    tugged = false,
+    landedAt = 0;
+
   // ---------- the flight plan ----------
   function autopilot() {
     const f = flight as Airliner;
@@ -987,10 +1129,14 @@ async function boot() {
     nav.load(makePlan(setup.kind, setup.from, setup.to, setup.cruise, planHeight));
     fly(setup.kind);
     daylight();
-    world.setClouds(setup.clouds);
+    // not worth waiting for: it may arrive during the first seconds
+    void askWeather();
+    world.setClouds(coverNow());
     crew.reset();
     efb.page = 'flight';
     await Promise.race([world.settle(flight.pos.x, flight.pos.z), wait(20000)]);
+    if (setup.start === 'gate') await toGate();
+    else leaveGround();
     S.warm = 5;
     // a few pictures behind the dark screen: shaders and textures reach the graphics chip now
     await steady();
@@ -1028,6 +1174,7 @@ async function boot() {
 
   /** Change aircraft: starts on the runway, ready to go. */
   function fly(id: PlaneId) {
+    leaveGround();
     plane = planes[id];
     flight = plane.flight;
     useAirport(setup.from);
@@ -1185,6 +1332,7 @@ async function boot() {
   function assist(dt: number) {
     if (!nav.plan) return;
     nav.navigate(flight);
+    if (ops.busy) return;
     if (plane.liner) nav.flyLiner(flight as Airliner, dt);
     else nav.fly(flight, dt, plane.jet ? 'f22' : 'c172');
   }
@@ -1248,6 +1396,7 @@ async function boot() {
       if (e.type === 'touchdown') {
         sound.touchdown(-e.vs, isPaved(flight.pos.x, flight.pos.z));
         const fpm = Math.round(-e.vs * 196.85);
+        landedAt = fpm;
         banner(`${fpm} fpm`, fpm < 200 ? '#9f9' : fpm < 450 ? '#fd0' : '#f84', 3);
       } else {
         sound.crash();
@@ -1256,6 +1405,12 @@ async function boot() {
       }
     }
     input.update(dt);
+    if (live) {
+      // pedals or brakes moved by hand: the pilot steers again
+      if (ops.auto && crew.mode !== 'fly' && Math.max(Math.abs(flight.ctl.rud), flight.ctl.brakeL) > 0.35)
+        input.act('ops:auto');
+      groundStep(dt);
+    }
     if (live) {
       assist(dt);
       if (!plane.jet || plane.liner) copilotActs(dt);
@@ -1271,6 +1426,24 @@ async function boot() {
     if (S.warm > 0) S.warm--;
     for (const l of lamps[kindNow()]) l.visible = l.intensity > 0 || S.warm > 0;
     world.update(flight, S.time);
+    if (live) {
+      // others move at the airport the player is at, or is flying to
+      const a = airfields.get(RWY.airport),
+        d = Math.hypot(flight.pos.x - RWY.x, flight.pos.z - RWY.z);
+      traffic.use(a && d < 16000 ? a.f : null, () =>
+        a.f.stands.filter((s) => !a.apron.stands.has(s) && s !== ops.stand),
+      );
+      traffic.update(dt, {
+        x: flight.pos.x,
+        z: flight.pos.z,
+        up: t.agl,
+        first:
+          ops.phase === 'ready' ||
+          (ops.phase === 'off' && (flight.onGround || d < 9000)) ||
+          (ops.phase === 'taxi' && ops.left < 420) ||
+          (ops.phase === 'taxiIn' && ops.along < 160),
+      });
+    }
     for (const p of parked) p.visible = frame.region === 'ksba' && p.position.distanceToSquared(flight.pos) < 1.4e6;
     // clouds are bumpy inside
     if (live) flight.turbulence = S.rough + world.inCloud * 1.3;
@@ -1285,6 +1458,8 @@ async function boot() {
         flight,
         nav,
         crew,
+        ops,
+        start: setup.start,
         kind: kindNow(),
         look: setup.look,
         rate: S.rate,
@@ -1370,6 +1545,7 @@ async function boot() {
         dt,
         stall: alerts.stall,
         chime: alerts.chime,
+        taxi: ops.busy,
       });
     }
     // messages that stay until the situation is resolved
@@ -1378,24 +1554,30 @@ async function boot() {
       : flight.starting > 0
         ? 'Starting…'
         : plane.liner && flight.onGround && !flight.running
-          ? (flight as Airliner).sys.dc
-            ? ''
-            : 'COLD AND DARK  ·  overhead: BAT 1 and BAT 2 on'
-          : !flight.running
-            ? flight.fuel > 0
-              ? `ENGINE OFF  ·  ${xr ? 'X, then START ENGINE' : 'press I'}`
-              : 'OUT OF FUEL'
-            : offMap(flight.pos)
-              ? 'EDGE OF THE MAP  ·  turn back'
-              : plane.liner && ((flight as Airliner).floor || (flight as Airliner).slow)
-                ? `TOO SLOW${flight.ctl.flaps < 4 ? ' FOR THESE FLAPS  ·  add flaps' : '  ·  add thrust'}${(flight as Airliner).floor ? '  ·  automatic power' : ''}`
-                : plane.liner &&
-                    (flight as Airliner).ap.athr &&
-                    !flight.onGround &&
-                    t.agl > 450 &&
-                    flight.ctl.thr > A320.clb + 0.03
-                  ? 'AUTOTHRUST WAITS  ·  thrust back to CL'
-                  : '';
+          ? ops.phase === 'gate'
+            ? `READY FOR PUSHBACK  ·  ${xr ? 'A button' : 'press P'}`
+            : (flight as Airliner).sys.dc
+              ? ''
+              : 'COLD AND DARK  ·  overhead: BAT 1 and BAT 2 on'
+          : ops.phase === 'gate'
+            ? `PARKED  ·  ${xr ? 'A button' : 'press P'}: brake off`
+            : ops.phase === 'dock'
+              ? ops.stop > 1.5
+                ? `STOP IN ${Math.round(ops.stop)} m`
+                : 'STOP  ·  brakes'
+              : !flight.running
+                ? flight.fuel > 0
+                  ? `ENGINE OFF  ·  ${xr ? 'X, then START ENGINE' : 'press I'}`
+                  : 'OUT OF FUEL'
+                : plane.liner && ((flight as Airliner).floor || (flight as Airliner).slow)
+                  ? `TOO SLOW${flight.ctl.flaps < 4 ? ' FOR THESE FLAPS  ·  add flaps' : '  ·  add thrust'}${(flight as Airliner).floor ? '  ·  automatic power' : ''}`
+                  : plane.liner &&
+                      (flight as Airliner).ap.athr &&
+                      !flight.onGround &&
+                      t.agl > 450 &&
+                      flight.ctl.thr > A320.clb + 0.03
+                    ? 'AUTOTHRUST WAITS  ·  thrust back to CL'
+                    : '';
     if (msgT > 0) msgT -= dt;
     if (msgT <= 0 && (want !== sticky || msgT > -1)) {
       msgT = -1;
@@ -1437,7 +1619,7 @@ async function boot() {
     if (ticks < 8 && ++ticks === 8) {
       ready();
       if (setup.time !== 'day') daylight();
-      world.setClouds(setup.clouds);
+      world.setClouds(coverNow());
     }
   });
   (window as any).__sim = {
@@ -1451,6 +1633,8 @@ async function boot() {
     efb,
     nav,
     crew,
+    ops,
+    traffic,
     setup,
     begin,
     sound,
@@ -1474,15 +1658,6 @@ async function boot() {
       return plane.model;
     },
   };
-}
-
-/** Close to the end of the scenery. */
-function offMap(p: THREE.Vector3) {
-  const m = 36000;
-  if (Math.abs(p.x) < m && Math.abs(p.z) < m) return false;
-  if (frame.region !== 'ksba') return true;
-  // the coast on to Los Angeles
-  return !(p.x > -m && p.x < 107500 && p.z > -189500 && p.z < m);
 }
 
 /** Smallest height above the terrain over the next 14 seconds on the present path, m. */

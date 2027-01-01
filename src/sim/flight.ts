@@ -62,6 +62,8 @@ export interface Undercarriage {
   /** compression at which a leg gives way, m, and hardest survivable touchdown, m/s */
   maxStroke: number;
   maxSink: number;
+  /** largest angle of the nose wheel, rad; 0.5 if left out */
+  steer?: number;
 }
 const C172_GEAR: Undercarriage = {
   gear: GEAR,
@@ -272,6 +274,31 @@ export class Flight {
     }
     this.placeOnRunway();
     this.update();
+  }
+
+  /** Angle of the nose wheel with full pedal: large for parking, small when fast. */
+  steerAngle(v: number) {
+    const big = this.under().steer;
+    return big ? big / (1 + Math.pow(v / 9, 1.6)) : 0.5 / (1 + v / 14);
+  }
+  /** Stand still at a place, nose towards `hdg` (clockwise from -z, rad). */
+  placeAt(x: number, z: number, hdg: number) {
+    this.hold(x, z, hdg, 0);
+    this.heldHeading = null;
+    this.onGround = true;
+    this.airborneFor = 0;
+  }
+  /** Moved by a tug: position and heading are given, `back` is the speed tail first, m/s. */
+  hold(x: number, z: number, hdg: number, back: number) {
+    const e = T.e.setFromQuaternion(this.q, 'YXZ');
+    this.q.setFromEuler(T.e.set(back || this.onGround ? clamp(e.x, -0.06, 0.06) : 0.0, -hdg, 0, 'YXZ'));
+    this.pos.x = x;
+    this.pos.z = z;
+    const ground = this.heightAt(x, z) + this.under().restH;
+    this.pos.y = Math.abs(this.pos.y - ground) > 0.4 ? ground : this.pos.y;
+    this.vel.set(-Math.sin(hdg) * back, clamp(this.vel.y, -0.3, 0.3), Math.cos(hdg) * back);
+    this.om.multiplyScalar(0.5);
+    this.heldHeading = null;
   }
 
   /** reset() works in the frame of the runway in use; this moves the result to where that runway really is. */
@@ -545,7 +572,7 @@ export class Flight {
       T.f.y = 0;
       if (T.f.lengthSq() < 1e-4) T.f.set(0, 0, -1);
       T.f.normalize();
-      if (g.steer) T.f.applyAxisAngle(UP, (-rud * 0.5) / (1 + T.vc.length() / 14));
+      if (g.steer) T.f.applyAxisAngle(UP, -rud * this.steerAngle(T.vc.length()));
       T.l.crossVectors(T.f, UP);
       const vlong = T.vc.dot(T.f),
         vlat = T.vc.dot(T.l),

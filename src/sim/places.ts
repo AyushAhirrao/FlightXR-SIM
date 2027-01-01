@@ -59,6 +59,8 @@ const GEO: Record<RegionId, { lat: number; lon: number; mlat: number; mlon: numb
   },
   mumbai: { lat: 19.0886468, lon: 72.86418435, mlat: 110692.8, mlon: 105378.6, hdg: 269.157 * D2R },
 };
+/** Origin, scale and heading of a region's frame. */
+export const geoOf = (r: RegionId) => GEO[r];
 /** Latitude and longitude to the region's frame. */
 export function fromLatLon(region: RegionId, lat: number, lon: number): [x: number, z: number] {
   const g = GEO[region],

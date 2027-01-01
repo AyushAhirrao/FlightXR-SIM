@@ -56,6 +56,7 @@ const UNDER: Undercarriage = {
   maxLoad: 3e6,
   maxStroke: 0.85,
   maxSink: 5.2,
+  steer: 1.05,
 };
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * clamp(k, 0, 1);
@@ -213,6 +214,31 @@ export class Airliner extends Flight {
     this.sys.sw.park = c.park ? 1 : 0;
     this.placeOnRunway();
     this.update();
+  }
+
+  /** At the gate: engines off, power from the APU, ready for boarding. */
+  atGate() {
+    const s = this.sys;
+    s.ready();
+    s.eng.forEach((e) => Object.assign(e, { n1: 0, n2: 0, egt: 30, lit: false, run: false }));
+    s.sw.eng1 = s.sw.eng2 = 0;
+    s.sw.apumaster = s.sw.apustart = s.sw.apubleed = 1;
+    s.apu = 100;
+    s.sw.landL = s.sw.landR = s.sw.nose = s.sw.strobe = 0;
+    s.sw.park = 1;
+    s.rev++;
+    this.running = false;
+    this.ctl.park = true;
+    this.ctl.flaps = this.conf = 0;
+  }
+  /** Arrived: fuel off, APU keeps the lights on. */
+  shutDown() {
+    const s = this.sys;
+    s.sw.apumaster = s.sw.apustart = s.sw.apubleed = 1;
+    s.apu = 100;
+    s.sw.eng1 = s.sw.eng2 = 0;
+    s.sw.landL = s.sw.landR = s.sw.nose = s.sw.strobe = 0;
+    s.rev++;
   }
 
   /** Parked with everything off. */
