@@ -43,6 +43,29 @@ def download(name, a):
     raise SystemExit('no answer for ' + name)
 
 
+def roads(name, a):
+    """main roads around the airport, and the service roads on it"""
+    path = os.path.join(CACHE, name + '_roads.json')
+    if not os.path.exists(path):
+        r = a['radius']
+        q = (f'[out:json][timeout:90];(way["highway"~"^(motorway|trunk|primary|secondary|motorway_link|trunk_link)$"]'
+             f'(around:{r + 1800},{a["lat"]},{a["lon"]});way["highway"="service"](around:{r},{a["lat"]},{a["lon"]}););out geom tags;')
+        for k in range(8):
+            try:
+                req = urllib.request.Request(SERVERS[k % 2], urllib.parse.urlencode({'data': q}).encode(),
+                                             {'User-Agent': 'scenery-bake/1.0'})
+                d = urllib.request.urlopen(req, timeout=120).read()
+                json.loads(d)
+                open(path, 'wb').write(d)
+                break
+            except Exception as e:
+                print(name, 'roads', e, flush=True)
+                time.sleep(8 * (k + 1))
+        else:
+            raise SystemExit('no roads for ' + name)
+    return json.load(open(path))['elements']
+
+
 def number(v, default):
     m = re.match(r'\s*([\d.]+)', str(v or ''))
     return float(m.group(1)) if m else default
@@ -58,7 +81,7 @@ def bake(name, a):
     E7 = 1e7
     pt = lambda p: [round((p['lat'] - a['lat']) * E7), round((p['lon'] - a['lon']) * E7)]
     flat = lambda ps: [v for p in ps for v in pt(p)]
-    out = {k: [] for k in ('runways', 'taxi', 'hold', 'apron', 'stands', 'bridges', 'terminals', 'hangars', 'towers', 'socks')}
+    out = {k: [] for k in ('runways', 'taxi', 'hold', 'apron', 'stands', 'bridges', 'terminals', 'hangars', 'towers', 'socks', 'roads')}
 
     def rings(e):
         """outlines of an area: a closed way, or the outer members of a relation"""
@@ -111,6 +134,39 @@ def bake(name, a):
                 out['towers'].append([height(t, 0)] + pt(p))
         elif kind == 'windsock' and e['type'] == 'node':
             out['socks'].append(pt(e))
+    # roads: kind (2 motorway, 1 main road, 0 service road on the airport), lanes, one-way, points
+    areas = [[(p['lat'], p['lon']) for p in r] for e in d if e.get('tags', {}).get('aeroway') == 'apron' for r in rings(e)]
+
+    def on_apron(p):
+        for r in areas:
+            c = False
+            for i in range(len(r)):
+                (y0, x0), (y1, x1) = r[i - 1], r[i]
+                if (y0 > p['lat']) != (y1 > p['lat']) and p['lon'] < (x1 - x0) * (p['lat'] - y0) / (y1 - y0) + x0:
+                    c = not c
+            if c:
+                return True
+        return False
+
+    for e in roads(name, a):
+        t, g = e.get('tags', {}), e.get('geometry') or []
+        h = t.get('highway', '')
+        if len(g) < 2 or t.get('tunnel') == 'yes':
+            continue
+        if h == 'service':
+            inside = sum(on_apron(p) for p in g)
+            if inside < len(g) * 0.6 and t.get('access') not in ('private', 'no') or t.get('service') in ('parking_aisle', 'driveway') or inside == 0:
+                continue
+            kind = 0
+        else:
+            kind = 2 if h.startswith(('motorway', 'trunk')) else 1
+        one = 1 if t.get('oneway') == 'yes' or h.startswith('motorway') else 0
+        lanes = int(number(t.get('lanes'), 1 if 'link' in h or kind == 0 else 3 if kind == 2 else 4))
+        keep = [g[0]]
+        for p in g[1:-1]:  # points closer than 12 m say nothing
+            if math.hypot((p['lat'] - keep[-1]['lat']) * 111000, (p['lon'] - keep[-1]['lon']) * 92000) > 12:
+                keep.append(p)
+        out['roads'].append([kind, max(1, min(8, lanes)), one] + flat(keep + [g[-1]]))
     out = {'lat': a['lat'], 'lon': a['lon'], **out}
     path = os.path.join(HERE, '..', 'public', 'scenery', a['region'], 'fields')
     os.makedirs(path, exist_ok=True)

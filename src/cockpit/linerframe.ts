@@ -78,10 +78,10 @@ const WINDOWS: { front: boolean; c: P2[]; r: number; far: number }[] = [
   {
     front: true,
     c: [
-      [0.028, 0.55],
+      [0.046, 0.55],
       [0.965, 0.465],
       [0.745, 1.085],
-      [0.028, 1.15],
+      [0.046, 1.15],
     ],
     r: 0.03,
     far: 2.68,
@@ -170,13 +170,13 @@ const LIVERY = /* glsl */ `
 `;
 const WALL_TONE = /* glsl */ `
   float axW = abs(vB.x), stW = vB.z + ${A320_CG.toFixed(1)};
-  vec3 tone = mix(vec3(0.15, 0.178, 0.205), vec3(0.37, 0.41, 0.445), smoothstep(0.1, 0.75, vB.y));
+  vec3 tone = mix(vec3(0.082, 0.1, 0.12), vec3(0.168, 0.192, 0.216), smoothstep(0.1, 0.75, vB.y));
   // ceiling panels begin above a dark trim band over the windows; the centre post has a dark cover
   float edge = max(fwidth(vB.y), 0.0006), band = smoothstep(1.178 - edge, 1.178 + edge, vB.y);
   float roof = smoothstep(1.262 - edge, 1.262 + edge, vB.y);
   tone = mix(tone, vec3(0.05, 0.057, 0.064), band * (1.0 - roof));
-  tone = mix(tone, vec3(0.33, 0.355, 0.375), roof);
-  tone = mix(tone, vec3(0.05, 0.057, 0.064), (1.0 - smoothstep(0.026, 0.030, axW)) * step(stW, 2.6));
+  tone = mix(tone, vec3(0.15, 0.166, 0.18), roof);
+  tone = mix(tone, vec3(0.05, 0.057, 0.064), (1.0 - smoothstep(0.043, 0.047, axW)) * step(stW, 2.6));
   diffuseColor.rgb = tone;
 `;
 const LINER =
@@ -457,7 +457,7 @@ export function buildLinerframe() {
     add(g, new THREE.MeshPhysicalMaterial({ color: 0x9a9ea2, ...gloss })).position.copy(V(0, -1.72, 16.6));
   }
   {
-    const look = { roughness: 0.36, envMapIntensity: 1.3 },
+    const look = { roughness: 0.42, envMapIntensity: 1.15 },
       r = returns();
     parts.liner = add(
       innerWall(),
