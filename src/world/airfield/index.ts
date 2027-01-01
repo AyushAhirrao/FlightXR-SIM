@@ -44,7 +44,7 @@ export interface Airfield {
   /** what cannot be driven through */
   solid: Solids;
   /** everything that depends on where the player is */
-  update(dt: number, x: number, z: number, up: number, planes?: Block[][]): void;
+  update(dt: number, x: number, z: number, up: number, planes?: Block[][], soon?: Block[][]): void;
   /** the hour has changed: shadows fall elsewhere */
   relight(): void;
 }
@@ -95,9 +95,9 @@ export async function buildAirfield(
       apron,
       cars,
       solid,
-      update(dt, x, z, up, planes) {
+      update(dt, x, z, up, planes, soon) {
         apron.update(x, z, up);
-        cars.update(dt, x, z, up, planes);
+        cars.update(dt, x, z, up, planes, soon);
       },
       relight() {
         shade.draw();

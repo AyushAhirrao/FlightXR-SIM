@@ -164,6 +164,10 @@ export class Cars {
   private tick = 0;
   private joins = new Map<string, { q: Road; dir: number }[]>();
   private r: () => number;
+  private roads: Road[] = [];
+  /** where the player is */
+  private px = 0;
+  private pz = 0;
   constructor(
     private to: THREE.Object3D,
     f: Field,
@@ -185,6 +189,7 @@ export class Cars {
         if (!this.joins.has(k)) this.joins.set(k, []);
         this.joins.get(k).push({ q, dir });
       });
+    this.roads = roads;
     // service roads first, then the busiest and nearest ones
     const wish = (q: Road & { d: number }) => (q.kind === 0 ? 0 : q.kind === 2 ? q.d * 0.6 : q.d);
     roads.sort((p, q) => wish(p) - wish(q));
@@ -241,7 +246,7 @@ export class Cars {
   private cells = new Map<number, Car[]>();
   private static key = (x: number, z: number) => Math.floor(x / 32) * 65536 + Math.floor(z / 32);
   /** How fast a car may go, for everything in front of it. */
-  private allowed(c: Car, planes: Block[][]) {
+  private allowed(c: Car, planes: Block[][], soon: Block[][]) {
     let v = c.v;
     const sin = Math.sin(c.h),
       cos = Math.cos(c.h),
@@ -282,6 +287,17 @@ export class Cars {
           }
         }
     if (c.down < 2)
+      for (const p of soon) {
+        if (!p.some((q) => Math.hypot(q.ring[0][0] - c.x, q.ring[0][1] - c.z) < 60)) continue;
+        // already in the way: out of it, and quickly
+        if (touch([this.block(c)], p)) continue;
+        for (const q of [4, 9, 17, 27])
+          if (touch([this.block(c, q)], p)) {
+            v = Math.min(v, q <= 4 ? 0 : (q - 6) * 0.35);
+            break;
+          }
+      }
+    if (c.down < 2)
       for (const p of planes) {
         if (Math.hypot(p[0].ring[0][0] - c.x, p[0].ring[0][1] - c.z) > 90) continue;
         for (const q of [3, 8, 16, 26])
@@ -291,6 +307,34 @@ export class Cars {
           }
       }
     return v;
+  }
+  /** To another road of the same sort, out of sight and not on top of anybody. */
+  private elsewhere(c: Car) {
+    c.stuck = 0;
+    for (let t = 0; t < 30; t++) {
+      const q = this.roads[Math.floor(this.r() * this.roads.length)];
+      if ((q.kind === 0) !== (c.road.kind === 0)) continue;
+      const s = this.r() * length(q);
+      let i = 0;
+      while (i < q.at.length - 2 && s > q.at[i + 1]) i++;
+      const k = (s - q.at[i]) / (q.at[i + 1] - q.at[i] || 1),
+        x = q.p[i][0] + (q.p[i + 1][0] - q.p[i][0]) * k,
+        z = q.p[i][1] + (q.p[i + 1][1] - q.p[i][1]) * k;
+      if (Math.hypot(x - this.px, z - this.pz) < 250 || this.list.some((o) => Math.hypot(o.x - x, o.z - z) < 25))
+        continue;
+      c.v *= pace(q) / pace(c.road);
+      c.road = q;
+      c.s = s;
+      c.i = i;
+      c.dir = q.one || this.r() < 0.5 ? 1 : -1;
+      c.lane = Math.min(c.lane, each(q) - 1);
+      c.side = sideOf(q, c.lane);
+      c.x = x;
+      c.z = z;
+      return;
+    }
+    // no room anywhere: wait here
+    c.s = Math.max(0, Math.min(length(c.road), c.s));
   }
   /** At the end of a road: into the next one, or back. */
   private turn(c: Car) {
@@ -307,7 +351,11 @@ export class Cars {
       c.v *= pace(q) / pace(from);
       c.road = q;
       c.dir = dir;
-    } else if (!from.one) c.dir = -c.dir;
+    } else if (!from.one) {
+      // turns round on the spot, and then moves over to its own side
+      c.dir = -c.dir;
+      c.side = -c.side;
+    } else return this.elsewhere(c);
     c.lane = Math.min(c.lane, each(c.road) - 1);
     const l = length(c.road);
     c.s = Math.max(0, Math.min(l, c.dir > 0 ? over : l - over));
@@ -344,9 +392,11 @@ export class Cars {
   private up = new THREE.Vector3(0, 1, 0);
   private late = 0;
 
-  /** `planes`: aircraft that are on the ground and may be in the way. */
-  update(dt: number, x: number, z: number, up: number, planes: Block[][] = []) {
+  /** `planes`: aircraft on the ground that may be in the way; `soon`: where they are about to be. */
+  update(dt: number, x: number, z: number, up: number, planes: Block[][] = [], soon: Block[][] = []) {
     if (!this.list.length) return;
+    this.px = x;
+    this.pz = z;
     this.late += dt;
     const c0 = this.list[0].road.p[0],
       away = Math.hypot(c0[0] - x, c0[1] - z, up);
@@ -373,15 +423,13 @@ export class Cars {
       else this.cells.set(k, [c]);
     }
     for (const c of this.list) {
-      const v = this.allowed(c, planes);
+      const v = this.allowed(c, planes, soon);
       c.now += THREE.MathUtils.clamp(v - c.now, -9 * dt, 2.2 * dt);
       if (v === 0 && c.now < 0.6) c.now = 0;
       c.stuck = c.now < 0.2 ? c.stuck + dt : 0;
       // nobody gives way for ever
       if (c.stuck > (c.d > 200 ? 12 : 45)) {
-        c.stuck = 0;
-        c.s = this.r() * length(c.road);
-        c.i = 0;
+        this.elsewhere(c);
       }
     }
     for (let id = 0; id < this.list.length; id++) {

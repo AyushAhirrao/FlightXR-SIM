@@ -19,7 +19,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm run test",
-    "test:xr": "vite build && node tests/e2e/xr.mjs"
+    "test:xr": "vite build && node tests/e2e/xr.mjs",
+    "test:flight": "vite build && node tests/e2e/flight.mjs"
   },
   "dependencies": {
     "three": "^0.188.0"

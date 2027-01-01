@@ -35,7 +35,7 @@ import { LEAN, surface } from './world/lean';
 import { city } from './world/scenery';
 import { Contact } from './sim/contact';
 import { type Pt, resample } from './sim/field';
-import { along, type Block, type Solid, touch } from './sim/solid';
+import { along, type Block, box, type Solid, touch } from './sim/solid';
 import { mood, sky } from './world/mood';
 import { type Now, weatherAt } from './world/weather';
 import { airfields, loadField } from './world/airfield';
@@ -1005,24 +1005,41 @@ async function boot() {
     const text = contact.step(dt, flight, kindNow(), inTheWay);
     if (text) banner(text, '#ffb95e', 3);
   }
-  /** Ground that the player's aircraft covers on its way, low for the wheels and engines, higher for the wings. */
+  /** Ground that the player's aircraft covers on its way: wheels and engines low, wings higher, and in bends the nose and the
+   * tail swing out beyond the line that the wheels follow. */
   const swept = (p: Pt[]): Block[] => {
     const w = WHEELS[kindNow()].span,
-      q = resample(p, 24),
-      high = plane.liner ? 2.2 : plane.jet ? 1.5 : 1.8;
+      q = resample(p, 12),
+      high = plane.liner ? 2.2 : plane.jet ? 1.5 : 1.8,
+      [front, back, wide] = plane.liner ? [18, 20, 7] : plane.jet ? [11, 9, 5] : [3, 6, 3];
     return q.slice(1).flatMap((b, i) => {
-      const y = heightAt(...b);
+      const a = q[i],
+        y = heightAt(...b),
+        way = Math.atan2(b[0] - a[0], -(b[1] - a[1])),
+        at = (d: number): Pt => [b[0] + Math.sin(way) * d, b[1] - Math.cos(way) * d];
       return [
-        ...along([q[i], b], plane.liner ? 15 : plane.jet ? 9 : 4, y - 1, y + 4),
-        ...along([q[i], b], w + 4, y + high, y + 12),
+        ...along([a, b], plane.liner ? 15 : plane.jet ? 9 : 4, y - 1, y + 4),
+        ...along([a, b], w + 4, y + high, y + 12),
+        box(at((front - back) / 2), way, wide, front + back, y - 1, y + 7),
       ];
     });
   };
 
-  let looked = 0;
+  let looked = 0,
+    cleared: typeof ops.route = null,
+    /** ground that the aircraft is about to cover: others keep out of it */
+    soon: Block[] = [];
   /** How much of the taxi route ahead is free of others: the copilot stops there, and the player is told. */
   function lookAhead(dt: number) {
-    if (!/taxi|dock/.test(ops.phase)) return void (ops.clear = Infinity);
+    if (!/taxi|dock/.test(ops.phase)) {
+      soon = [];
+      return void (ops.clear = Infinity);
+    }
+    // another way than the one that was cleared: nothing may stand on it either
+    if (ops.route && ops.route !== cleared) {
+      cleared = ops.route;
+      airfields.get(ops.field.id)?.apron.clear([1e9, 1e9], 0, swept(ops.route.p));
+    }
     if ((looked -= dt) > 0) return;
     looked = 0.25;
     const was = ops.clear,
@@ -1032,17 +1049,21 @@ async function boot() {
         (s) => s.parts,
       );
     ops.clear = Infinity;
+    soon = [];
     let last: Pt = [x, z],
-      d = 0;
+      d = 0,
+      free = true;
     for (const p of resample([last, ...ops.greens(nose + 75)], 6)) {
       const l = Math.hypot(p[0] - last[0], p[1] - last[1]);
       if (l < 1) continue;
       d += l;
-      const way = d > nose ? swept([last, p]) : [];
+      // from the wings on, not only from the nose
+      const way = swept([last, p]);
       last = p;
-      if (!there.some((t) => touch(way, t))) continue;
+      if (d < nose + 12 + flight.tel.gs * 2.2) soon.push(...way);
+      if (!free || d <= nose || !there.some((t) => touch(way, t))) continue;
       ops.clear = Math.max(0, d - nose - 12);
-      break;
+      free = false;
     }
     if (ops.clear < 30 && was > 30) banner('Traffic ahead: wait', '#ffb95e', 3);
   }
@@ -1514,10 +1535,12 @@ async function boot() {
     // a lamp that is off still costs time in every pixel, unless it is not there at all
     if (S.warm > 0) S.warm--;
     for (const l of lamps[kindNow()]) l.visible = l.intensity > 0 || S.warm > 0;
-    world.update(flight, S.time, [
-      ...(t.agl < 12 ? [Contact.body(flight, kindNow())] : []),
-      ...traffic.bodies().map((s) => s.parts),
-    ]);
+    world.update(
+      flight,
+      S.time,
+      [...(t.agl < 12 ? [Contact.body(flight, kindNow())] : []), ...traffic.bodies().map((s) => s.parts)],
+      [soon, ...traffic.soon()],
+    );
     if (live) {
       // others move at the airport the player is at, or is flying to
       const a = airfields.get(RWY.airport),

@@ -1,9 +1,9 @@
 // Other flights that move: one leaves, one arrives, over and over, with pauses. They keep off the runway while the player needs it
 // and stop for an aircraft in front of them.
 import * as THREE from 'three';
-import { bearing, dist, type Field, type Pt, resample, type Stand } from '../../sim/field';
+import { ahead, bearing, dist, type Field, type Pt, resample, type Stand } from '../../sim/field';
 import { fromRunway, toRunway } from '../../sim/places';
-import { aircraft, type Solid } from '../../sim/solid';
+import { aircraft, type Block, box, type Solid } from '../../sim/solid';
 import { SUN_DIR } from '../mood';
 import { heightAt } from '../terrain';
 import { Lamps } from './lights';
@@ -317,6 +317,19 @@ export class Traffic {
     return this.list
       .filter((m) => m.seen)
       .map((m) => ({ what: 'another aircraft', parts: aircraft(PLANES[m.type], [m.pos.x, m.pos.z], m.pos.y, m.hdg) }));
+  }
+  /** The ground in front of those that taxi. */
+  soon(): Block[][] {
+    return this.list
+      .filter((m) => m.seen && m.v > 0.3 && (m.act === 'in' || m.act === 'out'))
+      .map((m) => {
+        const p = PLANES[m.type],
+          l = 14 + m.v * 3;
+        return [
+          box(ahead([m.pos.x, m.pos.z], m.hdg, p.nose + l / 2), m.hdg, p.dia * 3, l, m.pos.y - 1, m.pos.y + 4),
+          box(ahead([m.pos.x, m.pos.z], m.hdg, l / 2 - p.len * 0.3), m.hdg, p.span + 2, l, m.pos.y + 1.8, m.pos.y + 9),
+        ];
+      });
   }
   /** On or near the runway right now. */
   get busy() {

@@ -19,6 +19,9 @@ Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor
 
 ## Testing without a headset
 
+`npm run test:flight` lets the copilot fly five whole flights, about nine times faster than real time, and fails if the aircraft
+touches anything.
+
 - `npm test`: flight model against handbook figures, handling, yoke geometry.
 - `npm run test:xr`: builds the app and drives it in Chrome or Brave with an emulated Quest 3 (IWER). Checks that each
   hand can grab and move the yoke, throttle and flaps. Not part of CI, because it needs a GPU browser.

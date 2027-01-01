@@ -54,8 +54,8 @@ export interface World {
   cabinEnv: THREE.Texture;
   readonly outer: OuterTerrain | undefined;
   fitShadows(cabin: THREE.Vector3, size: number, centre: THREE.Vector3, half?: number): void;
-  /** `near`: aircraft that road traffic has to mind. */
-  update(f: Flight, t: number, near?: Block[][]): void;
+  /** `near`: aircraft that road traffic has to mind; `soon`: where they are about to be. */
+  update(f: Flight, t: number, near?: Block[][], soon?: Block[][]): void;
   /** Load the country beyond the first 82 km square. `quick` when a loading screen is up. Resolves at once if done. */
   extend(quick?: boolean): Promise<void>;
   readonly extended: boolean;
@@ -258,7 +258,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
           fields.filter((q) => Math.hypot(q.a.x - x, q.a.z - z) < 32000).map((q) => (q.done ??= fetchField(q.a))),
         );
       },
-      update(f: Flight, t: number, near: Block[][]) {
+      update(f: Flight, t: number, near: Block[][], soon: Block[][]) {
         terrain.update(t, f.pos, f.vel);
         ext?.outer.update(f.pos, f.vel);
         for (const q of fields)
@@ -269,7 +269,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
         for (const l of lights) l.update(f.pos);
         const dt = Math.min(0.1, Math.max(0, t - was));
         was = t;
-        for (const a of airfields.values()) a.update(dt, f.pos.x, f.pos.z, f.tel.agl, near);
+        for (const a of airfields.values()) a.update(dt, f.pos.x, f.pos.z, f.tel.agl, near, soon);
         sock(t);
       },
     };
@@ -356,7 +356,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       // a short break between the heavy steps keeps the picture alive
       land = await loadLand(scene, renderer, () => new Promise((r) => setTimeout(r, 12)));
     },
-    update(f, t, near = []) {
+    update(f, t, near = [], soon = []) {
       sky.time.value = t % 1000;
       deep += (clouds.update(f.pos) - deep) * 0.06;
       sky.inside.value = deep;
@@ -397,7 +397,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
         origin.set(Math.round(f.pos.x / cell) * cell, 0, Math.round(f.pos.z / cell) * cell);
       scene.position.set(-origin.x, 0, -origin.z);
       sun.update(f.pos, f.q, f.tel.agl > 260, origin);
-      land?.update(f, t, near);
+      land?.update(f, t, near, soon);
       join();
       if (land) globe.update(f.pos, f.tel.agl);
     },
