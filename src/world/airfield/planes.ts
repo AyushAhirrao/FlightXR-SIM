@@ -357,7 +357,6 @@ const PART: Record<string, number> = {
   '0b0b0c': DARK,
   '141414': DARK,
 };
-const ask = (q: string) => new URLSearchParams(location.search).has(q);
 /** Take the outside of a finished aircraft, without lining, glass and lettering, and thin it out for use in numbers. */
 export async function adopt(
   kind: 'jet' | 'ga',
@@ -404,12 +403,12 @@ export async function adopt(
     }
     parts.push({ p: new Float32Array(P), i: new Uint32Array(I), part });
   });
-  const lod = [0.62, 0.17, 0.035].map((ratio, l) => {
+  const lod = (LOW_MEMORY ? [0.4, 0.09, 0.022] : [0.62, 0.17, 0.035]).map((ratio, l) => {
     const list = parts.map(({ p, i, part }) => {
       const want = Math.max(12, Math.floor((i.length * ratio) / 3) * 3),
         [ix] =
           i.length > 60
-            ? MeshoptSimplifier.simplify(i, p, 3, want, [0.004, 0.02, 0.09][l], l > 1 ? ['Prune'] : [])
+            ? MeshoptSimplifier.simplify(i, p, 3, want, [0.005, 0.03, 0.12][l], l > 1 ? ['Prune'] : [])
             : [i],
         g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(p, 3));
@@ -424,7 +423,6 @@ export async function adopt(
     g.computeBoundingSphere();
     return g;
   });
-  if (ask('fleet')) console.log('LOD', kind, lod.map((g) => g.attributes.position.count / 3).join(' '));
   bodies[kind] = { lod, up, nose: tip - wheel, len, dia };
 }
 

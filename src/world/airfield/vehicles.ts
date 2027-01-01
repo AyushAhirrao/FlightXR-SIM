@@ -119,7 +119,11 @@ const box = (
   r = 0.06,
   tilt = 0,
 ) => {
-  const g = new RoundedBoxGeometry(w, h, l, Math.max(w, h, l) > 1.2 ? 2 : 1, Math.min(r, w / 2.1, h / 2.1, l / 2.1));
+  const big = Math.max(w, h, l) > 1.2 && Math.min(w, h, l) > 0.2,
+    // rounded edges only where they can be seen
+    g = big
+      ? new RoundedBoxGeometry(w, h, l, 1, Math.min(r, w / 2.1, h / 2.1, l / 2.1))
+      : new THREE.BoxGeometry(w, h, l);
   if (tilt) g.rotateX(tilt);
   return finish(g.translate(x, y + h / 2, z), kind, colour);
 };
@@ -127,7 +131,7 @@ const box = (
 const axle = (x: number, z: number, r: number, w = 0.23, arch = true) =>
   [-1, 1].flatMap((s) => [
     finish(
-      new THREE.CylinderGeometry(r, r, w, 20).rotateZ(Math.PI / 2).translate(s * (x + 0.05 - w / 2), r, z),
+      new THREE.CylinderGeometry(r, r, w, 16).rotateZ(Math.PI / 2).translate(s * (x + 0.05 - w / 2), r, z),
       RUBBER,
       0x101011,
     ),
@@ -141,7 +145,7 @@ const axle = (x: number, z: number, r: number, w = 0.23, arch = true) =>
     ...(arch
       ? [
           finish(
-            new THREE.CylinderGeometry(r * 1.15, r * 1.15, w * 0.9, 24, 1, false)
+            new THREE.CylinderGeometry(r * 1.15, r * 1.15, w * 0.9, 16, 1, false)
               .rotateZ(Math.PI / 2)
               .translate(s * (x + 0.022 - w * 0.45), r * 1.06, z),
             RUBBER,
@@ -153,7 +157,7 @@ const axle = (x: number, z: number, r: number, w = 0.23, arch = true) =>
 const lamp = (x: number, y: number, z: number, w: number, h: number, kind: number) =>
   [-1, 1].map((s) =>
     finish(
-      new RoundedBoxGeometry(w, h, 0.08, 1, 0.02).translate(s * x, y, z),
+      new THREE.BoxGeometry(w, h, 0.08).translate(s * x, y, z),
       kind,
       kind === HEAD ? 0xe9edf0 : kind === TAIL ? 0x6d0a08 : 0xd9851a,
     ),
