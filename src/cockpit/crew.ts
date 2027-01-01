@@ -33,6 +33,12 @@ const GRIPS: Record<
   point: { f: [-0.1, 0.02, -1], p: [-0.3, -1, 0], at: [0.178, 0.004], bend: 1.15, index: 0.05, thumb: 0.5 },
   rest: { f: [-0.22, -0.2, -1], p: [0, -1, 0.15], at: [0, 0], bend: 0.38, index: 0.32, thumb: 0.1 },
 };
+/** A wrist given directly, in the cabin's axes, with the bend of fingers, first finger and thumb. */
+export interface Wrist {
+  p: THREE.Vector3;
+  q: THREE.Quaternion;
+  c: number[];
+}
 const v3 = () => new THREE.Vector3();
 const A = v3(),
   B = v3(),
@@ -64,6 +70,9 @@ export class CrewMember {
   private spine = { q: new THREE.Quaternion(), lean: 0, turn: 0, want: 0, way: new THREE.Vector3(0, 0, -1) };
   /** eye point of the seat, aircraft frame */
   readonly seat = v3();
+  /** parts of the head, left out when looking through its eyes */
+  private face: THREE.Object3D[] = [];
+  private suit = { value: 0 };
   /** where each hand rests, relative to the eye */
   idle: Record<Side, THREE.Vector3> = { L: v3(), R: v3() };
 
@@ -94,6 +103,8 @@ export class CrewMember {
       if (m.name.startsWith('hat') && look === 'f')
         m.visible = false; // off in the cockpit; his hair is not modelled under the cap
       else m.material = mats[m.name.startsWith('body') ? 'body' : 'head'];
+      if (!m.name.startsWith('body')) c.face.push(m);
+      else c.dress(m);
       m.frustumCulled = false;
       m.receiveShadow = m.castShadow = true;
     });
@@ -144,6 +155,38 @@ export class CrewMember {
     g.matrix.premultiply(inv);
     g.matrix.decompose(g.position, g.quaternion, g.scale);
     head.add(g);
+    this.face.push(g);
+  }
+
+  /** Cloth is told from skin by the bones it hangs on, so a uniform can become a flight suit. */
+  private dress(m: THREE.SkinnedMesh) {
+    const g = m.geometry,
+      at = g.attributes.skinIndex,
+      w = g.attributes.skinWeight,
+      bare = m.skeleton.bones.map((b) => /Hand|Finger|Head|Neck|Jaw/.test(b.name)),
+      skin = new Float32Array(at.count);
+    for (let i = 0; i < at.count; i++)
+      for (let k = 0; k < 4; k++) if (bare[at.getComponent(i, k)]) skin[i] += w.getComponent(i, k);
+    g.setAttribute('bare', new THREE.BufferAttribute(skin, 1));
+    (m.material as THREE.Material).onBeforeCompile = (s) => {
+      s.uniforms.uSuit = this.suit;
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float bare; varying float vBare;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBare = bare;');
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uSuit; varying float vBare;')
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          float lumC = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.062, 0.072, 0.045) * (0.75 + 1.6 * min(lumC, 0.25)), uSuit * (1.0 - smoothstep(0.5, 0.62, vBare)));`,
+        );
+    };
+  }
+  /** Seen from inside there is no head; `suit`: flight suit instead of the airline uniform. */
+  look(head: boolean, suit = false) {
+    for (const o of this.face) o.visible = head && !(o.name.startsWith('hat') && suit);
+    this.suit.value = suit ? 1 : 0;
   }
 
   private mid(a: string, b: string, out: THREE.Vector3) {
@@ -249,13 +292,20 @@ export class CrewMember {
         .copy(this.basis(f, p, new THREE.Quaternion()))
         .invert()
         .multiply(this.bones[`${s}_Hand`].getWorldQuaternion(new THREE.Quaternion()));
+      if (!this.place[s].lengthSq()) this.place[s].copy(this.bones[`${s}_Hand`].position);
       for (let i = 0; i <= 4; i++)
         ['', '1', '2'].forEach((n, j) => {
           const b = this.bones[`${s}_Finger${i}${n}`];
           if (b) this.fingers.push({ b, q: this.rest.get(b).clone(), s, k: i, f: [0.85, 1.05, 0.7][j] });
         });
+      const last = at('Finger12').sub(at('Finger11'));
+      this.reachOf[s]
+        .copy(at('Finger12').add(last.multiplyScalar(0.95)))
+        .sub(h)
+        .applyQuaternion(this.basis(f, p, new THREE.Quaternion()).invert());
     }
   }
+  private place = { L: v3(), R: v3() };
   private basis(f: THREE.Vector3, p: THREE.Vector3, out: THREE.Quaternion) {
     const y = v3().copy(p).addScaledVector(f, -p.dot(f)).normalize();
     return out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f, y, v3().crossVectors(f, y)));
@@ -282,9 +332,12 @@ export class CrewMember {
     out.c = [g.bend, g.index, g.thumb];
   }
 
-  private arm(s: Side) {
+  private arm(s: Side, exact = false) {
     const out = s === 'R' ? 1 : -1,
       h = this.hands[s];
+    // the wrist back where it belongs, before the arm is measured
+    this.bones[`${s}_Hand`].position.copy(this.place[s]);
+    this.bones[`${s}_Hand`].updateMatrixWorld(true);
     this.limb(`${s}_UpperArm`, `${s}_Forearm`, `${s}_Hand`, h.p, v3().set(out * 0.55, -1, 0.25));
     const fore = this.bones[`${s}_Forearm`],
       hand = this.bones[`${s}_Hand`];
@@ -296,6 +349,11 @@ export class CrewMember {
     fore.getWorldQuaternion(Q2).premultiply(half);
     fore.quaternion.copy(fore.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(Q2));
     fore.updateMatrixWorld(true);
+    hand.position.copy(this.place[s]);
+    if (exact) {
+      fore.updateMatrixWorld(true);
+      hand.position.copy(fore.worldToLocal(v3().copy(h.p)));
+    }
     hand.quaternion.copy(fore.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(h.q));
     for (const j of this.fingers) {
       if (j.s !== s) continue;
@@ -455,6 +513,66 @@ export class CrewMember {
     set('MJaw', -open, 0);
     if ((this.blink -= dt) < -0.13) this.blink = 1.5 + Math.random() * 4;
     this.root.position.y = this.eye.y - this.eyeOffset.y + Math.sin(this.t * 1.5) * 0.0012;
+    cabin.add(this.root);
+  }
+  /** Wrist for a hand drawn elsewhere: `f` along its fingers, `n` out of its palm, `tip` where the first finger ends. */
+  wrist(s: Side, f: THREE.Vector3, n: THREE.Vector3, tip: THREE.Vector3, c: number[], out: Wrist) {
+    this.basis(f, v3().copy(n).addScaledVector(f, -n.dot(f)).normalize(), out.q);
+    // the pointing finger of this figure, measured once, in the axes of its hand
+    out.p.copy(this.reachOf[s]).applyQuaternion(out.q).negate().add(tip);
+    out.q.multiply(this.frameOf[s]);
+    out.c = c;
+  }
+  /** from the wrist to the tip of the stretched first finger, in the axes fingers, palm, across */
+  private reachOf = { L: v3(), R: v3() };
+  private from: Record<Side, { was: string; k: number; p: THREE.Vector3; q: THREE.Quaternion }> = {
+    L: { was: '', k: 1, p: v3(), q: new THREE.Quaternion() },
+    R: { was: '', k: 1, p: v3(), q: new THREE.Quaternion() },
+  };
+
+  /**
+   * The player's own body: the back follows the head, each hand is where the controller or the held lever is, and the arm
+   * joins them. Arms that are a little too short grow at the wrist, under the cuff.
+   */
+  follow(dt: number, hands: Partial<Record<Side, Wrist | Hold>>, head: THREE.Vector3) {
+    if (!this.root.parent) return;
+    const cabin = this.root.parent;
+    this.root.removeFromParent();
+    const d = v3().copy(head).sub(this.eye),
+      flat = Math.hypot(d.x, d.z),
+      w = this.spine;
+    if (flat > 0.02) w.way.set(d.x / flat, 0, d.z / flat);
+    w.lean += (THREE.MathUtils.clamp(flat / 0.62, 0, 0.85) - w.lean) * (1 - Math.exp(-dt * 12));
+    this.root.position.copy(this.eye).sub(this.eyeOffset);
+    this.root.position.y += THREE.MathUtils.clamp(d.y + flat * flat * 0.7, -0.3, 0.12);
+    this.root.updateMatrixWorld(true);
+    this.bow(w.lean, 0);
+    const G: Wrist = { p: v3(), q: new THREE.Quaternion(), c: [0, 0, 0] };
+    for (const s of ['L', 'R'] as const) {
+      const to = hands[s] ?? this.lap(s),
+        h = this.hands[s],
+        b = this.from[s],
+        kind = 'p' in to ? 'free' : to.grip;
+      if ('p' in to) {
+        G.p.copy(to.p);
+        G.q.copy(to.q);
+        G.c = to.c;
+      } else this.goal(s, to, G);
+      // from one thing to the next in a short, smooth movement
+      if (b.was !== kind) {
+        b.was = kind;
+        b.k = 0;
+        b.p.copy(h.p);
+        b.q.copy(h.q);
+      }
+      b.k = Math.min(1, b.k + dt / (kind === 'rest' ? 0.5 : 0.16));
+      const e = b.k * b.k * (3 - 2 * b.k),
+        soft = 1 - Math.exp(-dt * 20);
+      h.p.lerpVectors(b.p, G.p, e);
+      h.q.slerpQuaternions(b.q, G.q, e);
+      h.c = h.c.map((c, i) => c + (G.c[i] - c) * soft);
+      this.arm(s, true);
+    }
     cabin.add(this.root);
   }
   dispose() {

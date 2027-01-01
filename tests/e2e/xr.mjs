@@ -630,7 +630,8 @@ try {
       },
       [id, out, twist],
     );
-    await wait(60);
+    // after a jump the hand waits until the controller is steady
+    await wait(240);
     // now that the attitude is known, correct the position
     for (let k = 0; k < 2; k++) {
       await page.evaluate(() => {
@@ -640,7 +641,7 @@ try {
           d = window.__to.clone().sub(s.input.hands.right.tip.clone().applyMatrix4(inv));
         c.position.set(c.position.x + d.x, c.position.y + d.y, c.position.z + d.z);
       });
-      await wait(60);
+      await wait(k ? 60 : 240);
     }
   };
   const ap = () =>
@@ -659,6 +660,23 @@ try {
     });
   await place('right', dk(0.3, -0.2, -0.3));
   await wait(500);
+  {
+    // a controller that falls asleep reports a made-up place near the head: the hand stays where it was
+    const at = () => page.evaluate(() => window.__sim.input.hands.right.pos.toArray().map((v) => +v.toFixed(3)));
+    const was = await at();
+    await page.evaluate(() => (window.__sim.input.hands.right.honest = true)); // the emulator calls every place a guess
+    await place('right', dk(0, 0.3, -0.1));
+    await wait(500);
+    assert.deepEqual(await at(), was, 'a sleeping controller does not move the hand');
+    await page.evaluate(() =>
+      Object.defineProperty(window.__sim.input.hands.right, 'honest', { value: false, writable: false }),
+    );
+    await wait(500);
+    assert.notDeepEqual(await at(), was, 'awake again, the hand follows');
+    assert.ok(await page.evaluate(() => !!window.__sim.me), 'the pilot has a body');
+    await place('right', dk(0.3, -0.2, -0.3));
+    await wait(400);
+  }
   const p0 = await ap();
   await reach('sw:autobrk', 0.03);
   assert.equal((await ap()).poke, 'sw:autobrk', 'the finger is over the switch');

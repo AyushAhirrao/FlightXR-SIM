@@ -69,6 +69,48 @@ const steps = (a: number, b: number, d: number) => {
   return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
 };
 
+type P2 = [number, number];
+/**
+ * The flight-deck windows; skin, lining, glass and shader all use these. Front ones in half width and height, side ones in
+ * station and height; `r`: corner radius, `far`: where the opening ends around the nose. The posts between them are slim.
+ */
+const WINDOWS: { front: boolean; c: P2[]; r: number; far: number }[] = [
+  {
+    front: true,
+    c: [
+      [0.04, 0.56],
+      [0.95, 0.475],
+      [0.735, 1.07],
+      [0.04, 1.135],
+    ],
+    r: 0.035,
+    far: 2.66,
+  },
+  {
+    front: false,
+    c: [
+      [2.055, 0.46],
+      [2.925, 0.46],
+      [2.97, 1.085],
+      [2.68, 1.1],
+    ],
+    r: 0.04,
+    far: 0.68,
+  },
+  {
+    front: false,
+    c: [
+      [3.0, 0.48],
+      [3.56, 0.64],
+      [3.5, 1.0],
+      [3.045, 1.085],
+    ],
+    r: 0.05,
+    far: 0.9,
+  },
+];
+const vec = ([x, y]: P2) => `vec2(${x.toFixed(4)}, ${y.toFixed(4)})`;
+
 const GLSL = /* glsl */ `
   varying vec3 vB;
   float edgeD(vec2 p, vec2 a, vec2 b) { vec2 d = normalize(b - a); return dot(p - a, vec2(d.y, -d.x)); }
@@ -79,14 +121,15 @@ const GLSL = /* glsl */ `
   }
   float boxD(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
   // where two limits meet the corner is rounded, as everywhere else
-  float meet(float a, float b) { float h = max(0.09 - abs(a - b), 0.0); return max(a, b) + h * h / 0.36; }
+  float meet(float a, float b) { float h = max(0.05 - abs(a - b), 0.0); return max(a, b) + h * h / 0.2; }
   // the six flight-deck windows; negative = glass
   float cockpit(vec3 b) {
-    float st = b.z + ${A320_CG.toFixed(1)}, ax = abs(b.x);
-    float front = meet(quadD(vec2(ax, b.y), vec2(0.045, 0.575), vec2(0.80, 0.50), vec2(0.70, 1.02), vec2(0.045, 1.085), 0.05), st - 2.62);
-    float s1 = meet(quadD(vec2(st, b.y), vec2(2.17, 0.47), vec2(2.92, 0.47), vec2(2.98, 1.05), vec2(2.47, 1.06), 0.06), 0.72 - ax);
-    float s2 = meet(quadD(vec2(st, b.y), vec2(3.0, 0.52), vec2(3.52, 0.66), vec2(3.46, 0.98), vec2(3.06, 1.05), 0.07), 0.9 - ax);
-    return min(front, min(s1, s2));
+    float st = b.z + ${A320_CG.toFixed(1)}, ax = abs(b.x), d = 9.0;
+    ${WINDOWS.map(
+      (w) =>
+        `d = min(d, meet(quadD(vec2(${w.front ? 'ax' : 'st'}, b.y), ${w.c.map(vec).join(', ')}, ${w.r.toFixed(3)}), ${w.front ? `st - ${w.far.toFixed(2)}` : `${w.far.toFixed(2)} - ax`}));`,
+    ).join('\n    ')}
+    return d;
   }
   float lineD(float d, float w) { float a = max(fwidth(d), 0.0008); return (1.0 - smoothstep(w, w + a, abs(d))) * min(1.0, w * 2.0 / a + 0.15); }
 `;
@@ -123,11 +166,19 @@ const LIVERY = /* glsl */ `
   for (int i = 0; i < 6; i++) seam = max(seam, lineD(st - (4.3 + float(i) * 5.33), 0.003) * 0.6);
   seam = max(seam, lineD(st - 0.95 , 0.003));
   col *= 1.0 - 0.5 * seam;
-  col = mix(vec3(0.012), col, smoothstep(0.022, 0.028, w)); // window seals
+  col = mix(vec3(0.012), col, smoothstep(0.014, 0.019, w)); // window seals
   diffuseColor.rgb = col;
 `;
 const WALL_TONE = /* glsl */ `
-  diffuseColor.rgb = mix(vec3(0.105, 0.128, 0.15), vec3(0.215, 0.24, 0.265), smoothstep(0.15, 1.25, vB.y));
+  float axW = abs(vB.x), stW = vB.z + ${A320_CG.toFixed(1)};
+  vec3 tone = mix(vec3(0.105, 0.128, 0.15), vec3(0.225, 0.262, 0.295), smoothstep(0.15, 1.05, vB.y));
+  // ceiling panels begin above a dark trim band over the windows; the centre post has a dark cover
+  float edge = max(fwidth(vB.y), 0.0006), band = smoothstep(1.178 - edge, 1.178 + edge, vB.y);
+  float roof = smoothstep(1.262 - edge, 1.262 + edge, vB.y);
+  tone = mix(tone, vec3(0.03, 0.035, 0.04), band * (1.0 - roof));
+  tone = mix(tone, vec3(0.20, 0.222, 0.24), roof);
+  tone = mix(tone, vec3(0.05, 0.057, 0.064), (1.0 - smoothstep(0.037, 0.041, axW)) * step(stW, 2.6));
+  diffuseColor.rgb = tone;
 `;
 const LINER =
   /* glsl */ `
@@ -148,43 +199,9 @@ function shell(m: THREE.MeshStandardMaterial, key: string, body: string) {
 }
 
 // ---------- the moulded wall around the windows ----------
-type P2 = [number, number];
-/** The flight-deck windows, the same shapes as cockpit() in the shader: front ones in x and y, side ones in station and y. */
-const WINDOWS: { front: boolean; c: P2[]; r: number }[] = [
-  {
-    front: true,
-    c: [
-      [0.045, 0.575],
-      [0.8, 0.5],
-      [0.7, 1.02],
-      [0.045, 1.085],
-    ],
-    r: 0.05,
-  },
-  {
-    front: false,
-    c: [
-      [2.17, 0.47],
-      [2.92, 0.47],
-      [2.98, 1.05],
-      [2.47, 1.06],
-    ],
-    r: 0.06,
-  },
-  {
-    front: false,
-    c: [
-      [3.0, 0.52],
-      [3.52, 0.66],
-      [3.46, 0.98],
-      [3.06, 1.05],
-    ],
-    r: 0.07,
-  },
-];
-const meet = (a: number, b: number) => Math.max(a, b) + Math.max(0.09 - Math.abs(a - b), 0) ** 2 / 0.36;
+const meet = (a: number, b: number) => Math.max(a, b) + Math.max(0.05 - Math.abs(a - b), 0) ** 2 / 0.2;
 /** Distance to one window along the wall, m; negative inside the opening. */
-function distance({ front, c, r }: (typeof WINDOWS)[0], x: number, y: number, st: number) {
+function distance({ front, c, r, far }: (typeof WINDOWS)[0], x: number, y: number, st: number) {
   const px = front ? Math.abs(x) : st;
   let m = -9,
     q = 0;
@@ -195,13 +212,13 @@ function distance({ front, c, r }: (typeof WINDOWS)[0], x: number, y: number, st
     m = Math.max(m, e);
     q += Math.max(e, 0) ** 2;
   });
-  return meet(Math.min(m, 0) + Math.sqrt(q) - r, front ? st - 2.62 : (c[0][0] < 2.9 ? 0.72 : 0.9) - Math.abs(x));
+  return meet(Math.min(m, 0) + Math.sqrt(q) - r, front ? st - far : far - Math.abs(x));
 }
 const toWindow = (x: number, y: number, st: number) => Math.min(...WINDOWS.map((w) => distance(w, x, y, st)));
 const WALL = 0.05,
   /** the wall is this much thicker around the windows, and how far it takes to get there */
-  SWELL = 0.036;
-const thickness = (d: number) => WALL + SWELL * (1 - THREE.MathUtils.smoothstep(d, 0.045, 0.17));
+  SWELL = 0.014;
+const thickness = (d: number) => WALL + SWELL * (1 - THREE.MathUtils.smoothstep(d, 0.03, 0.12));
 
 /** Inner wall of the flight deck in one piece. Between two windows it is thick all the way across: that is the post. */
 function innerWall() {
@@ -251,6 +268,10 @@ function innerWall() {
   return g;
 }
 
+/** A point `inset` inside the skin at a station and height, right-hand side, aircraft frame. */
+export const hullAt = (st: number, y: number, inset: number) => V(half(st, y, inset), y, st);
+/** The same for the nose, from half width and height. */
+export const noseAt = (x: number, y: number, inset: number) => V(x, y, station(x, y, inset));
 /** Half width of the body at a height, and the station where it has a given half width. */
 function half(st: number, y: number, inset: number) {
   const [, w, yc, yt] = at(BODY, st),
@@ -317,10 +338,10 @@ function returns(): { wall: THREE.BufferGeometry; seal: THREE.BufferGeometry } {
     ],
     // begins inside the wall: two faces in one place would flicker
     seal: P2[] = [
-      [0.006, 0.022],
-      [-0.0085, 0.022],
-      [-0.0125, 0.017],
-      [-0.013, 0.002],
+      [0.006, 0.016],
+      [-0.005, 0.016],
+      [-0.008, 0.012],
+      [-0.0085, 0.002],
     ];
   const sweep = (profile: P2[]) => {
     const P: number[] = [],

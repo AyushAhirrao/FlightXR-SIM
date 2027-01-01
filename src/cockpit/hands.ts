@@ -7,6 +7,9 @@ export interface Hand extends THREE.Group {
   curl(fist: number, thumb?: number, index?: number): void;
   /** index fingertip in hand space while pointing */
   tip: THREE.Vector3;
+  /** along the straight fingers and out of the palm, hand space */
+  along: THREE.Vector3;
+  palm: THREE.Vector3;
 }
 
 async function load(side: 'left' | 'right'): Promise<Hand> {
@@ -60,6 +63,15 @@ async function load(side: 'left' | 'right'): Promise<Hand> {
   h.curl(0.9, 0.7, 0);
   h.updateMatrixWorld(true);
   h.tip = new THREE.Vector3().setFromMatrixPosition(bone('index-finger-tip').matrixWorld);
+  h.curl(0);
+  h.updateMatrixWorld(true);
+  {
+    const at = (n: string) => new THREE.Vector3().setFromMatrixPosition(bone(n).matrixWorld),
+      w = at('wrist'),
+      k = at('index-finger-phalanx-proximal').sub(at('pinky-finger-phalanx-proximal'));
+    h.along = at('middle-finger-phalanx-proximal').sub(w).normalize();
+    h.palm = new THREE.Vector3().crossVectors(h.along, k).multiplyScalar(-s).normalize();
+  }
   h.curl(0.3);
   h.visible = false;
   return h;

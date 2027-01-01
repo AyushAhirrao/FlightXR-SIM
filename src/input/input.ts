@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { Aircraft } from '../cockpit/aircraft';
 import type { PokeTarget } from '../cockpit/cabin';
 import type { ControlId } from '../cockpit/layout';
+import type { Hold } from '../cockpit/crew';
 import type { Hand } from '../cockpit/hands';
 import type { Panel, Touch } from '../cockpit/panel';
 import {
@@ -52,6 +53,15 @@ export const MIXTURE_GATE = 0.5;
 class HandState {
   held: ControlId | null = null;
   seen = false;
+  /** has been seen at all: from then on the hand stays where it was last */
+  known = false;
+  /** the position comes from the headset, not from a guess: a sleeping controller is put somewhere near the head */
+  sure = false;
+  honest = false;
+  /** new place after a jump, and how long the controller has been steady there, s */
+  jump = new THREE.Vector3();
+  steady = 0;
+  lost = 1;
   gp: Gamepad | null = null;
   pos = new THREE.Vector3();
   quat = new THREE.Quaternion();
@@ -383,7 +393,45 @@ export class Input {
   }
 
   // ---------- per frame ----------
-  private readSources() {
+  /**
+   * A controller that was put down falls asleep: its position is then only guessed, somewhere near the head. Such positions
+   * do not count, and after waking up the hand moves only once the controller is steady at its new place.
+   */
+  private trust(h: HandState, pose: XRPose | null | undefined, dt: number) {
+    // some browsers call every position a guess: believe that only where a real one has been seen
+    if (pose && !pose.emulatedPosition) h.honest = true;
+    if (!pose || (pose.emulatedPosition && h.honest)) {
+      h.lost += dt;
+      h.steady = 0;
+      return false;
+    }
+    _m.fromArray(pose.transform.matrix).premultiply(this.o.ac.rig.matrix).decompose(_p, _q, _s);
+    const far = _p.distanceTo(h.pos);
+    if (!h.known || (h.lost < 0.2 && far < 0.3)) {
+      h.known = true;
+      h.lost = h.steady = 0;
+      return true;
+    }
+    h.lost = Math.max(h.lost, 0.2);
+    h.steady = _p.distanceTo(h.jump) < 0.12 ? h.steady + dt : 0;
+    h.jump.copy(_p);
+    if (h.steady < 0.1) return false;
+    h.lost = h.steady = 0;
+    return true;
+  }
+  /** What a hand holds on to, for drawing it; null when it is free. */
+  holdOf(side: Side, id: ControlId | null = this.hands[side].held): Hold | null {
+    if (!id) return null;
+    const at = this.gripPoint(id, new THREE.Vector3(), side);
+    if (id === 'yoke') {
+      const axis = new THREE.Vector3(0, 1, 0);
+      if (this.o.jet) axis.applyEuler(_e.set(this.yokePitch * JET.stickTilt, 0, -this.yokeRoll * JET.stickTilt, 'XYZ'));
+      else axis.applyAxisAngle(_s.set(0, 0, 1), -this.yokeRoll * YOKE.rollMax);
+      return { at, grip: 'post', axis };
+    }
+    return { at, grip: !this.o.jet && id !== 'throttle' ? 'pinch' : 'over' };
+  }
+  private readSources(dt: number) {
     const xr = this.o.renderer.xr,
       session = xr.getSession(),
       frame = xr.isPresenting ? xr.getFrame() : null,
@@ -396,7 +444,8 @@ export class Input {
       const pose = frame.getPose(src.gripSpace ?? src.targetRaySpace, ref);
       h.gp = src.gamepad;
       h.seen = true; // buttons keep working during a short tracking loss
-      if (!pose) continue;
+      h.sure = this.trust(h, pose, dt);
+      if (!h.sure) continue;
       _m.fromArray(pose.transform.matrix).premultiply(this.o.ac.rig.matrix).decompose(h.pos, h.quat, _s);
       h.tip.copy(this.o.ac.hands[h.side].tip).applyQuaternion(h.quat).add(h.pos);
       const ray = frame.getPose(src.targetRaySpace, ref);
@@ -413,17 +462,19 @@ export class Input {
     let push = 0, // rate demand on the throttle from thumbstick and keys
       thumbRud = 0,
       brake = 0;
-    this.readSources();
+    this.readSources(dt);
     for (const p of this.o.panels) p.beginFrame();
 
     for (const side of SIDES) {
       const h = this.hands[side],
         mesh = ac.hands[side];
-      mesh.visible = h.seen;
+      mesh.visible = h.known;
       if (!h.seen) {
+        h.lost += dt;
         if (h.held) this.release(h);
         h.knob = h.poke = this.aims[side] = null;
         h.gripDown = false;
+        h.sure = false;
         continue;
       }
       const b = h.gp.buttons,
@@ -777,7 +828,7 @@ export class Input {
     this.pulse(h, 0.25, 14);
   }
   /** Eyes in the aircraft frame. */
-  private head(pos: THREE.Vector3, q: THREE.Quaternion) {
+  head(pos: THREE.Vector3, q: THREE.Quaternion) {
     const c = this.o.camera,
       xr = this.o.renderer.xr,
       ref = xr.getReferenceSpace(),

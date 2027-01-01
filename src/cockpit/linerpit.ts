@@ -33,7 +33,7 @@ import {
   wingPanel,
   word,
 } from './deckart';
-import { ceilingAt, hullSection, insideHull } from './linerframe';
+import { ceilingAt, hullSection, insideHull, noseAt } from './linerframe';
 import { buildOverhead } from './overhead';
 
 const D2R = Math.PI / 180,
@@ -1126,9 +1126,41 @@ export function buildLinerpit(M: CabinMaterials) {
       box(0.87, 0.035, 0.055, 0.014, trim, 0, k * 0.37, -0.012, f);
     }
   }
-  // standby compass on the centre post
-  box(0.05, 0.04, 0.04, 0.01, M.black, 0, 0.335, -0.78);
-
+  // standby compass hanging at the top of the centre post
+  {
+    const c = new THREE.Group();
+    c.position
+      .copy(noseAt(0.001, 1.12, 0.1))
+      .setX(0)
+      .sub(DECK);
+    pit.add(c);
+    box(0.07, 0.052, 0.055, 0.012, M.blackMatt, 0, 0, 0, c);
+    box(0.02, 0.05, 0.02, 0.005, M.blackMatt, 0, 0.04, -0.02, c);
+    face(
+      56,
+      36,
+      painted(
+        art(56, 36, 8, (g) => {
+          base(g, 56, 36, '#0a0c0d', 0);
+          g.fillStyle = '#16191b';
+          g.fillRect(4, 5, 48, 26);
+          for (let i = 0; i <= 16; i++) {
+            g.fillStyle = '#e8ecee';
+            g.fillRect(6 + i * 2.75, 17, 0.5, i % 4 ? 4 : 8);
+          }
+          word(g, '6', 17.5, 12, 7);
+          word(g, 'E', 28.3, 12, 7);
+          word(g, '12', 39.5, 12, 7);
+          g.fillStyle = '#ff7a2a';
+          g.fillRect(27.7, 6, 0.7, 24);
+        }),
+      ),
+      c,
+      0,
+      0,
+      0.0282,
+    );
+  }
   // Nothing may stick out through the skin: pull every vertex outside the hull back inside.
   {
     root.updateMatrixWorld(true);
