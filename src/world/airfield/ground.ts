@@ -2,8 +2,9 @@
 // Slabs, seams, oil, tyre rubber and dust are worked out per pixel from the position along and across each strip, so nothing
 // repeats and nothing flickers from far away.
 import * as THREE from 'three';
-import { ahead, bearing, dist, type Field, type Pt, resample } from '../../sim/field';
+import { ahead, bearing, dist, Field, type Pt, resample } from '../../sim/field';
 import { fromRunway, type Runway, toRunway } from '../../sim/places';
+import { LOW_MEMORY } from '../assets';
 import { LEAN } from '../lean';
 import { sky } from '../mood';
 import { heightAt, shared } from '../terrain';
@@ -13,7 +14,8 @@ const ASPHALT = 0,
   CONCRETE = 1,
   RUNWAY = 2,
   RUNWAY_CONCRETE = 3,
-  SHOULDER = 4;
+  SHOULDER = 4,
+  ROAD = 5;
 
 /** Collects triangles, split into squares so that what is out of sight is not drawn. */
 class Mesher {
@@ -122,6 +124,7 @@ function surfaceMaterial(map: THREE.Texture, normal: THREE.Texture, env: THREE.T
           float grain = conc ? 0.25 + 0.5 * (t.b * 0.55 + t2.b * 0.45) : t.r * 0.6 + t2.b * 0.4;
           vec3 c = conc ? vec3(0.335, 0.318, 0.288) : rwy ? vec3(0.118, 0.119, 0.122) : vec3(0.150, 0.149, 0.147);
           if (kind == 4.0) c = vec3(0.205, 0.196, 0.178);
+          if (kind == 5.0) c = vec3(0.128, 0.127, 0.126);
           float patchy = (n1.b - 0.5) * 0.34 + (n2.a - 0.5) * 0.42;
           c *= (0.42 + grain * 1.16) * (1.0 + patchy);
           if (conc) {
@@ -139,6 +142,11 @@ function surfaceMaterial(map: THREE.Texture, normal: THREE.Texture, env: THREE.T
           if (!rwy && hw > 7.0 && kind != 4.0) {
             float tr = exp(-pow((abs(ac) - 3.9) / 1.5, 2.0)) * 0.6 + exp(-ac * ac / 2.2) * 0.5;
             c *= 1.0 - vWear.y * tr * (0.2 + 0.5 * texture2D(uNoise, vec2(ac * 0.11, al * 0.0031)).b);
+          }
+          if (kind == 5.0) {
+            // where the wheels run the surface is polished, between them it is dark with oil
+            float la = abs(fract(ac / 3.5 + (mod(floor(hw / 1.75 + 0.3), 2.0) < 0.5 ? 0.0 : 0.5)) - 0.5) * 3.5;
+            c *= 1.0 + (0.16 * exp(-pow((la - 0.85) / 0.35, 2.0)) - 0.2 * exp(-la * la / 0.12)) * (0.5 + n1.b);
           }
           // rubber left by thousands of landings: streaks along the runway where the wheels come down
           if (vWear.x > 0.0) {
@@ -342,8 +350,95 @@ export class Ground {
   }
 }
 
+/** Fewer points where a road is straight; it still follows the ground. */
+const straight = (p: Pt[]) => {
+  const out = [p[0]];
+  for (let i = 1; i < p.length - 1; i++) {
+    const a = out[out.length - 1],
+      t = bearing(p[i], p[i + 1]) - bearing(a, p[i]);
+    if (Math.abs(Math.sin(t)) > 0.012 || dist(a, p[i + 1]) > 58) out.push(p[i]);
+  }
+  out.push(p[p.length - 1]);
+  return out;
+};
+/** Public roads around an airport and the service roads on it, with their lines. */
+function layRoads(g: Ground, f: Field) {
+  const LANE = 3.5,
+    middle: Pt = [f.rwy.x, f.rwy.z],
+    reach = f.rwy.len / 2 + (LOW_MEMORY ? 1800 : 5000),
+    CELL = 60,
+    width = Field.roadWidth;
+  // pieces of road by square, to know where two cross
+  const near = new Map<string, { a: Pt; b: Pt; w: number; half: number; q: Field['roads'][0] }[]>();
+  for (const q of f.roads)
+    q.p.forEach((b, i) => {
+      if (!i) return;
+      const a = q.p[i - 1],
+        one = { a, b, w: bearing(a, b), half: width(q) / 2, q };
+      for (let k = 0, n = Math.ceil(dist(a, b) / CELL); k <= n; k++) {
+        const c = `${Math.round((a[0] + ((b[0] - a[0]) * k) / n) / CELL)}_${Math.round((a[1] + ((b[1] - a[1]) * k) / n) / CELL)}`,
+          l = near.get(c);
+        if (!l) near.set(c, [one]);
+        else if (!l.includes(one)) l.push(one);
+      }
+    });
+  /** another road goes across here */
+  const crossed = (p: Pt, way: number, q: Field['roads'][0]) => {
+    const x = Math.round(p[0] / CELL),
+      z = Math.round(p[1] / CELL);
+    for (let i = -1; i < 2; i++)
+      for (let j = -1; j < 2; j++)
+        for (const o of near.get(`${x + i}_${z + j}`) ?? []) {
+          if (o.q === q || o.q.kind < q.kind || Math.abs(Math.sin(o.w - way)) < 0.3) continue;
+          const l = dist(o.a, o.b) || 1,
+            dx = (o.b[0] - o.a[0]) / l,
+            dz = (o.b[1] - o.a[1]) / l,
+            t = Math.min(l, Math.max(0, (p[0] - o.a[0]) * dx + (p[1] - o.a[1]) * dz));
+          if (Math.hypot(p[0] - o.a[0] - dx * t, p[1] - o.a[1] - dz * t) < o.half + 2) return true;
+        }
+    return false;
+  };
+  // the busy ones on top where two meet
+  for (const q of [...f.roads].sort((a, b) => a.kind - b.kind || a.lanes - b.lanes)) {
+    const lanes = q.one ? q.lanes : Math.max(2, q.lanes),
+      half = width(q) / 2,
+      // on the airport itself everything else lies over them
+      p = resample(q.p, LOW_MEMORY ? 20 : 14),
+      up = 0.03 + 0.015 * q.kind,
+      on = up + 0.045;
+    if (p.length < 2 || q.p.every((a) => dist(a, middle) > reach)) continue;
+    const runs: Pt[][] = [[]],
+      tar: Pt[][] = [[]],
+      add = (to: Pt[][], a: Pt, yes: boolean) => {
+        if (yes) to[to.length - 1].push(a);
+        else if (to[to.length - 1].length) to.push([]);
+      };
+    p.forEach((a, i) => {
+      const way = i ? bearing(p[i - 1], a) : bearing(a, p[1]),
+        free = f.offStrip(...a) > 2 && f.offRunway(...a) > 2,
+        apron = f.onApron(...a);
+      // concrete stays concrete; a service road across it is only painted on
+      add(tar, a, free && !apron);
+      add(runs, a, free && (!apron || q.kind === 0) && !crossed(a, way, q));
+    });
+    for (const run of tar) if (run.length > 1) g.strip(straight(run), half, ROAD, undefined, 0, 0, up);
+    for (const all of runs) {
+      if (all.length < 2) continue;
+      const run = straight(all),
+        edge = (lanes * LANE) / 2 - (q.kind ? 0 : 0.25);
+      for (const s of [-1, 1]) g.paint(run, 0.14, q.one && s < 0 && q.kind === 2 ? 'yellow' : 'white', 0, s * edge, on);
+      for (let i = 1; i < lanes; i++) {
+        const at = -lanes * LANE * 0.5 + i * LANE;
+        if (!q.one && Math.abs(at) < 0.1)
+          g.paint(run, q.kind ? 0.42 : 0.14, q.kind ? 'yellow' : 'white', q.kind ? -1 : 3, 0, on);
+        else g.paint(run, 0.14, 'white', q.kind === 2 ? 6 : 3.5, at, on);
+      }
+    }
+  }
+}
 /** Everything flat at an airport except the markings of its main runway. */
 export function layGround(g: Ground, f: Field) {
+  layRoads(g, f);
   // aprons first, then taxiways over them, then runways
   for (const a of f.aprons) g.area(a.ring, CONCRETE);
   const strips = f.strips.map((s) => ({ ...s, q: resample(s.p, 12) }));

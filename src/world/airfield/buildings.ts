@@ -4,6 +4,8 @@ import { ahead, bearing, dist, type Field, type Pt } from '../../sim/field';
 import { LOW_MEMORY } from '../assets';
 import { mood, sky, SUN_DIR } from '../mood';
 import { mirrors } from '../probe';
+import { painted, standing } from '../shadows';
+import { worn } from '../surface';
 import { heightAt } from '../terrain';
 
 const GLASS = 0,
@@ -181,7 +183,14 @@ export function wallMaterial(env: THREE.Texture | null) {
         'totalEmissiveRadiance += uNight * (lit * vec3(1.0, 0.82, 0.58) * 0.85 + diffuseColor.rgb * vec3(0.16, 0.145, 0.12) * smoothstep(14.0, 0.0, vWall.y));',
       );
   };
-  return wallM;
+  return worn(wallM, {
+    dirt: 0.75,
+    top: 0.25,
+    low: 0.5,
+    high: 'vWall.z > 3.5 && vWall.z < 6.5 ? 9.0 : vWall.y',
+    where: '1.0 - 0.85 * pane',
+    size: 2.6,
+  });
 }
 
 /** Outline moved outwards (or inwards) by d. */
@@ -267,7 +276,7 @@ export function buildBlocks(to: THREE.Object3D, f: Field, env: THREE.Texture | n
       const q = hash(k * 7 + i);
       s.box(p, top, 2.4 + q * 3.5, 1.3 + q * 1.5, 3 + q * 5, hdg, GEAR, q);
     }
-    to.add(s.mesh(m));
+    to.add(standing(s.mesh(m)));
     blocks.push({ ring, h });
   });
   // hangars of one airport share a mesh
@@ -371,7 +380,7 @@ export function buildBlocks(to: THREE.Object3D, f: Field, env: THREE.Texture | n
     s.box(ahead(t.p, 4, 2), y + c + 7, 0.18, 4, 0.18, 0, GEAR);
     blocks.push({ ring: ring(4.5), h });
   }
-  if (s.P.length) to.add(s.mesh(m));
+  if (s.P.length) to.add(standing(s.mesh(m)));
   return blocks;
 }
 function within(p: Pt, ring: Pt[]) {
@@ -404,15 +413,17 @@ export class Shade {
     this.c.width = this.c.height = CELL * GRID;
     this.tex = new THREE.CanvasTexture(this.c);
     this.tex.flipY = false;
-    this.mat = new THREE.MeshBasicMaterial({
-      color: 0x05070c,
-      alphaMap: this.tex,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -5,
-      polygonOffsetUnits: -20,
-    });
+    this.mat = painted(
+      new THREE.MeshBasicMaterial({
+        color: 0x05070c,
+        alphaMap: this.tex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -5,
+        polygonOffsetUnits: -20,
+      }),
+    );
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.mat);
     this.mesh.renderOrder = 2;
     this.mesh.frustumCulled = false;

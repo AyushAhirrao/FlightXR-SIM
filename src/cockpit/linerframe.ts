@@ -9,6 +9,7 @@ import { airfoil, glowSprite, hinged, mirrorX } from './airframe';
 import { glassMaterial } from './glass';
 import { at, plate, skin } from './jetframe';
 import { polish, ripple } from '../world/probe';
+import { worn } from '../world/surface';
 import { DECK } from './layout';
 
 /** [station, half width, y of greatest width, top, bottom] */
@@ -394,21 +395,26 @@ export interface LinerParts {
   trims: THREE.Mesh[];
 }
 
+/** Streaks and uneven gloss of an aircraft in service. */
+const USED = { dirt: 0.3, top: 0.05, high: '9.0', size: 2 };
 export function buildLinerframe() {
   const ext = new THREE.Group(),
     glass = new THREE.Group(),
     parts = {} as LinerParts;
   const gloss = { roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.08, envMapIntensity: 0.75 };
-  const paint = shell(new THREE.MeshPhysicalMaterial({ color: 0xffffff, ...gloss }), 'skin', LIVERY);
-  const wingM = new THREE.MeshPhysicalMaterial({
-    color: 0x8f9499,
-    roughness: 0.42,
-    clearcoat: 0.4,
-    envMapIntensity: 0.8,
-    side: THREE.DoubleSide,
-  });
-  const white = new THREE.MeshPhysicalMaterial({ color: 0xd4d6d8, ...gloss, side: THREE.DoubleSide });
-  const navy = new THREE.MeshPhysicalMaterial({ color: 0x0a1c44, ...gloss, side: THREE.DoubleSide });
+  const paint = worn(shell(new THREE.MeshPhysicalMaterial({ color: 0xffffff, ...gloss }), 'skin', LIVERY), USED);
+  const wingM = worn(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x8f9499,
+      roughness: 0.42,
+      clearcoat: 0.4,
+      envMapIntensity: 0.8,
+      side: THREE.DoubleSide,
+    }),
+    USED,
+  );
+  const white = worn(new THREE.MeshPhysicalMaterial({ color: 0xd4d6d8, ...gloss, side: THREE.DoubleSide }), USED);
+  const navy = worn(new THREE.MeshPhysicalMaterial({ color: 0x0a1c44, ...gloss, side: THREE.DoubleSide }), USED);
   const metal = new THREE.MeshStandardMaterial({
     color: 0xcfd2d5,
     metalness: 0.95,

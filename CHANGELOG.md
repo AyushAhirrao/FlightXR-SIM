@@ -4,6 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.18.0]
+### Added
+- 28 detailed vehicles: cars in many colours, pickups, taxis, vans, buses, and the machines of the apron (pushback tug, baggage
+  trains, belt loader, cargo loader, catering truck, tanker, stairs, ground power). All of them at an airport are one draw call.
+- Real roads around every airport: asphalt with lanes, edge lines and centre lines. Traffic follows them from one into the next,
+  keeps its distance, gives way at crossings and to aircraft, and passes under runways.
+- Collisions: nothing stands in or moves through anything else. Hitting a building, bridge, mast, vehicle or aircraft ends the
+  flight; touching it at walking pace only stops you.
+- Real shadows from everything near the aircraft: buildings, bridges, masts, parked aircraft and vehicles.
+- One wear function for every surface outside: rain streaks, dust, road dirt, uneven gloss, floodlight at night.
+- On ordinary screens a soft glow around bright lights, and slightly darker corners (`?glow=0` turns it off).
+
+### Changed
+- Warmer sunlight and cooler shade. Jet bridges have ribbed walls and framed windows.
+
 ## [0.17.0]
 ### Added
 - From gate to gate: start at a gate or stand, pushback with tug and engine start, taxi along green lights, line up, and after

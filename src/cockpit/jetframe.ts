@@ -1,6 +1,7 @@
 // F-22A exterior, built to published dimensions (length 18.92 m, span 13.56 m, wing 78 m2, 42 degree leading edge,
 // 28 degree fin cant). Shapes and proportions were checked against photographs. Stations are metres aft of the nose.
 import * as THREE from 'three';
+import { worn } from '../world/surface';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { F22_CG } from '../sim/f22';
 import { airfoil, glowSprite, hinged, mirrorX } from './airframe';
@@ -239,15 +240,17 @@ const OPENING = /* glsl */ `
     if (ct > 0.04 && ct < 0.9 && vB.y > 0.1 && abs(vB.x) < 0.545 * pow(max(0.0, sin(3.14159 * pow(ct, 0.82))), 0.62) - 0.03) discard; }
 `;
 
+/** Streaks and uneven gloss of an aircraft in service. */
+const USED = { dirt: 0.3, top: 0.05, high: '9.0', size: 2 };
 export function buildJetframe() {
   const ext = new THREE.Group(),
     glass = new THREE.Group();
   const base = { metalness: 0.25, roughness: 0.46, envMapIntensity: 0.75, clearcoat: 0.12, clearcoatRoughness: 0.4 };
-  const body = paint(new THREE.MeshPhysicalMaterial({ ...base }), 'body', PAINT);
-  const fore = paint(new THREE.MeshPhysicalMaterial({ ...base }), 'fore', OPENING + PAINT);
-  const wingM = paint(new THREE.MeshPhysicalMaterial({ ...base, side: THREE.DoubleSide }), 'wing', WING);
-  const tailM = new THREE.MeshPhysicalMaterial({ ...base, color: 0x6a7076, side: THREE.DoubleSide });
-  const finM = new THREE.MeshPhysicalMaterial({ ...base, color: 0x71777d, side: THREE.DoubleSide });
+  const body = worn(paint(new THREE.MeshPhysicalMaterial({ ...base }), 'body', PAINT), USED);
+  const fore = worn(paint(new THREE.MeshPhysicalMaterial({ ...base }), 'fore', OPENING + PAINT), USED);
+  const wingM = worn(paint(new THREE.MeshPhysicalMaterial({ ...base, side: THREE.DoubleSide }), 'wing', WING), USED);
+  const tailM = worn(new THREE.MeshPhysicalMaterial({ ...base, color: 0x6a7076, side: THREE.DoubleSide }), USED);
+  const finM = worn(new THREE.MeshPhysicalMaterial({ ...base, color: 0x71777d, side: THREE.DoubleSide }), USED);
   const pale = new THREE.MeshStandardMaterial({
     color: 0x8d9296,
     metalness: 0.3,

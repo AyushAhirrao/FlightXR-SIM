@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { bearing, dist, type Field, type Pt, resample, type Stand } from '../../sim/field';
 import { fromRunway, toRunway } from '../../sim/places';
+import { aircraft, type Solid } from '../../sim/solid';
 import { SUN_DIR } from '../mood';
 import { heightAt } from '../terrain';
 import { Lamps } from './lights';
@@ -26,20 +27,30 @@ interface Mover {
   pitch: number;
   stand: Stand | null;
   rest: number;
+  /** seconds face to face with the player */
+  faced: number;
 }
 export interface Player {
   x: number;
   z: number;
   /** height above the ground, m */
   up: number;
+  /** where it taxies, or will */
+  route: Pt[];
   /** needs the runway now or soon */
   first: boolean;
 }
 const STEP = 3;
+/** Do two ways come close, other than at the runway where both end or begin? */
+const meets = (f: Field, a: Pt[], b: Pt[]) => {
+  const thin = (p: Pt[]) => p.filter((q, i) => i % 6 === 0 && f.offRunway(...q) > 90),
+    other = thin(b);
+  return thin(a).some((p) => other.some((o) => dist(p, o) < 48));
+};
 
 export class Traffic {
   private list: Mover[] = [];
-  private who: Player = { x: 0, z: 0, up: 0, first: false };
+  private who: Player = { x: 0, z: 0, up: 0, route: [], first: false };
   private field: Field | null = null;
   private group = new THREE.Group();
   private runway: Mover | null = null;
@@ -102,6 +113,7 @@ export class Traffic {
       pitch: 0,
       stand: null,
       rest,
+      faced: 0,
       next,
     } as Mover & { next: string });
   }
@@ -122,6 +134,8 @@ export class Traffic {
     if (!s) return void (m.rest = 60);
     if (m.next === 'final') {
       if (who.first || this.runway) return void (m.rest = 12);
+      const way = f.toStand(r.tdzZ - 1100, s);
+      if (way && meets(f, way.p, who.route)) return void (m.rest = 15);
       this.runway = m;
       m.act = 'final';
       m.stand = s;
@@ -131,6 +145,7 @@ export class Traffic {
     } else {
       const q = f.toRunway(s.node, Math.min(1500, r.len * 0.7));
       if (!q || q.length > 5200) return void (m.rest = 30);
+      if (meets(f, q.p, who.route)) return void (m.rest = 15);
       m.path = q.p;
       m.act = 'out';
       m.s = m.v = 0;
@@ -164,8 +179,9 @@ export class Traffic {
           bend = dist(b, c) < 4 ? 0 : Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))),
           left = (m.path.length - 1) * STEP - m.s,
           ahead = (q: Pt, reach: number) => dist(q, c) < reach || dist(q, d) < reach,
+          facing = who.up < 20 && ahead([who.x, who.z], 48),
           blocked =
-            (who.up < 20 && ahead([who.x, who.z], 48)) ||
+            facing ||
             this.list.some(
               (o) => o !== m && o.seen && o.pos.y < heightAt(o.pos.x, o.pos.z) + 15 && ahead([o.pos.x, o.pos.z], 42),
             ),
@@ -176,6 +192,13 @@ export class Traffic {
               ? 0
               : Math.min(big ? 9 : 7, Math.max(1.6, 9 - bend * 7), Math.sqrt(Math.max(0, left) * 0.6) + 0.4);
         if (m.act === 'out' && left < 190 && !this.runway && !who.first) this.runway = m;
+        // two that wait for each other: this one gives up
+        m.faced = facing && m.v < 0.3 ? m.faced + dt : 0;
+        if (m.faced > 25) {
+          m.faced = 0;
+          this.sleep(m, 30);
+          continue;
+        }
         m.v += THREE.MathUtils.clamp(want - m.v, -1.4 * dt, 0.5 * dt);
         m.s = Math.min((m.path.length - 1) * STEP, m.s + Math.max(0, m.v) * dt);
         const k = m.s / STEP - i,
@@ -288,6 +311,12 @@ export class Traffic {
     m.shadow.visible = m.seen && h < 120;
     m.shadow.position.set(m.pos.x - SUN_DIR.x * k, g + 0.13, m.pos.z - SUN_DIR.z * k);
     m.shadow.rotation.y = -m.hdg;
+  }
+  /** Everybody who can be seen, as solid things. */
+  bodies(): Solid[] {
+    return this.list
+      .filter((m) => m.seen)
+      .map((m) => ({ what: 'another aircraft', parts: aircraft(PLANES[m.type], [m.pos.x, m.pos.z], m.pos.y, m.hdg) }));
   }
   /** On or near the runway right now. */
   get busy() {

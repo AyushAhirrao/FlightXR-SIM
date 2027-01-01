@@ -5,13 +5,14 @@ import { inside } from '../sim/field';
 import { WIND } from '../sim/flight';
 import { type AirportId, airportsIn, APRONS, frame, toRunway, useAirport } from '../sim/places';
 import { compressed, initTextures, json, made, sceneryDir, texture } from './assets';
+import { type Block, box } from '../sim/solid';
 import { airfields, buildAirfield, fields as layouts, loadField } from './airfield';
 import { buildClouds } from './clouds';
 import { Globe } from './globe';
 import { grade } from './grade';
 import { leanLighting, surface } from './lean';
 import { type Cover, hour, mood, setMood, sky, SUN_DIR, type TimeOfDay } from './mood';
-import { buildBuildings, buildRunways, buildTrees, buildWindsock } from './scenery';
+import { city, buildBuildings, buildRunways, buildTrees, buildWindsock } from './scenery';
 import type { OuterTerrain } from './outer';
 import { Probe } from './probe';
 import { buildSun } from './shadows';
@@ -44,6 +45,7 @@ export interface World {
   globe: Globe;
   /** reflections of the surroundings */
   probe: Probe;
+  redraw(): void;
   /** haze of the real weather; 0: the usual haze of the hour */
   haze: number;
   /** how overcast it is, 0..1; takes effect with setTime */
@@ -52,7 +54,8 @@ export interface World {
   cabinEnv: THREE.Texture;
   readonly outer: OuterTerrain | undefined;
   fitShadows(cabin: THREE.Vector3, size: number, centre: THREE.Vector3, half?: number): void;
-  update(f: Flight, t: number): void;
+  /** `near`: aircraft that road traffic has to mind. */
+  update(f: Flight, t: number, near?: Block[][]): void;
   /** Load the country beyond the first 82 km square. `quick` when a loading screen is up. Resolves at once if done. */
   extend(quick?: boolean): Promise<void>;
   readonly extended: boolean;
@@ -101,11 +104,31 @@ function dress(o: THREE.Object3D, env: THREE.Texture | null) {
   });
 }
 
+/** A tree may stand here: not on a road, on tarmac, or in a house. */
+const rooted = (x: number, z: number, y: number) => {
+  const trunk = [box([x, z], 0, 2.4, 2.4, y, y + 4)];
+  if (!city.solid.free(trunk)) return false;
+  for (const { f, solid } of airfields.values())
+    if (
+      Math.hypot(f.rwy.x - x, f.rwy.z - z) < 9000 &&
+      (f.offRoad(x, z) < 2 || f.offStrip(x, z) < 6 || f.offRunway(x, z) < 30 || f.onApron(x, z) || !solid.free(trunk))
+    )
+      return false;
+  return true;
+};
 /** The outline of a terminal or hangar that the airport itself has built. */
 const own = (p: { x: number; y: number }[], x: number, z: number) => {
   for (const { f } of airfields.values()) {
     // and anything standing where aircraft are parked
     if (f.stands.some((s) => s.p.some((a) => p.some((q) => Math.hypot(a[0] - q.x - x, a[1] - q.y - z) < 17))))
+      return true;
+    // and anything on a road: the corners may come close, no more
+    if (
+      p.some((q, i) => {
+        const n = p[(i + 1) % p.length];
+        return [0, 0.5].some((k) => f.offRoad(q.x + (n.x - q.x) * k + x, q.y + (n.y - q.y) * k + z) < -1.2);
+      })
+    )
       return true;
     for (const b of [f.terminals, f.hangars])
       for (const { ring } of b) {
@@ -129,12 +152,13 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
   const drop = () => {
     dead = true;
     airfields.clear();
+    city.drop();
     for (const t of [terrain, ext]) if (t) t.outer.dead = true;
     group.removeFromParent();
     group.traverse((o) => {
       const m = o as THREE.InstancedMesh;
       m.geometry?.dispose();
-      if (m.isInstancedMesh) m.dispose();
+      if (m.isInstancedMesh || (o as THREE.BatchedMesh).isBatchedMesh) m.dispose();
       for (const q of m.material ? [m.material].flat() : []) {
         for (const v of Object.values(q))
           if ((v as { isCanvasTexture?: boolean })?.isCanvasTexture) (v as THREE.Texture).dispose();
@@ -170,7 +194,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
     await breathe();
     await buildBuildings(group, terrain.nearMaps, undefined, undefined, null, [], own);
     await breathe();
-    const trees = await buildTrees(group),
+    const trees = await buildTrees(group, rooted),
       sock = buildWindsock(group, WIND);
     // reflections of the sky, for everything that has none of its own
     dress(group, scene.environment);
@@ -234,7 +258,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
           fields.filter((q) => Math.hypot(q.a.x - x, q.a.z - z) < 32000).map((q) => (q.done ??= fetchField(q.a))),
         );
       },
-      update(f: Flight, t: number) {
+      update(f: Flight, t: number, near: Block[][]) {
         terrain.update(t, f.pos, f.vel);
         ext?.outer.update(f.pos, f.vel);
         for (const q of fields)
@@ -245,7 +269,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
         for (const l of lights) l.update(f.pos);
         const dt = Math.min(0.1, Math.max(0, t - was));
         was = t;
-        for (const a of airfields.values()) a.update(dt, f.pos.x, f.pos.z, f.tel.agl);
+        for (const a of airfields.values()) a.update(dt, f.pos.x, f.pos.z, f.tel.agl, near);
         sock(t);
       },
     };
@@ -310,6 +334,8 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       clouds.set(c);
     },
     probe,
+    /** something standing at the airport has moved */
+    redraw: sun.again,
     get outer() {
       return land?.terrain.outer;
     },
@@ -330,7 +356,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       // a short break between the heavy steps keeps the picture alive
       land = await loadLand(scene, renderer, () => new Promise((r) => setTimeout(r, 12)));
     },
-    update(f, t) {
+    update(f, t, near = []) {
       sky.time.value = t % 1000;
       deep += (clouds.update(f.pos) - deep) * 0.06;
       sky.inside.value = deep;
@@ -371,7 +397,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
         origin.set(Math.round(f.pos.x / cell) * cell, 0, Math.round(f.pos.z / cell) * cell);
       scene.position.set(-origin.x, 0, -origin.z);
       sun.update(f.pos, f.q, f.tel.agl > 260, origin);
-      land?.update(f, t);
+      land?.update(f, t, near);
       join();
       if (land) globe.update(f.pos, f.tel.agl);
     },

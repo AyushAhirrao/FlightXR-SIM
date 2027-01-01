@@ -623,6 +623,14 @@ export class Flight {
     this.slipAcc += (T.spec.dot(T.right) / (m * G) - this.slipAcc) * k;
   }
 
+  /** Centre of gravity above the ground when standing. */
+  get restHeight() {
+    return this.under().restH;
+  }
+  /** It has hit something that is not the ground. */
+  collide(reason: string) {
+    if (!this.crashed) this.crash(reason);
+  }
   protected crash(reason: string) {
     this.crashed = true;
     this.crashReason = reason;

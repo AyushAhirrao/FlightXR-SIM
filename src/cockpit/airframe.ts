@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fromStation } from '../sim/c172';
 import { polish, ripple } from '../world/probe';
+import { worn } from '../world/surface';
 import { glassMaterial } from './glass';
 import { EYE } from './layout';
 
@@ -309,6 +310,8 @@ export function glowSprite(color: number, size: number) {
   return s;
 }
 
+/** Streaks and uneven gloss of an aircraft in service. */
+const USED = { dirt: 0.3, top: 0.05, high: '9.0', size: 2 };
 export function buildAirframe(linerMap: THREE.Texture, linerNormal: THREE.Texture) {
   const ext = new THREE.Group(),
     glass = new THREE.Group();
@@ -319,20 +322,26 @@ export function buildAirframe(linerMap: THREE.Texture, linerNormal: THREE.Textur
     clearcoatRoughness: 0.08,
     envMapIntensity: 0.7,
   });
-  const white = new THREE.MeshPhysicalMaterial({
-    color: 0xdededb,
-    roughness: 0.42,
-    clearcoat: 0.7,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 0.7,
-  });
-  const navy = new THREE.MeshPhysicalMaterial({
-    color: 0x0c1a3a,
-    roughness: 0.4,
-    clearcoat: 0.8,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 0.7,
-  });
+  const white = worn(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xdededb,
+      roughness: 0.42,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: 0.7,
+    }),
+    USED,
+  );
+  const navy = worn(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x0c1a3a,
+      roughness: 0.4,
+      clearcoat: 0.8,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: 0.7,
+    }),
+    USED,
+  );
   const metal = new THREE.MeshStandardMaterial({
     color: 0xc8cacd,
     metalness: 0.95,

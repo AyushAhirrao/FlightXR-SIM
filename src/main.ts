@@ -28,10 +28,15 @@ import { type AirportId, AIRPORTS, frame, RWY, useAirport } from './sim/places';
 import { makePlan, PERF } from './sim/route';
 import type { SwitchId } from './sim/systems';
 import { Home, type Setup, type Weather } from './ui/home';
-import { onProgress, restartProgress } from './world/assets';
+import { LOW_MEMORY, onProgress, restartProgress } from './world/assets';
 import { CAST_CABIN, CAST_GROUND } from './world/shadows';
+import { Glow } from './world/glow';
 import { LEAN, surface } from './world/lean';
-import { mood } from './world/mood';
+import { city } from './world/scenery';
+import { Contact } from './sim/contact';
+import { type Pt, resample } from './sim/field';
+import { along, type Block, type Solid, touch } from './sim/solid';
+import { mood, sky } from './world/mood';
 import { type Now, weatherAt } from './world/weather';
 import { airfields, loadField } from './world/airfield';
 import { Greens, Tug } from './world/airfield/guide';
@@ -919,7 +924,7 @@ async function boot() {
     const field = await loadField(setup.from);
     if (!field || !ops.park(field, flight, kindNow())) return false;
     const s = ops.stand.p[ops.stand.p.length - 1];
-    airfields.get(setup.from)?.apron.clear(s, WHEELS[kindNow()].span);
+    airfields.get(setup.from)?.apron.clear(s, WHEELS[kindNow()].span, swept([...ops.back, ...ops.route.p]));
     bridged = -1;
     nav.taxiing = true;
     sound.reset(true);
@@ -957,11 +962,12 @@ async function boot() {
         ops.auto = crew.mode === 'fly';
         ops.touch = Math.round(landedAt);
         if (!ops.auto) flight.ctl.brakeL = flight.ctl.brakeR = 0;
-        a.apron.clear(ops.stand.p[ops.stand.p.length - 1], WHEELS[kindNow()].span);
+        a.apron.clear(ops.stand.p[ops.stand.p.length - 1], WHEELS[kindNow()].span, swept(ops.route.p));
         flight.ctl.rev = 0;
       }
     }
     if (nav.stage !== 'landed') homeward = false;
+    lookAhead(dt);
     const e = ops.step(dt, flight);
     nav.taxiing = ops.busy;
     if (e) {
@@ -973,12 +979,74 @@ async function boot() {
     if (ops.stand?.bridge && Math.abs(ops.bridge - bridged) > 1e-4) {
       bridged = ops.bridge;
       gangway();
+      world.redraw();
     }
     if (ops.phase === 'push' || tugged) {
       tugged = ops.tug > 0.01;
       tug.update(ops.tug, ops.tugAt(flight));
     }
   }
+  // ---------- nothing goes through anything ----------
+  const contact = new Contact();
+  /** What these blocks touch: buildings, bridges, parked and moving aircraft, vehicles. */
+  const inTheWay = (b: Block[]): Solid[] => {
+    const { x, z } = flight.pos,
+      // the tug and the bridge come as close as they have to
+      but = ops.phase === 'dock' ? (s: Solid) => s.what === 'a jet bridge' : undefined,
+      out = city.solid.hits(b);
+    for (const a of airfields.values())
+      if (Math.hypot(a.f.rwy.x - x, a.f.rwy.z - z) < 9000) out.push(...a.solid.hits(b, but));
+    for (const s of [...traffic.bodies(), ...[...airfields.values()].flatMap((a) => a.cars.near(x, z, 32))])
+      if (touch(b, s.parts)) out.push(s);
+    return out;
+  };
+  function touchStep(dt: number) {
+    if (/gate|push|parked/.test(ops.phase) || flight.tel.agl > 130) return contact.reset();
+    const text = contact.step(dt, flight, kindNow(), inTheWay);
+    if (text) banner(text, '#ffb95e', 3);
+  }
+  /** Ground that the player's aircraft covers on its way, low for the wheels and engines, higher for the wings. */
+  const swept = (p: Pt[]): Block[] => {
+    const w = WHEELS[kindNow()].span,
+      q = resample(p, 24),
+      high = plane.liner ? 2.2 : plane.jet ? 1.5 : 1.8;
+    return q.slice(1).flatMap((b, i) => {
+      const y = heightAt(...b);
+      return [
+        ...along([q[i], b], plane.liner ? 15 : plane.jet ? 9 : 4, y - 1, y + 4),
+        ...along([q[i], b], w + 4, y + high, y + 12),
+      ];
+    });
+  };
+
+  let looked = 0;
+  /** How much of the taxi route ahead is free of others: the copilot stops there, and the player is told. */
+  function lookAhead(dt: number) {
+    if (!/taxi|dock/.test(ops.phase)) return void (ops.clear = Infinity);
+    if ((looked -= dt) > 0) return;
+    looked = 0.25;
+    const was = ops.clear,
+      nose = plane.liner ? 19 : plane.jet ? 11 : 4,
+      { x, z } = flight.pos,
+      there = [...traffic.bodies(), ...[...airfields.values()].flatMap((a) => a.cars.near(x, z, 90))].map(
+        (s) => s.parts,
+      );
+    ops.clear = Infinity;
+    let last: Pt = [x, z],
+      d = 0;
+    for (const p of resample([last, ...ops.greens(nose + 75)], 6)) {
+      const l = Math.hypot(p[0] - last[0], p[1] - last[1]);
+      if (l < 1) continue;
+      d += l;
+      const way = d > nose ? swept([last, p]) : [];
+      last = p;
+      if (!there.some((t) => touch(way, t))) continue;
+      ops.clear = Math.max(0, d - nose - 12);
+      break;
+    }
+    if (ops.clear < 30 && was > 30) banner('Traffic ahead: wait', '#ffb95e', 3);
+  }
+
   let homeward = false,
     tugged = false,
     landedAt = 0;
@@ -1339,7 +1407,8 @@ async function boot() {
     prepare();
     return ok;
   };
-  const governor = new Governor();
+  const governor = new Governor(),
+    lens = LOW_MEMORY || new URLSearchParams(location.search).get('glow') === '0' ? null : new Glow(renderer);
   const clock = new THREE.Timer(),
     hud = $('hud');
   let dbgT = 0,
@@ -1408,6 +1477,7 @@ async function boot() {
       for (let i = 0; i < S.rate; i++) {
         if (i) assist(dt);
         flight.step(dt);
+        touchStep(dt);
       }
     if (auto && !flight.onGround && !(flight as Airliner).ap.athr)
       banner('AUTOTHRUST OFF  ·  levers at idle', '#cfe3ff', 2.5);
@@ -1444,7 +1514,10 @@ async function boot() {
     // a lamp that is off still costs time in every pixel, unless it is not there at all
     if (S.warm > 0) S.warm--;
     for (const l of lamps[kindNow()]) l.visible = l.intensity > 0 || S.warm > 0;
-    world.update(flight, S.time);
+    world.update(flight, S.time, [
+      ...(t.agl < 12 ? [Contact.body(flight, kindNow())] : []),
+      ...traffic.bodies().map((s) => s.parts),
+    ]);
     if (live) {
       // others move at the airport the player is at, or is flying to
       const a = airfields.get(RWY.airport),
@@ -1456,6 +1529,7 @@ async function boot() {
         x: flight.pos.x,
         z: flight.pos.z,
         up: t.agl,
+        route: ops.route?.p ?? [],
         first:
           ops.phase === 'ready' ||
           (ops.phase === 'off' && (flight.onGround || d < 9000)) ||
@@ -1613,6 +1687,7 @@ async function boot() {
     if (S.flying) world.probe.update(dt, flight.pos, t.agl, [plane.model.root]);
     if (xr) panes.update(plane.model.root, plane.ac.rig);
     renderer.render(scene, camera);
+    if (!xr && lens) lens.draw(sky.night.value);
     // each cockpit is photographed once for the reflections in its own windows
     if (ticks === 0 || ticks === 2 || ticks === 4 || ticks === 7)
       captureRoom(renderer, scene, plane.model.root, plane.jet && !plane.liner ? [jet.cabin.hud.mesh] : []);

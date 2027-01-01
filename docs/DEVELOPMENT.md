@@ -25,6 +25,14 @@ Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor
 - `?debug` shows live controller state in the headset; `window.__sim` exposes the running simulation.
 - Haptic strength, comfort and frame rate can only be judged on a real headset.
 
+## Making things look and behave real
+
+- `worn(material, { dirt, top, low, flood })` in `src/world/surface.ts` adds wear and floodlight to any standard material.
+- `standing(object)` in `src/world/shadows.ts` makes it throw and catch real shadows near the aircraft.
+- `mirrors(material)` in `src/world/probe.ts` makes it reflect the surroundings.
+- `Solids` in `src/sim/solid.ts` is what nothing may pass through: ask `free(parts)` before placing something, then `add` it.
+- A new vehicle: add it to `tools/vehicles.json`, run `node tools/bake_vehicles.mjs <cache-dir>`, and name it in `kit.ts`.
+
 ## Adding an airport to the ground kit
 
 1. Add its id, region, latitude, longitude and radius to `tools/airports.json`.

@@ -1,7 +1,9 @@
-// Sun shadows in two layers: a tight map for the cabin and a wide one for the aircraft's shadow on the ground.
-// Both are attached to the aircraft, so a map that is not redrawn this frame still moves with it exactly.
+// Sun shadows in three layers: a tight map for the cabin, a wide one for the aircraft's shadow on the ground, and one for
+// everything that stands around it at an airport. The first two are attached to the aircraft, so a map that is not redrawn this
+// frame still moves with it exactly; the third is fixed to the ground and drawn again only when the aircraft has moved on.
 import * as THREE from 'three';
 import { LOW_MEMORY } from './assets';
+import { sky } from './mood';
 
 const C = THREE.ShaderChunk as Record<string, string>;
 function patch(chunk: string, from: string | RegExp, to: string) {
@@ -43,9 +45,16 @@ function patchShaders() {
     vec3 ea = abs( a - 0.5 ), eb = abs( b - 0.5 );
     if ( max( ea.x, max( ea.y, ea.z ) ) < 0.49 )
       return tent( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, a + vec3( 0.0, 0.0, directionalLightShadows[ 0 ].shadowBias ) );
+    float s = 1.0;
     if ( max( eb.x, max( eb.y, eb.z ) ) < 0.49 )
-      return tent( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, b + vec3( 0.0, 0.0, directionalLightShadows[ 1 ].shadowBias ) );
-    return 1.0;
+      s = tent( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, b + vec3( 0.0, 0.0, directionalLightShadows[ 1 ].shadowBias ) );
+    #if NUM_DIR_LIGHT_SHADOWS > 2
+    vec3 f = vDirectionalShadowCoord[ 2 ].xyz, ef = abs( f - 0.5 );
+    if ( ef.z < 0.495 && dot( ef.xy, ef.xy ) < 0.23 )
+      // sunlit concrete and walls throw some light back into the shade
+      s = min( s, 0.13 + 0.87 * tent( directionalShadowMap[ 2 ], directionalLightShadows[ 2 ].shadowMapSize, f + vec3( 0.0, 0.0, directionalLightShadows[ 2 ].shadowBias ) ) );
+    #endif
+    return s;
   }
 #endif
 `;
@@ -53,7 +62,49 @@ function patchShaders() {
 
 /** Object layers read by the shadow cameras. Only tagged meshes cast, so small cockpit parts cost nothing here. */
 export const CAST_CABIN = 1,
-  CAST_GROUND = 2;
+  CAST_GROUND = 2,
+  /** buildings, bridges, parked aircraft, vehicles */
+  CAST_FIELD = 3;
+/** The square of ground with real shadows: centre x, z, half size, and 1 while it is in use. Painted shadows fade out in it. */
+export const fieldShade = { value: new THREE.Vector4(0, 0, 1, 0) },
+  /** towards the sun on the map, and how high it stands (sine): the square is seen from there */
+  fieldSun = { value: new THREE.Vector3(1, 0, 1) };
+/** Let something standing at an airport throw and catch real shadows. */
+export function standing<T extends THREE.Object3D>(o: T): T {
+  o.traverse((c) => {
+    if (!(c as THREE.Mesh).isMesh) return;
+    c.castShadow = c.receiveShadow = true;
+    c.layers.enable(CAST_FIELD);
+  });
+  return o;
+}
+/** For painted shadows: not where there are real ones. */
+export function painted<T extends THREE.Material>(m: T): T {
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uField = fieldShade;
+    s.uniforms.uFieldSun = fieldSun;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vFieldP;').replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+      { vec4 w = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+      w = instanceMatrix * w;
+      #endif
+      vFieldP = (modelMatrix * w).xz; }`,
+    );
+    s.fragmentShader = s.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec2 vFieldP; uniform vec4 uField; uniform vec3 uFieldSun;',
+      )
+      .replace(
+        '#include <alphamap_fragment>',
+        '#include <alphamap_fragment>\n{ vec2 q = vFieldP - uField.xy; float r = length(vec2(dot(q, uFieldSun.xy) * uFieldSun.z, dot(q, vec2(-uFieldSun.y, uFieldSun.x)))); diffuseColor.a *= mix(1.0, smoothstep(uField.z * 0.93, uField.z, r), uField.w); }',
+      );
+  };
+  m.customProgramCacheKey = () => 'painted-shadow';
+  return m;
+}
 
 interface Layer {
   light: THREE.DirectionalLight;
@@ -94,6 +145,16 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
   };
   const cabin = layer(3.4, 1.15, LOW_MEMORY ? 1024 : 2048, 5, 8, [0, 0.05, -0.2], LOW_MEMORY ? 2 : 1),
     ground = layer(0, 7.2, LOW_MEMORY ? 1024 : 2048, 32, 440, [0, 0, 1.4], LOW_MEMORY ? 4 : 1);
+  // everything around the aircraft, 200 m square
+  const HALF = 100,
+    GRID = 40,
+    field = layer(0, HALF, LOW_MEMORY ? 1024 : 4096, 160, 420, [0, 0, 0], 1);
+  field.light.shadow.camera.layers.set(CAST_FIELD);
+  field.light.shadow.bias = LOW_MEMORY ? -0.0004 : -0.0001;
+  field.light.shadow.normalBias = LOW_MEMORY ? 0.25 : 0.08;
+  const spot = new THREE.Vector3(1e9, 0, 0);
+  const was = new THREE.Vector3(1e9, 0, 0);
+  let stale = true;
   cabin.light.shadow.camera.layers.set(CAST_CABIN);
   ground.light.shadow.camera.layers.set(CAST_GROUND);
   cabin.light.shadow.bias = -0.0005;
@@ -139,16 +200,45 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
       } else s.matrix.copy(now).invert().premultiply(l.body).premultiply(l.drawn);
     }
     frame++;
+    // fixed to the ground: drawn again when the aircraft has moved a grid square, or something there has changed
+    const gx = Math.round(pos.x / GRID) * GRID,
+      gz = Math.round(pos.z / GRID) * GRID,
+      fs = field.light.shadow;
+    // at night the floodlights leave only soft ones
+    fieldShade.value.w = high ? 0 : 1 - sky.night.value;
+    if (high) {
+      if (spot.x < 1e8) spot.x = 1e9;
+      return;
+    }
+    if (!was.equals(origin)) {
+      was.copy(origin);
+      stale = true;
+    }
+    if (stale || Math.abs(gx - spot.x) + Math.abs(gz - spot.z) > 0.5) {
+      stale = false;
+      spot.set(gx, pos.y, gz);
+      field.light.target.position.copy(spot);
+      field.light.position.copy(spot).addScaledVector(dir, field.back);
+      fs.needsUpdate = true;
+    }
+    fieldShade.value.x = spot.x - origin.x;
+    fieldShade.value.y = spot.z - origin.z;
+    fieldShade.value.z = HALF * 0.96;
+    const l = Math.hypot(dir.x, dir.z) || 1;
+    fieldSun.value.set(dir.x / l, dir.z / l, Math.max(0.12, dir.y));
   };
+  /** Something standing around has changed. */
+  const again = () => (stale = true);
   let full = 3.4;
   const light = (c: [number, number, number], power: number) => {
     cabin.light.color.setRGB(...c);
     cabin.light.intensity = full = power;
     frame = 0;
+    stale = true;
   };
   /** A cloud in front of the sun: 1 none, 0 dark. */
   const dim = (k: number) => {
     cabin.light.intensity = full * k;
   };
-  return { fit, update, light, dim };
+  return { fit, update, light, dim, again };
 }

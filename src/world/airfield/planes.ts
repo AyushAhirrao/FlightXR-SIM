@@ -7,6 +7,8 @@ import { WINDOW_GLSL } from '../../cockpit/airframe';
 import { GLSL } from '../../cockpit/linerframe';
 import { LOW_MEMORY } from '../assets';
 import { sky } from '../mood';
+import { standing } from '../shadows';
+import { worn } from '../surface';
 import { mirrors, polish, ripple } from '../probe';
 
 export type PlaneType = 'a320' | 'b737' | 'a321' | 'b777' | 'crj' | 'ga';
@@ -560,11 +562,11 @@ ${
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPart > 3.5 && vPart < 4.5 ? 0.9 : 0.0;')
       .replace(
         '#include <emissivemap_fragment>',
-        `// aprons are floodlit at night, and people are still on board
-        totalEmissiveRadiance += uNight * (diffuseColor.rgb * vec3(0.3, 0.27, 0.22) * (0.55 + 0.45 * normal.y) + cabin * vec3(0.9, 0.72, 0.45));`,
+        `// people are still on board
+        totalEmissiveRadiance += uNight * cabin * vec3(0.9, 0.72, 0.45);`,
       );
   };
-  return mat;
+  return worn(mat, { dirt: 0.32, top: 0.07, high: '9.0', where: '1.0 - shine', size: 2, flood: 0.8 });
 }
 
 export interface Parked {
@@ -632,7 +634,7 @@ export class Fleet {
         const im = new THREE.InstancedMesh(g, planeMaterial(this.env, kind), n);
         im.frustumCulled = false;
         im.count = 0;
-        this.to.add(im);
+        this.to.add(standing(im));
         this.sets.push({ kind, lod, im });
       });
     }
