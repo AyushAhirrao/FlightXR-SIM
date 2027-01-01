@@ -24,7 +24,7 @@ import { AutoFlight } from './sim/autoflight';
 import { Copilot, type Reach } from './sim/copilot';
 import { Flight, type Telemetry, WIND } from './sim/flight';
 import { GroundOps, WHEELS } from './sim/ground';
-import { type AirportId, AIRPORTS, frame, RWY, useAirport } from './sim/places';
+import { type AirportId, AIRPORTS, frame, RWY, toLatLon, useAirport } from './sim/places';
 import { makePlan, PERF } from './sim/route';
 import type { SwitchId } from './sim/systems';
 import { Home, type Setup, type Weather } from './ui/home';
@@ -36,7 +36,8 @@ import { city } from './world/scenery';
 import { Contact } from './sim/contact';
 import { type Pt, resample } from './sim/field';
 import { along, type Block, box, type Solid, touch } from './sim/solid';
-import { mood, sky } from './world/mood';
+import { hour, mood, sky, type TimeOfDay } from './world/mood';
+import { clockIn, hourAt } from './sim/daytime';
 import { type Now, weatherAt } from './world/weather';
 import { airfields, loadField } from './world/airfield';
 import { Greens, Tug } from './world/airfield/guide';
@@ -149,6 +150,7 @@ function store(key: string, value: string) {
 
 // what to fly, from where to where, with whom: chosen on the start page or on the tablet, and remembered
 const query = new URLSearchParams(location.search);
+const HOURS: Setup['time'][] = ['live', 'morning', 'day', 'evening', 'night'];
 const setup: Setup = (() => {
   const d: Setup = {
     kind: 'c172',
@@ -159,7 +161,7 @@ const setup: Setup = (() => {
     crew: 'assist',
     look: 'f',
     weather: 'live',
-    time: 'day',
+    time: 'live',
     clouds: 'random',
     sharp: true,
   };
@@ -168,6 +170,9 @@ const setup: Setup = (() => {
   } catch {
     /* damaged settings: use the defaults */
   }
+  // the time of day is real unless asked for otherwise, this time and not for ever
+  const asked = query.get('time') as Setup['time'];
+  d.time = HOURS.includes(asked) ? asked : 'live';
   const plane = query.get('plane'),
     from = query.get('airport') ?? query.get('from'),
     to = query.get('to');
@@ -182,13 +187,20 @@ const setup: Setup = (() => {
   if (!(d.to in AIRPORTS) || AIRPORTS[d.to].region !== AIRPORTS[d.from].region) d.to = d.from;
   return d;
 })();
-const keep = () => store('setup', JSON.stringify(setup));
+if (query.has('time')) {
+  // a reload starts in real time again
+  const u = new URL(location.href);
+  u.searchParams.delete('time');
+  history.replaceState(null, '', u.href);
+}
+const keep = () => store('setup', JSON.stringify({ ...setup, time: undefined }));
 useAirport(setup.from);
 /** Before the first scenery is there, choosing another region simply starts the page again. */
 function elsewhere() {
   keep();
   const u = new URL(location.href);
-  for (const k of ['plane', 'airport', 'from', 'to']) u.searchParams.delete(k);
+  for (const k of ['plane', 'airport', 'from', 'to', 'time']) u.searchParams.delete(k);
+  if (setup.time !== 'live') u.searchParams.set('time', setup.time);
   location.href = u.href;
 }
 
@@ -476,14 +488,15 @@ async function boot() {
         return sound.click(id);
       }
       if (id === 'hour' || id === 'clouds') {
-        const t = ['morning', 'day', 'evening', 'night'] as const,
-          c = ['random', 'clear', 'few', 'many'] as const;
-        if (id === 'hour') setup.time = t[(t.indexOf(setup.time) + 1) % 4];
+        const c = ['random', 'clear', 'few', 'many'] as const;
+        if (id === 'hour') setup.time = HOURS[(HOURS.indexOf(setup.time) + 1) % 5];
         else setup.clouds = c[(c.indexOf(setup.clouds) + 1) % 4];
         keep();
         home.sync();
-        if (id === 'hour') blink(daylight);
-        else world.setClouds(coverNow());
+        if (id === 'hour') {
+          if (hourNow() !== hour) blink(daylight);
+          if (setup.time === 'live') banner(`Real time: ${clockIn(frame.region)}`, '#cfe3ff', 2.5);
+        } else world.setClouds(coverNow());
         return;
       }
       if (id === 'flood') return flood(S.flood > 1.4 ? 0.2 : S.flood + 0.3);
@@ -531,7 +544,7 @@ async function boot() {
         weather();
         S.rate = 1;
         sound.reset(start);
-        input.lights = !start || setup.time === 'night';
+        input.lights = !start || hourNow() === 'night';
         efb.show(undefined, false);
         banner(`${RWY.name}  ·  runway ${RWY.id}${start ? '' : `, ${plane.liner ? 6 : 4} miles`}`, '#cfe3ff', 2.5);
       } else if (id === 'view') {
@@ -688,14 +701,28 @@ async function boot() {
   }
   function flood(v: number) {
     S.flood = THREE.MathUtils.clamp(Math.round(v * 100) / 100, 0.1, 1.6);
-    if (mood.night > 0.2) world.setTime(setup.time, S.flood);
+    if (mood.night > 0.2) world.setTime(hour, S.flood);
     brightness();
   }
-  /** Light everything for the chosen hour. */
+  /** The light outside: as it really is where the aircraft is, or as the player has asked for. */
+  function hourNow(): TimeOfDay {
+    return setup.time === 'live'
+      ? hourAt(new Date(), ...toLatLon(frame.region, flight.pos.x, flight.pos.z))
+      : setup.time;
+  }
+  let sunLook = 0;
+  /** The sun goes on during a long flight: a short blink, but not close to the ground. */
+  function followSun(dt: number) {
+    if (setup.time !== 'live' || (sunLook += dt) < 10) return;
+    sunLook = 0;
+    const calmNow = flight.onGround ? flight.tel.gs < 30 : flight.tel.agl > 450;
+    if (S.flying && calmNow && !moving && !covered && !after && !dark && hourNow() !== hour) blink(daylight);
+  }
+  /** Light everything for the hour. */
   function daylight() {
-    world.setTime(setup.time, S.flood);
+    world.setTime(hourNow(), S.flood);
     brightness();
-    input.lights ||= setup.time === 'night';
+    input.lights ||= hourNow() === 'night';
     S.reflect = true;
   }
   /** Wind and rough air, set after every restart. */
@@ -719,7 +746,7 @@ async function boot() {
     if (grey !== world.grey || haze !== world.haze) {
       world.grey = grey;
       world.haze = haze;
-      world.setTime(setup.time, S.flood);
+      world.setTime(hour, S.flood);
     }
     if (live) {
       flight.wind.set(live.wind[0], 0, live.wind[1]);
@@ -916,7 +943,7 @@ async function boot() {
     if (ops.phase !== 'gate') return;
     ops.auto = crew.mode === 'fly';
     ops.leave(flight);
-    if (plane.liner) input.lights = setup.time !== 'day';
+    if (plane.liner) input.lights = hourNow() !== 'day';
   }
   /** Put the aircraft on a stand of the departure airport. False when its layout is not known. */
   async function toGate() {
@@ -1295,7 +1322,7 @@ async function boot() {
     plane.model.cabin.root.add(ac.hands.left, ac.hands.right);
     S.radarRange = plane.ranges[1];
     S.view = 'cockpit';
-    input.lights = setup.time === 'night';
+    input.lights = hourNow() === 'night';
     input.use(plane);
     swapSides(swapped());
     world.fitShadows(...plane.shade);
@@ -1584,6 +1611,7 @@ async function boot() {
         lights: input.lights,
         weather: setup.weather,
         time: setup.time,
+        hour: hourNow(),
         clouds: setup.clouds,
         pick: input.pickStick,
         flood: S.flood,
@@ -1707,6 +1735,7 @@ async function boot() {
     if (ticks === 1) fly('f22');
     if (ticks === 3) fly('a320');
     if (ticks === 5) fly(setup.kind);
+    followSun(dt);
     if (S.flying) world.probe.update(dt, flight.pos, t.agl, [plane.model.root]);
     if (xr) panes.update(plane.model.root, plane.ac.rig);
     renderer.render(scene, camera);
@@ -1735,7 +1764,7 @@ async function boot() {
     }
     if (ticks < 8 && ++ticks === 8) {
       ready();
-      if (setup.time !== 'day') daylight();
+      if (hourNow() !== 'day') daylight();
       world.setClouds(coverNow());
     }
   });

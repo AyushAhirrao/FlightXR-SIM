@@ -1,9 +1,10 @@
 // Time of day. Everything that depends on it reads these shared values: sky, sun or moon, haze, clouds, ground, glass and
 // cockpit. Only morning/day/evening/night exist; changing between them happens behind a dark screen.
 import * as THREE from 'three';
+import type { Hour } from '../sim/daytime';
 import { fromLatLon, frame, RWY } from '../sim/places';
 
-export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night';
+export type TimeOfDay = Hour;
 export type Cover = 'random' | 'clear' | 'few' | 'many';
 type C3 = [number, number, number];
 

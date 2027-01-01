@@ -1,6 +1,6 @@
 // The weather outside right now, from Open-Meteo (free for non-commercial use, CC BY 4.0). One small request at the start of a
 // flight; without an answer within a few seconds the flight simply has an ordinary breezy day.
-import { AIRPORTS, type AirportId, geoOf } from '../sim/places';
+import { AIRPORTS, type AirportId, geoOf, toLatLon } from '../sim/places';
 import type { Cover } from './mood';
 
 export interface Now {
@@ -62,12 +62,8 @@ export function understand(c: Reply['current'], id: AirportId): Now {
 export async function weatherAt(id: AirportId): Promise<Now | null> {
   const old = kept.get(id);
   if (old && Date.now() - old.at < 1.2e6) return old.now;
-  const g = geoOf(AIRPORTS[id].region),
-    a = AIRPORTS[id],
-    c = Math.cos(g.hdg),
-    s = Math.sin(g.hdg),
-    lat = g.lat + (-a.x * s - a.z * c) / g.mlat,
-    lon = g.lon + (a.x * c - a.z * s) / g.mlon;
+  const a = AIRPORTS[id],
+    [lat, lon] = toLatLon(a.region, a.x, a.z);
   try {
     const r = await fetch(
       `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,visibility,temperature_2m&wind_speed_unit=ms`,

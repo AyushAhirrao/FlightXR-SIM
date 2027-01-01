@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
   flight; touching it at walking pace only stops you.
 - Real shadows from everything near the aircraft: buildings, bridges, masts, parked aircraft and vehicles.
 - One wear function for every surface outside: rain streaks, dust, road dirt, uneven gloss, floodlight at night.
+- Real time of day: it is night in the game when it is night at the airport, and the light changes during a flight as the sun
+  does. Another time can be chosen; it holds until the game is closed and is never saved. `?time=night` in the address works too.
 - On ordinary screens a soft glow around bright lights, and slightly darker corners (`?glow=0` turns it off).
 
 ### Changed

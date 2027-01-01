@@ -1,5 +1,6 @@
 // The start menu: choose aircraft, route, copilot and weather, read the briefing, learn, and go flying.
 import { AIRPORTS, type AirportId, airportsIn, frame } from '../sim/places';
+import { clockIn, hourAtAirport } from '../sim/daytime';
 import { type CraftId, makePlan, NM, PERF, type Plan } from '../sim/route';
 import type { CrewMode } from '../sim/copilot';
 import { url } from '../world/assets';
@@ -18,7 +19,8 @@ export interface Setup {
   crew: CrewMode;
   look: 'f' | 'm' | 'none';
   weather: Weather;
-  time: TimeOfDay;
+  /** 'live': as it is there right now. Anything else holds until the page is closed and is never saved. */
+  time: 'live' | TimeOfDay;
   clouds: Cover;
   /** displays drawn by the headset itself */
   sharp: boolean;
@@ -130,6 +132,7 @@ export class Home {
     this.chart = new Chart(frame.region);
     this.view = null;
     this.sync();
+    setInterval(() => this.clock(), 20000);
     await this.chart.ready;
     this.refresh();
   }
@@ -271,14 +274,16 @@ export class Home {
     seg(
       'hour',
       [
+        ['live', 'Real'],
         ['morning', 'Morning'],
         ['day', 'Day'],
         ['evening', 'Evening'],
         ['night', 'Night'],
       ],
       s.time,
-      (v) => this.set('time', v as TimeOfDay),
+      (v) => this.set('time', v as Setup['time']),
     );
+    this.clock();
     seg(
       'clouds',
       [
@@ -312,6 +317,13 @@ export class Home {
     );
   }
 
+  /** What the clock says at the departure airport. */
+  private clock() {
+    const a = AIRPORTS[this.s.from];
+    $('hourNote').textContent =
+      `It is ${clockIn(a.region)} at ${a.name}` +
+      (this.s.time === 'live' ? ` (${hourAtAirport(this.s.from)}).` : '. Your choice holds until you close the game.');
+  }
   private refresh() {
     this.plan = this.make();
     this.view = null;
