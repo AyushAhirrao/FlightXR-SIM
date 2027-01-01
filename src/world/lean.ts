@@ -35,6 +35,13 @@ void RE_Direct_Physical( const in IncidentLight directLight, const in vec3 geome
     float a = material.roughness * material.roughness, a2 = a * a, d = nh * nh * ( a2 - 1.0 ) + 1.00001;
     reflectedLight.directSpecular += light * RECIPROCAL_PI * material.specularColorBlended * min( 60.0, a2 / ( d * d * max( 0.1, lh * lh ) * ( material.roughness * 4.0 + 2.0 ) ) );
   }
+  #ifdef USE_CLEARCOAT
+  {
+    vec3 h = normalize( directLight.direction + geometryViewDir );
+    float n1 = saturate( dot( geometryClearcoatNormal, h ) ), a = material.clearcoatRoughness * material.clearcoatRoughness, a2 = a * a, d = n1 * n1 * ( a2 - 1.0 ) + 1.00001;
+    clearcoatSpecularDirect += saturate( dot( geometryClearcoatNormal, directLight.direction ) ) * directLight.color * min( 40.0, 0.01 * a2 / ( d * d ) );
+  }
+  #endif
 }
 void RE_IndirectDiffuse_Physical( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
   reflectedLight.indirectDiffuse += irradiance * RECIPROCAL_PI * material.diffuseContribution * 0.96;
@@ -46,6 +53,9 @@ void RE_IndirectSpecular_Physical( const in vec3 radiance, const in vec3 clearco
     vec2 ab = vec2( -1.04, 1.04 ) * ( min( r.x * r.x, exp2( -9.28 * nv ) ) * r.x + r.y ) + r.zw;
     reflectedLight.indirectSpecular += radiance * ( material.specularColorBlended * ab.x + ab.y );
   }
+  #ifdef USE_CLEARCOAT
+    clearcoatSpecularIndirect += clearcoatRadiance * ( 0.04 + 0.96 * pow( 1.0 - saturate( dot( geometryClearcoatNormal, geometryViewDir ) ), 5.0 ) );
+  #endif
 }
 #define RE_Direct RE_Direct_Physical
 `;

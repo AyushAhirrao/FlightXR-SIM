@@ -1,10 +1,15 @@
 // Other aircraft: seven types made from a few numbers each, painted by the shader in the colours of invented airlines. All
 // parked aircraft of one type near each other are a single draw call.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { WINDOW_GLSL } from '../../cockpit/airframe';
+import { GLSL } from '../../cockpit/linerframe';
+import { LOW_MEMORY } from '../assets';
 import { sky } from '../mood';
+import { mirrors, ripple } from '../probe';
 
-export type PlaneType = 'a320' | 'b737' | 'a321' | 'b777' | 'crj' | 'atr' | 'ga';
+export type PlaneType = 'a320' | 'b737' | 'a321' | 'b777' | 'crj' | 'ga';
 interface Shape {
   len: number;
   dia: number;
@@ -60,26 +65,16 @@ export const PLANES: Record<PlaneType, Shape> = {
     eng: [[9.8, -2.9, 19.6, 1.75, 6.6]],
     nose: 7.5,
   },
+  // regional jet with engines under the wing
   crj: {
-    len: 32.5,
-    dia: 2.7,
-    span: 23.2,
-    up: 2.6,
-    wing: [13.6, 19.4, 5.4, 1.3, -1, 1.1],
-    tail: [5.3, 4.6, 3, 4, 8.5, true],
-    eng: [[2.3, 0.35, 21.4, 0.72, 3.5]],
-    nose: 4,
-  },
-  atr: {
-    len: 27.2,
-    dia: 2.87,
-    span: 27,
-    up: 2.7,
-    wing: [11, 11.5, 2.7, 1.6, 1.45, 0.4],
-    tail: [5.2, 4.8, 2.2, 3.2, 7.3, true],
-    eng: [[4.05, 1.2, 9, 0.62, 4.6]],
-    prop: 1.96,
-    nose: 3.4,
+    len: 30,
+    dia: 3.12,
+    span: 28.3,
+    up: 2.94,
+    wing: [9.8, 17.1, 5.6, 1.2, -1, 1.3],
+    tail: [4.8, 4.7, 1.5, 4, 9.8, false],
+    eng: [[4.54, -1.58, 9.4, 0.87, 3.4]],
+    nose: 4.06,
   },
   ga: {
     len: 8.3,
@@ -95,14 +90,14 @@ export const PLANES: Record<PlaneType, Shape> = {
 };
 /** Body, tail, accent; the name is the row of the title texture. */
 const AIRLINES: [string, number, number, number][] = [
-  ['Norwind', 0xf2f3f4, 0x0d2c6b, 0xd8242c],
-  ['Pacifica', 0xf4f5f5, 0x0a7f8f, 0xf2a71b],
-  ['Mistral', 0xe9ebee, 0xb01823, 0x2b2f36],
-  ['Sahyadri', 0xf5f2ea, 0xe06a12, 0x5a1d6b],
-  ['Coralway', 0xf7f4f2, 0xe2506a, 0x1b3a6b],
-  ['Halcyon', 0xdfe8f2, 0x123a7a, 0x59b4e6],
-  ['Juniper', 0xf1f4ee, 0x1f6a3a, 0xe8c32a],
-  ['SkyForge', 0xf2f3f4, 0x0c2450, 0x1e88d6],
+  ['Norwind', 0xdcdddd, 0x0f2444, 0x9c2a2c],
+  ['Pacifica', 0xdcdddd, 0x12545e, 0xb98a2c],
+  ['Mistral', 0xd2d4d6, 0x7d1a20, 0x23262b],
+  ['Sahyadri', 0xdedbd3, 0xa85420, 0x43244e],
+  ['Coralway', 0xdfdcda, 0x8f3446, 0x1c2f4e],
+  ['Halcyon', 0xced6de, 0x15305a, 0x4f86a6],
+  ['Juniper', 0xdadcd7, 0x1f4a30, 0xb59a34],
+  ['SkyForge', 0xdcdddd, 0x0c1f42, 0x2b6a9c],
 ];
 
 const FUS = 0,
@@ -216,7 +211,7 @@ export function planeGeometry(type: PlaneType): THREE.BufferGeometry {
     const w0 = V(q * R * 0.3, s.up + wy, rz),
       w1 = V((q * s.span) / 2, s.up + wy + rise, tz);
     // a kink a third of the way out, as real wings have
-    if (!small && type !== 'atr') {
+    if (!small) {
       const m = w0.clone().lerp(w1, 0.34),
         mc = rc * 0.62;
       parts.push(tagged(surface(w0, rc, m, mc, 0.12), WING), tagged(surface(m, mc, w1, tc, 0.11), WING));
@@ -330,13 +325,116 @@ export function planeGeometry(type: PlaneType): THREE.BufferGeometry {
   return g;
 }
 
-let mat: THREE.MeshStandardMaterial;
-export function planeMaterial(env: THREE.Texture | null) {
-  if (mat) return mat;
+/** Real bodies: our own A320 and Cessna, in three levels of detail. Null until the cockpits are built. */
+export const bodies: Record<
+  'jet' | 'ga',
+  { lod: THREE.BufferGeometry[]; up: number; nose: number; len: number; dia: number } | null
+> = {
+  jet: null,
+  ga: null,
+};
+/** Size of each airliner against the A320 (across, along), and metres of extra fuselage. */
+const FIT: Record<Exclude<PlaneType, 'ga'>, [across: number, along: number, plug: number]> = {
+  a320: [1, 1, 0],
+  a321: [1, 1, 4.33],
+  b737: [0.955, 1.04, 0],
+  b777: [1.55, 1.6, 2.2],
+  crj: [0.79, 0.8, 0],
+};
+/** What a part is, from the colour it has on our own aircraft. */
+const PART: Record<string, number> = {
+  '9a9ea2': 6,
+  '8f9499': WING,
+  d4d6d8: NACELLE,
+  dededb: NACELLE,
+  '0a1c44': FIN,
+  '0c1a3a': FIN,
+  cfd2d5: METAL,
+  c8cacd: METAL,
+  '55595d': DARK,
+  '6b645c': DARK,
+  '0b0c0d': DARK,
+  '0b0b0c': DARK,
+  '141414': DARK,
+};
+/** Take the outside of a finished aircraft, without lining, glass and lettering, and thin it out for use in numbers. */
+export async function adopt(
+  kind: 'jet' | 'ga',
+  ext: THREE.Object3D,
+  skip: THREE.Object3D[],
+  wheel: number,
+  up: number,
+  tip: number,
+  len: number,
+  dia: number,
+) {
+  await MeshoptSimplifier.ready;
+  ext.updateWorldMatrix(true, true);
+  const inv = ext.matrixWorld.clone().invert(),
+    parts: { p: Float32Array; i: Uint32Array; part: number }[] = [];
+  ext.traverse((o) => {
+    const m = o as THREE.Mesh,
+      a = m.material as THREE.MeshStandardMaterial;
+    if (!m.isMesh || skip.includes(m) || !a?.isMeshStandardMaterial || a.transparent || !m.geometry.attributes.position)
+      return;
+    const hex = a.color.getHexString(),
+      part = m.name === 'skin' ? FUS : PART[hex];
+    if (part === undefined) return;
+    // weld: the simplifier needs shared corners
+    const g = m.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld)),
+      q = g.attributes.position,
+      n = g.index ? g.index.count : q.count,
+      known = new Map<string, number>(),
+      P: number[] = [],
+      I: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const v = g.index ? g.index.getX(k) : k,
+        x = q.getX(v),
+        y = q.getY(v),
+        z = q.getZ(v),
+        id = `${Math.round(x * 400)}_${Math.round(y * 400)}_${Math.round(z * 400)}`;
+      let w = known.get(id);
+      if (w === undefined) {
+        known.set(id, (w = P.length / 3));
+        // nose wheel at the origin, ground at zero
+        P.push(x, y + up, z + wheel);
+      }
+      I.push(w);
+    }
+    parts.push({ p: new Float32Array(P), i: new Uint32Array(I), part });
+  });
+  const lod = [0.62, 0.17, 0.035].map((ratio, l) => {
+    const list = parts.map(({ p, i, part }) => {
+      const want = Math.max(12, Math.floor((i.length * ratio) / 3) * 3),
+        [ix] =
+          i.length > 60
+            ? MeshoptSimplifier.simplify(i, p, 3, want, [0.004, 0.02, 0.09][l], l > 1 ? ['Prune'] : [])
+            : [i],
+        g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+      g.setIndex(new THREE.BufferAttribute(ix.slice(), 1));
+      // only corners still in use
+      const flat = g.toNonIndexed();
+      flat.computeVertexNormals();
+      const smooth = toCreasedNormals(flat, 0.7);
+      return tagged(smooth, part);
+    });
+    const g = mergeGeometries(list);
+    g.computeBoundingSphere();
+    return g;
+  });
+  bodies[kind] = { lod, up, nose: tip - wheel, len, dia };
+}
+
+let letters: THREE.CanvasTexture;
+/** Names of the airlines, one row each. */
+function lettering() {
+  if (letters) return letters;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
+  c.width = 1024;
+  c.height = 1024;
   const g = c.getContext('2d');
+  g.scale(2, 2);
   g.fillStyle = '#000';
   g.fillRect(0, 0, 512, 512);
   g.fillStyle = '#fff';
@@ -345,31 +443,48 @@ export function planeMaterial(env: THREE.Texture | null) {
     g.font = `${i % 2 ? 'italic ' : ''}700 50px "Avenir Next", "Helvetica Neue", Arial, sans-serif`;
     g.fillText(name, 14, i * 64 + 34, 480);
   });
-  const titles = new THREE.CanvasTexture(c);
-  titles.anisotropy = 4;
-  titles.flipY = false;
-  mat = new THREE.MeshStandardMaterial({
-    envMap: env,
-    envMapIntensity: 0.9,
-    roughness: 0.34,
-    metalness: 0,
-    side: THREE.DoubleSide,
-  });
+  letters = new THREE.CanvasTexture(c);
+  letters.anisotropy = 4;
+  letters.flipY = false;
+  return letters;
+}
+const mats = new Map<string, THREE.MeshPhysicalMaterial>();
+/** `kind`: the shape it is painted on; the real bodies know where their windows are. */
+export function planeMaterial(env: THREE.Texture | null, kind: 'plain' | 'jet' | 'ga' = 'plain') {
+  const had = mats.get(kind);
+  if (had) return had;
+  const titles = lettering();
+  const mat = mirrors(
+    new THREE.MeshPhysicalMaterial({
+      envMap: env,
+      envMapIntensity: 1,
+      roughness: 0.38,
+      metalness: 0,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.05,
+      side: THREE.DoubleSide,
+    }),
+  );
+  mats.set(kind, mat);
+  mat.customProgramCacheKey = () => 'fleet-' + kind;
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uTitles: { value: titles }, uNight: sky.night });
     s.vertexShader = s.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nattribute float part; attribute vec3 cBody, cTail, cMark; attribute vec4 dims; varying vec3 vP, vBody, vTail, vMark; varying vec4 vDims; flat varying float vPart;',
+        '#include <common>\nattribute float part, plug; attribute vec3 cBody, cTail, cMark; attribute vec4 dims; varying vec3 vP, vBody, vTail, vMark; varying vec4 vDims; flat varying float vPart;',
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvP = position; vBody = cBody; vTail = cTail; vMark = cMark; vDims = dims; vPart = part;',
+        '#include <begin_vertex>\n' +
+          (kind === 'jet' ? 'transformed.z += plug * (0.6 * step(6.9, position.z) + step(14.6, position.z));' : '') +
+          'vP = position; vP.z = transformed.z; vBody = cBody; vTail = cTail; vMark = cMark; vDims = dims; vPart = part;',
       );
     s.fragmentShader = s.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vP, vBody, vTail, vMark; varying vec4 vDims; flat varying float vPart; uniform sampler2D uTitles; uniform float uNight; float cabin = 0.0, shine = 0.0;',
+        '#include <common>\nvarying vec3 vP, vBody, vTail, vMark; varying vec4 vDims; flat varying float vPart; uniform sampler2D uTitles; uniform float uNight; float cabin = 0.0, shine = 0.0;\n' +
+          (kind === 'jet' ? GLSL : kind === 'ga' ? WINDOW_GLSL : ''),
       )
       .replace(
         '#include <map_fragment>',
@@ -391,7 +506,12 @@ export function planeMaterial(env: THREE.Texture | null) {
             float w = mod(st, 0.54) - 0.27;
             float win = smoothstep(0.13, 0.1, abs(w)) * smoothstep(0.048, 0.036, abs(y - 0.13)) * step(D * 1.5, st) * step(st, L * 0.8) * step(0.2, abs(vP.x) / D);
             win = mix(0.3 * smoothstep(0.05, 0.03, abs(y - 0.13)) * step(D * 1.5, st) * step(st, L * 0.8), win, near);
-            float cock = step(D * 0.42, st) * step(st, D * 0.78) * step(0.1, y) * step(y, 0.3) * smoothstep(0.02, 0.05, abs(vP.x));
+${
+  kind === 'jet'
+    ? `float cw = cockpit(vec3(vP.x, vP.y - vDims.z, st - 16.4)), cock = smoothstep(0.004, -0.004, cw);
+            col = mix(vec3(0.02), col, smoothstep(0.012, 0.022, cw));`
+    : `float cock = step(D * 0.42, st) * step(st, D * 0.78) * step(0.1, y) * step(y, 0.3) * smoothstep(0.02, 0.05, abs(vP.x));`
+}
             col = mix(col, vec3(0.015, 0.018, 0.025), max(win, cock)); shine = max(win, cock); cabin = win * step(0.3, fract(sin(floor(st / 0.54) * 12.9 + air) * 43758.5));
             float door = min(abs(abs(st - D * 1.28) - 0.42), 9.0);
             col *= 1.0 - 0.4 * smoothstep(0.03, 0.01, door) * step(abs(y - 0.06), 0.24) * near;
@@ -402,21 +522,41 @@ export function planeMaterial(env: THREE.Texture | null) {
             col = mix(col, vTail, ink);
           } else {
             col = mix(col, vTail, smoothstep(0.02, 0.0, abs(y - 0.02) - 0.06));
-            float pane = step(1.55, st) * step(st, 4.1) * smoothstep(0.17, 0.19, y) * smoothstep(0.42, 0.4, y);
+            ${
+              kind === 'ga'
+                ? 'float gw = windows(vec3(vP.x, vP.y - vDims.z, vP.z - 1.12)), pane = smoothstep(0.004, -0.004, gw); col = mix(vec3(0.03), col, smoothstep(0.008, 0.016, gw));'
+                : 'float pane = step(1.55, st) * step(st, 4.1) * smoothstep(0.17, 0.19, y) * smoothstep(0.42, 0.4, y);'
+            }
             col = mix(col, vec3(0.02, 0.025, 0.03), pane); shine = pane;
           }
         } else if (vPart < 1.5) col = vec3(0.47, 0.49, 0.51);
         else if (vPart < 2.5) { float b = length(vec2((st - L * 0.915) / D, y - 1.25)) ; col = mix(vTail, vMark, D > 2.0 ? smoothstep(0.36, 0.34, b) : 0.0); }
         else if (vPart < 3.5) col = mod(air, 3.0) < 0.5 ? vTail : vBody;
         else if (vPart < 4.5) col = vec3(0.62);
-        else col = vec3(0.018);
+        else if (vPart < 5.5) col = vec3(0.018);
+        else col = vec3(0.40, 0.41, 0.42);
+        {
+          // joints between the skin plates, and the grime that airflow and rain draw along them
+          float fst = max(fwidth(st), 0.0015), clean = 1.0;
+          if (vPart < 0.5 && D > 2.0) {
+            float j = abs(fract(st / 2.665) - 0.5) * 2.665;
+            clean -= 0.3 * (1.0 - smoothstep(0.004, 0.004 + fst, j)) * min(1.0, 0.012 / fst);
+            clean -= 0.1 * smoothstep(-0.12, -0.5, y);
+            clean -= 0.06 * smoothstep(0.3, 1.0, sin(st * 1.7 + 3.0 * sin(vP.x * 2.3 + st * 0.31)) * sin(y * 23.0 + st * 0.6));
+          } else if (vPart < 1.5) {
+            clean -= 0.16 * smoothstep(0.35, 1.0, sin(vP.x * 2.9) * sin(vP.x * 1.13 + 0.7));
+            clean -= 0.25 * (1.0 - smoothstep(0.006, 0.006 + fst, abs(fract(vP.x / 1.9) - 0.5) * 1.9)) * min(1.0, 0.014 / fst);
+          } else if (vPart > 2.5 && vPart < 3.5) clean -= 0.1 * smoothstep(0.2, 1.0, sin(vP.x * 7.0 + vP.y * 5.0));
+          col *= clean * mix(0.72, 1.0, smoothstep(0.0, D * 0.75, vP.y));
+        }
         diffuseColor.rgb = col;`,
       )
+      .replace('#include <clearcoat_normal_fragment_begin>', ripple('vP'))
       .replace(
         '#include <roughnessmap_fragment>',
-        'float roughnessFactor = vPart > 4.5 ? 0.9 : mix(roughness, 0.08, shine);',
+        'float roughnessFactor = vPart > 4.5 && vPart < 5.5 ? 0.85 : mix(roughness, 0.08, shine);',
       )
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPart > 3.5 && vPart < 4.5 ? 0.85 : 0.0;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPart > 3.5 && vPart < 4.5 ? 0.9 : 0.0;')
       .replace(
         '#include <emissivemap_fragment>',
         `// aprons are floodlit at night, and people are still on board
@@ -434,40 +574,125 @@ export interface Parked {
   hdg: number;
   air: number;
 }
-/** Draw a group of aircraft of one type with one call. Returns the mesh; an aircraft is taken away by hiding its number. */
-export function planeBatch(type: PlaneType, list: Parked[], env: THREE.Texture | null) {
-  const s = PLANES[type],
-    base = planeGeometry(type),
-    g = new THREE.BufferGeometry();
-  for (const k of ['position', 'normal', 'part']) g.setAttribute(k, base.getAttribute(k));
-  const n = list.length,
-    at = { cBody: 3, cTail: 3, cMark: 3, dims: 4 } as const,
-    data = Object.fromEntries(Object.entries(at).map(([k, c]) => [k, new Float32Array(n * c)])) as Record<
-      keyof typeof at,
-      Float32Array
-    >,
-    M = new THREE.Matrix4(),
-    Q = new THREE.Quaternion(),
-    U = new THREE.Vector3(0, 1, 0),
-    col = new THREE.Color();
-  const im = new THREE.InstancedMesh(g, planeMaterial(env), n);
-  list.forEach((p, i) => {
-    const [, a, b, c] = AIRLINES[p.air % AIRLINES.length];
-    for (const [k, v] of [
-      ['cBody', a],
-      ['cTail', b],
-      ['cMark', c],
-    ] as const)
-      col.set(v).toArray(data[k], i * 3);
-    data.dims.set([s.len, s.dia, s.up, (p.air % AIRLINES.length) + s.nose / 100], i * 4);
-    im.setMatrixAt(
-      i,
-      M.compose(new THREE.Vector3(p.x, p.y, p.z), Q.setFromAxisAngle(U, -p.hdg), new THREE.Vector3(1, 1, 1)),
+/** Metres from the aircraft at which a body is exchanged for a simpler one. */
+const NEAR = LOW_MEMORY ? [130, 520] : [260, 1300];
+const ATTR = { cBody: 3, cTail: 3, cMark: 3, dims: 4, plug: 1 } as const;
+type Attr = keyof typeof ATTR;
+
+/**
+ * Any number of other aircraft. They appear once the real bodies are there. Far away they are simple; near the player they have
+ * the same body as the one that is being flown. Each level of detail is one draw call for all airliners together.
+ */
+export class Fleet {
+  private sets: { kind: 'jet' | 'ga'; lod: number; im: THREE.InstancedMesh }[] = [];
+  private at: THREE.Matrix4[];
+  private hidden = new Set<number>();
+  private real = false;
+  private tick = 0;
+  constructor(
+    private to: THREE.Object3D,
+    readonly list: Parked[],
+    private env: THREE.Texture | null,
+  ) {
+    const Q = new THREE.Quaternion(),
+      U = new THREE.Vector3(0, 1, 0);
+    this.at = list.map((p) =>
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(p.x, p.y, p.z),
+        Q.setFromAxisAngle(U, -p.hdg),
+        new THREE.Vector3(1, 1, 1),
+      ),
     );
-  });
-  for (const k of Object.keys(at) as (keyof typeof at)[])
-    g.setAttribute(k, new THREE.InstancedBufferAttribute(data[k], at[k]));
-  im.computeBoundingSphere();
-  return im;
+  }
+  hide(i: number, off = true) {
+    if (off) this.hidden.add(i);
+    else this.hidden.delete(i);
+    this.tick = 0;
+  }
+  /** For those that move. */
+  move(i: number, m: THREE.Matrix4) {
+    this.at[i].copy(m);
+    this.tick = 0;
+  }
+  private build() {
+    for (const { im } of this.sets) {
+      im.removeFromParent();
+      im.dispose();
+    }
+    this.sets = [];
+    for (const kind of ['jet', 'ga'] as const) {
+      const n = this.list.filter((p) => (p.type === 'ga') === (kind === 'ga')).length;
+      if (!n) continue;
+      bodies[kind].lod.forEach((base, lod) => {
+        const g = new THREE.BufferGeometry();
+        for (const k of ['position', 'normal', 'part']) g.setAttribute(k, base.getAttribute(k));
+        for (const k of Object.keys(ATTR) as Attr[])
+          g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(n * ATTR[k]), ATTR[k]));
+        const im = new THREE.InstancedMesh(g, planeMaterial(this.env, kind), n);
+        im.frustumCulled = false;
+        im.count = 0;
+        this.to.add(im);
+        this.sets.push({ kind, lod, im });
+      });
+    }
+  }
+  /** Sort everybody by distance; a few times a second is enough. */
+  update(x: number, z: number, up: number) {
+    if (!bodies.jet || !bodies.ga || this.tick-- > 0) return;
+    this.tick = 20;
+    if (!this.real) {
+      this.real = true;
+      this.build();
+    }
+    const M = new THREE.Matrix4(),
+      S = new THREE.Vector3(),
+      col = new THREE.Color();
+    for (const s of this.sets) s.im.count = 0;
+    this.list.forEach((p, i) => {
+      if (this.hidden.has(i)) return;
+      const e = this.at[i].elements,
+        d = Math.hypot(e[12] - x, e[14] - z, up),
+        lod = d < NEAR[0] ? 0 : d < NEAR[1] ? 1 : 2,
+        kind = p.type === 'ga' ? 'ga' : 'jet',
+        { im } = this.sets.find((s) => s.kind === kind && s.lod === lod);
+      if (d > 14000) return;
+      const k = im.count++,
+        b = bodies[kind],
+        [across, along, plug] = p.type === 'ga' ? [1, 1, 0] : FIT[p.type],
+        g = im.geometry.attributes,
+        [, c0, c1, c2] = AIRLINES[p.air % AIRLINES.length];
+      im.setMatrixAt(k, M.copy(this.at[i]).scale(S.set(across, across, along)));
+      (
+        [
+          ['cBody', c0],
+          ['cTail', c1],
+          ['cMark', c2],
+        ] as const
+      ).forEach(([n, c]) => {
+        col.set(c);
+        (g[n] as THREE.BufferAttribute).setXYZ(k, col.r, col.g, col.b);
+      });
+      (g.dims as THREE.BufferAttribute).setXYZW(
+        k,
+        b.len + plug * 1.6,
+        b.dia,
+        b.up,
+        (p.air % AIRLINES.length) + b.nose / 100,
+      );
+      (g.plug as THREE.BufferAttribute).setX(k, plug);
+    });
+    for (const { im } of this.sets) {
+      im.visible = im.count > 0;
+      im.instanceMatrix.needsUpdate = true;
+      for (const k of Object.keys(ATTR)) im.geometry.attributes[k].needsUpdate = true;
+    }
+  }
+  dispose() {
+    for (const { im } of this.sets) {
+      im.removeFromParent();
+      im.dispose();
+    }
+    this.sets = [];
+  }
 }
 export const AIRLINE_COUNT = AIRLINES.length;

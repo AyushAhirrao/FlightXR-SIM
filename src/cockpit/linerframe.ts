@@ -8,6 +8,7 @@ import { A320_CG } from '../sim/a320';
 import { airfoil, glowSprite, hinged, mirrorX } from './airframe';
 import { glassMaterial } from './glass';
 import { at, plate, skin } from './jetframe';
+import { ripple } from '../world/probe';
 import { DECK } from './layout';
 
 /** [station, half width, y of greatest width, top, bottom] */
@@ -113,7 +114,7 @@ const WINDOWS: { front: boolean; c: P2[]; r: number; far: number }[] = [
 ];
 const vec = ([x, y]: P2) => `vec2(${x.toFixed(4)}, ${y.toFixed(4)})`;
 
-const GLSL = /* glsl */ `
+export const GLSL = /* glsl */ `
   varying vec3 vB;
   float edgeD(vec2 p, vec2 a, vec2 b) { vec2 d = normalize(b - a); return dot(p - a, vec2(d.y, -d.x)); }
   float boxD(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
@@ -192,6 +193,7 @@ function shell(m: THREE.MeshStandardMaterial, key: string, body: string) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = position;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\n' + GLSL)
+      .replace('#include <clearcoat_normal_fragment_begin>', ripple('vB'))
       .replace('#include <map_fragment>', '#include <map_fragment>\n' + body);
   };
   return m;

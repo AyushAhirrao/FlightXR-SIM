@@ -106,6 +106,8 @@ export async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer
   let painted = 'day';
   return {
     cabinEnv: cabin.texture,
+    /** the sky as a light source, for the first reflections */
+    hdr,
     /** Light the scene for the present mood. Materials keep their textures: only what is in them changes. */
     relight(name: string, dimmer: number) {
       if (name !== painted) {

@@ -16,9 +16,9 @@ export function grade() {
   // roughly as the eye sees it: S-curve on the square root of light
   {
   vec3 s = sqrt( clamp( color, 0.0, 1.0 ) );
-  s = mix( s, s * s * ( 3.0 - 2.0 * s ), 0.25 );
+  s = mix( s, s * s * ( 3.0 - 2.0 * s ), 0.34 );
   vec3 g = s * s + max( color - 1.0, 0.0 );
-  color = max( vec3( 0.0 ), mix( vec3( dot( g, vec3( 0.2126, 0.7152, 0.0722 ) ) ), g, 1.1 ) );
+  color = max( vec3( 0.0 ), mix( vec3( dot( g, vec3( 0.2126, 0.7152, 0.0722 ) ) ), g, 0.9 ) );
   }`,
   );
 }

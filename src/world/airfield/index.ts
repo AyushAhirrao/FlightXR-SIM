@@ -6,6 +6,7 @@ import { type AirportId, AIRPORTS } from '../../sim/places';
 import { buffer } from '../assets';
 import { tarmac } from '../scenery';
 import { buildBlocks, Shade } from './buildings';
+import { Cars } from './cars';
 import { Ground, layGround } from './ground';
 import { Apron } from './life';
 import { fieldLights, signs } from './lights';
@@ -36,6 +37,8 @@ export function loadField(id: AirportId): Promise<Field | null> {
 export interface Airfield {
   f: Field;
   apron: Apron;
+  /** everything that depends on where the player is */
+  update(dt: number, x: number, z: number, up: number): void;
   /** the hour has changed: shadows fall elsewhere */
   relight(): void;
 }
@@ -74,9 +77,14 @@ export async function buildAirfield(
   const shade = new Shade(to, buildBlocks(to, f, env));
   await pause();
   const apron = new Apron(to, f, env),
+    cars = new Cars(to, f, env),
     a: Airfield = {
       f,
       apron,
+      update(dt, x, z, up) {
+        apron.update(x, z, up);
+        cars.update(dt, x, z, up);
+      },
       relight() {
         shade.draw();
         apron.relight();

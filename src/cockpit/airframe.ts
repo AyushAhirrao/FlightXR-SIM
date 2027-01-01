@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fromStation } from '../sim/c172';
+import { ripple } from '../world/probe';
 import { glassMaterial } from './glass';
 import { EYE } from './layout';
 
@@ -87,7 +88,7 @@ export function loft(z0: number, z1: number, inset = 0, around = 56, dz = 0.045)
   return g;
 }
 
-const WINDOW_GLSL = /* glsl */ `
+export const WINDOW_GLSL = /* glsl */ `
   varying vec3 vB;
   float edge(vec2 p, vec2 a, vec2 b) { vec2 d = normalize(b - a); return dot(p - a, vec2(d.y, -d.x)); }
   float quad(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d, float r) {
@@ -127,6 +128,7 @@ function shellMaterial(m: THREE.MeshStandardMaterial, key: string, body: string)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = position;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\n' + WINDOW_GLSL)
+      .replace('#include <clearcoat_normal_fragment_begin>', ripple('vB'))
       .replace('#include <map_fragment>', '#include <map_fragment>\n' + body);
   };
   return m;

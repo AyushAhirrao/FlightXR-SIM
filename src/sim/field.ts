@@ -17,6 +17,7 @@ export interface FieldData {
   hangars: [height: number, ...at: number[]][];
   towers: [height: number, lat: number, lon: number][];
   socks: [number, number][];
+  roads?: [kind: number, lanes: number, oneway: number, ...at: number[]][];
 }
 export interface Strip {
   width: number;
@@ -127,6 +128,8 @@ export class Field {
   readonly hangars: { h: number; ring: Pt[] }[];
   readonly towers: { h: number; p: Pt }[];
   readonly socks: Pt[];
+  /** 2 motorway, 1 main road, 0 service road of the airport */
+  readonly roads: { kind: number; lanes: number; one: boolean; p: Pt[] }[];
   readonly holds: Hold[] = [];
   readonly stands: Stand[] = [];
   readonly nodes: Pt[] = [];
@@ -169,6 +172,7 @@ export class Field {
     this.hangars = d.hangars.map(([h, ...p]) => ({ h, ring: line(p) }));
     this.towers = d.towers.map(([h, la, lo]) => ({ h, p: at(la, lo) }));
     this.socks = d.socks.map((p) => at(...p));
+    this.roads = (d.roads ?? []).map(([kind, lanes, one, ...p]) => ({ kind, lanes, one: !!one, p: line(p) }));
     this.network(d);
     this.signs(d, at);
     this.park(

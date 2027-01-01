@@ -35,9 +35,22 @@ export function occlusionShader() {
   patched = true;
   const C = THREE.ShaderChunk as Record<string, string>,
     open = '#if defined( STANDARD ) && ! defined( LEAN_MATT ) && ! defined( LEAN_GROUND )\n';
-  C.uv_pars_vertex += `\n${open}attribute float occ; varying float vOcc;\n#endif\n`;
-  C.uv_vertex += `\n${open}vOcc = occ;\n#endif\n`;
-  C.uv_pars_fragment += `\n${open}varying float vOcc;\n#endif\n`;
+  C.uv_pars_vertex += `\n${open}attribute float occ; varying float vOcc; varying vec3 vUse;\n#endif\n`;
+  C.uv_vertex += `\n${open}vOcc = occ; vUse = position;\n#endif\n`;
+  C.uv_pars_fragment += `\n${open}varying float vOcc; varying vec3 vUse;\n#endif\n`;
+  // years of use: uneven shine where hands have been, a little dust in the corners. Only within arm's reach, where it shows
+  C.roughnessmap_fragment += `\n${open}{
+    float close = 1.0 - smoothstep(1.6, 3.5, length(vViewPosition));
+    if (close > 0.0) {
+      vec3 u = vUse;
+      float smear = sin(u.x * 31.0 + 2.6 * sin(u.z * 17.0 + u.y * 11.0)) * sin(u.y * 29.0 + 2.6 * sin(u.x * 13.0 + u.z * 19.0) + u.z * 23.0);
+      float fine = sin(u.x * 143.0 + 2.0 * sin(u.y * 97.0)) * sin(u.z * 131.0 + u.y * 151.0 + 2.0 * sin(u.x * 83.0));
+      float use = (smear * 0.65 + fine * 0.35) * close;
+      roughnessFactor = clamp(roughnessFactor * (1.0 + 0.2 * use), 0.05, 1.0);
+      diffuseColor.rgb *= 1.0 + 0.045 * use;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 0.87, 0.78) + vec3(0.006, 0.005, 0.004), vOcc * 0.7 * close);
+    }
+  }\n#endif\n`;
   C.aomap_fragment += `\n${open}
     reflectedLight.indirectDiffuse *= 1.0 - vOcc;
     reflectedLight.indirectSpecular *= 1.0 - vOcc * 0.9;

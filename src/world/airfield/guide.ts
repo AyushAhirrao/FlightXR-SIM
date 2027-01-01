@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Pt } from '../../sim/field';
 import { heightAt } from '../terrain';
-import { kitMaterial, vehicleGeometry } from './life';
+import { kitMaterial, vehicleGeometry } from './vehicles';
 
 const N = 40,
   STEP = 9;

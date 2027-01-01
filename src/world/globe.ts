@@ -359,6 +359,7 @@ export class Globe {
         uHoles: this.holes,
         uOrigin: shared.uOrigin,
         uNoise: shared.uNoise,
+        uShade: shared.uShade,
         uRipple: shared.uRipple,
         uTime: shared.uTime,
         uNight: sky.night,
@@ -382,7 +383,7 @@ export class Globe {
       s.fragmentShader = s.fragmentShader
         .replace(
           '#include <common>',
-          '#include <common>\nvarying vec3 vW; varying float vOut; uniform vec3 uOrigin; uniform float uGreen; uniform sampler2D uNoise, uRipple; uniform float uTime, uNight; float wet = 0.0;',
+          '#include <common>\nvarying vec3 vW; varying float vOut; uniform vec3 uOrigin; uniform float uGreen; uniform sampler2D uNoise, uRipple; uniform vec3 uShade; uniform float uTime, uNight; float wet = 0.0;',
         )
         .replace(
           '#include <map_fragment>',
@@ -401,6 +402,7 @@ export class Globe {
             // grain where a picture square is stretched over many metres: fields, scrub, blocks of houses
             vec4 a = texture2D(uNoise, mod(vW.xz, 8192.0) / 128.0), b = texture2D(uNoise, mod(vW.zx, 16384.0) / 1024.0);
             c *= 1.0 + near * ((a.b - 0.5) * 0.55 + (a.a - 0.55) * 0.35 + (b.b - 0.5) * 0.3);
+            if (uShade.x > 0.0) c *= 1.0 - uShade.x * smoothstep(0.47, 0.6, texture2D(uNoise, (vW.xz + uShade.yz) / 15000.0).b);
             diffuseColor.rgb = mix(c, vec3(0.006, 0.026, 0.040), wet);
           }`,
         )
