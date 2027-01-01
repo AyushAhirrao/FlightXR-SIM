@@ -37,6 +37,7 @@ export function loadField(id: AirportId): Promise<Field | null> {
 export interface Airfield {
   f: Field;
   apron: Apron;
+  cars: Cars;
   /** everything that depends on where the player is */
   update(dt: number, x: number, z: number, up: number): void;
   /** the hour has changed: shadows fall elsewhere */
@@ -81,6 +82,7 @@ export async function buildAirfield(
     a: Airfield = {
       f,
       apron,
+      cars,
       update(dt, x, z, up) {
         apron.update(x, z, up);
         cars.update(dt, x, z, up);

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fromStation } from '../sim/c172';
-import { ripple } from '../world/probe';
+import { polish, ripple } from '../world/probe';
 import { glassMaterial } from './glass';
 import { EYE } from './layout';
 
@@ -129,6 +129,7 @@ function shellMaterial(m: THREE.MeshStandardMaterial, key: string, body: string)
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\n' + WINDOW_GLSL)
       .replace('#include <clearcoat_normal_fragment_begin>', ripple('vB'))
+      .replace('#include <lights_physical_fragment>', polish)
       .replace('#include <map_fragment>', '#include <map_fragment>\n' + body);
   };
   return m;

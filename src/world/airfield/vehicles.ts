@@ -65,7 +65,7 @@ function body(s: Section[], panes: Panes, colour = 0xffffff, paint = PAINT): THR
     for (let i = 0; i < n; i++) {
       const a = j * n + i,
         b = j * n + ((i + 1) % n);
-      I.push(a, a + n, b, b, a + n, b + n);
+      I.push(a, b, a + n, b, b + n, a + n);
     }
   for (const [j, turn] of [
     [0, 1],
@@ -81,7 +81,7 @@ function body(s: Section[], panes: Panes, colour = 0xffffff, paint = PAINT): THR
     for (let i = 0; i < n; i++) {
       const a = j * n + i,
         b = j * n + ((i + 1) % n);
-      I.push(...(turn ? [a, b, c] : [b, a, c]));
+      I.push(...(turn ? [b, a, c] : [a, b, c]));
     }
   }
   const g = new THREE.BufferGeometry();
@@ -119,7 +119,7 @@ const box = (
   r = 0.06,
   tilt = 0,
 ) => {
-  const g = new RoundedBoxGeometry(w, h, l, 2, Math.min(r, w / 2.1, h / 2.1, l / 2.1));
+  const g = new RoundedBoxGeometry(w, h, l, Math.max(w, h, l) > 1.2 ? 2 : 1, Math.min(r, w / 2.1, h / 2.1, l / 2.1));
   if (tilt) g.rotateX(tilt);
   return finish(g.translate(x, y + h / 2, z), kind, colour);
 };
@@ -127,23 +127,23 @@ const box = (
 const axle = (x: number, z: number, r: number, w = 0.23, arch = true) =>
   [-1, 1].flatMap((s) => [
     finish(
-      new THREE.CylinderGeometry(r, r, w, 20).rotateZ(Math.PI / 2).translate(s * (x - w / 2), r, z),
+      new THREE.CylinderGeometry(r, r, w, 20).rotateZ(Math.PI / 2).translate(s * (x + 0.05 - w / 2), r, z),
       RUBBER,
       0x101011,
     ),
     finish(
       new THREE.CylinderGeometry(r * 0.62, r * 0.55, 0.03, 14)
         .rotateZ((s * -Math.PI) / 2)
-        .translate(s * (x + 0.006), r, z),
+        .translate(s * (x + 0.056), r, z),
       METAL,
       0x9a9da0,
     ),
     ...(arch
       ? [
           finish(
-            new THREE.CylinderGeometry(r * 1.2, r * 1.2, w * 0.9, 20, 1, false)
+            new THREE.CylinderGeometry(r * 1.15, r * 1.15, w * 0.9, 24, 1, false)
               .rotateZ(Math.PI / 2)
-              .translate(s * (x - w * 0.52), r * 1.06, z),
+              .translate(s * (x + 0.022 - w * 0.45), r * 1.06, z),
             RUBBER,
             0x050506,
           ),
@@ -266,7 +266,7 @@ const MAKE: Record<VehicleKind, () => THREE.BufferGeometry[]> = {
         [3.2, 1.1, 0.5, 0.95, 1.05, 1.0],
       ],
       {},
-      0xc08f1c,
+      0xa87f22,
       PLAIN,
     ),
     ...body(
@@ -299,7 +299,7 @@ const MAKE: Record<VehicleKind, () => THREE.BufferGeometry[]> = {
         [1.2, 0.64, 0.28, 0.66, 0.72, 0.56],
       ],
       {},
-      0x35557a,
+      0x2b3a4a,
       PLAIN,
     ),
     box(0.5, 0.5, 0.14, 0.05, 0.72, 0.62, 0x1b1d1f),
@@ -419,10 +419,62 @@ export function vehicleGeometry(k: VehicleKind) {
   }
   return g;
 }
+/** Width and length on the ground, for the shadow under it. */
+const SIZE: Record<VehicleKind, [number, number, number]> = {
+  sedan: [2.1, 4.9, 0],
+  suv: [2.25, 5, 0],
+  van: [2.35, 5.8, 0],
+  bus: [3.1, 13, 0],
+  truck: [2.9, 9.3, 0],
+  tug: [3, 7, 0],
+  bags: [1.9, 9.6, 3.1],
+  belt: [2.3, 7.4, 0],
+  fuel: [2.9, 10.4, 0],
+  food: [2.9, 8.9, 0.3],
+  cones: [0.5, 0.5, 0],
+};
+let blobG: THREE.BufferGeometry, blobM: THREE.MeshBasicMaterial;
+/** Soft dark patches under vehicles: what makes them stand on the ground instead of floating over it. */
+export function blobs(n: number) {
+  if (!blobM) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, 64, 64);
+    g.filter = 'blur(5px)';
+    g.fillStyle = '#fff';
+    g.fillRect(11, 9, 42, 46);
+    blobG = new THREE.PlaneGeometry(1.35, 1.25).rotateX(-Math.PI / 2);
+    blobM = new THREE.MeshBasicMaterial({
+      color: 0x04060a,
+      alphaMap: new THREE.CanvasTexture(c),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -24,
+    });
+  }
+  const im = new THREE.InstancedMesh(blobG, blobM, n);
+  im.renderOrder = 2;
+  return im;
+}
+const S = new THREE.Vector3(),
+  T = new THREE.Vector3();
+/** Place of the shadow of a vehicle that stands at `m`. */
+export function blobAt(k: VehicleKind, m: THREE.Matrix4, out: THREE.Matrix4) {
+  const [w, l, z] = SIZE[k];
+  return out
+    .copy(m)
+    .multiply(new THREE.Matrix4().makeTranslation(T.set(0, 0.03, z)))
+    .scale(S.set(w, 1, l));
+}
 /** Paint of ordinary cars: mostly white, silver, grey and black, as on any car park. */
 export const PAINTS = [
-  0xd9dadb, 0xe4e4e2, 0xa9adb0, 0x8b9094, 0x5a5e62, 0x1b1d1f, 0x101112, 0x26364d, 0x5c1a1c, 0x3d4a43, 0x6b5f4e,
-  0x2e4a66,
+  0xd9dadb, 0xe4e4e2, 0xa9adb0, 0x8b9094, 0x5a5e62, 0x1b1d1f, 0x101112, 0x1a2431, 0x451517, 0x2c3430, 0x50483c,
+  0x223446,
 ];
 
 let mat: THREE.MeshStandardMaterial;

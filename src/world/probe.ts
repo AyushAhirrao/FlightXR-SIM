@@ -16,10 +16,17 @@ export function mirrors<T extends THREE.Material>(m: T, strength?: number): T {
 
 /** Sheet metal is never quite flat: reflections run in slow waves over it. `p`: a position on the body. */
 export const ripple = (p: string) => /* glsl */ `#include <clearcoat_normal_fragment_begin>
+  #ifdef USE_CLEARCOAT
   {
     vec3 q = ${p};
     clearcoatNormal = normalize(clearcoatNormal + 0.011 * vec3(sin(q.z * 2.35 + q.y * 1.3) + 0.5 * sin(q.z * 7.1 + q.y * 3.0), sin(q.z * 2.9 + 1.7 * q.y) + 0.5 * sin(q.y * 8.3 + q.z * 2.0), sin(q.z * 1.9 + q.x * 2.7)));
-  }`;
+  }
+  #endif`;
+/** A thick polished coat: reflects twice as much head-on as ordinary varnish. */
+export const polish = `#include <lights_physical_fragment>
+  #ifdef USE_CLEARCOAT
+  material.clearcoatF0 = vec3(0.085);
+  #endif`;
 
 export class Probe {
   private pmrem: THREE.PMREMGenerator;

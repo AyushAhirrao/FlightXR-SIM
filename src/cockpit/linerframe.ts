@@ -8,7 +8,7 @@ import { A320_CG } from '../sim/a320';
 import { airfoil, glowSprite, hinged, mirrorX } from './airframe';
 import { glassMaterial } from './glass';
 import { at, plate, skin } from './jetframe';
-import { ripple } from '../world/probe';
+import { polish, ripple } from '../world/probe';
 import { DECK } from './layout';
 
 /** [station, half width, y of greatest width, top, bottom] */
@@ -194,6 +194,7 @@ function shell(m: THREE.MeshStandardMaterial, key: string, body: string) {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\n' + GLSL)
       .replace('#include <clearcoat_normal_fragment_begin>', ripple('vB'))
+      .replace('#include <lights_physical_fragment>', polish)
       .replace('#include <map_fragment>', '#include <map_fragment>\n' + body);
   };
   return m;

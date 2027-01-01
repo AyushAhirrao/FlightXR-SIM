@@ -7,7 +7,7 @@ import { WINDOW_GLSL } from '../../cockpit/airframe';
 import { GLSL } from '../../cockpit/linerframe';
 import { LOW_MEMORY } from '../assets';
 import { sky } from '../mood';
-import { mirrors, ripple } from '../probe';
+import { mirrors, polish, ripple } from '../probe';
 
 export type PlaneType = 'a320' | 'b737' | 'a321' | 'b777' | 'crj' | 'ga';
 interface Shape {
@@ -357,6 +357,7 @@ const PART: Record<string, number> = {
   '0b0b0c': DARK,
   '141414': DARK,
 };
+const ask = (q: string) => new URLSearchParams(location.search).has(q);
 /** Take the outside of a finished aircraft, without lining, glass and lettering, and thin it out for use in numbers. */
 export async function adopt(
   kind: 'jet' | 'ga',
@@ -423,6 +424,7 @@ export async function adopt(
     g.computeBoundingSphere();
     return g;
   });
+  if (ask('fleet')) console.log('LOD', kind, lod.map((g) => g.attributes.position.count / 3).join(' '));
   bodies[kind] = { lod, up, nose: tip - wheel, len, dia };
 }
 
@@ -549,9 +551,10 @@ ${
           } else if (vPart > 2.5 && vPart < 3.5) clean -= 0.1 * smoothstep(0.2, 1.0, sin(vP.x * 7.0 + vP.y * 5.0));
           col *= clean * mix(0.72, 1.0, smoothstep(0.0, D * 0.75, vP.y));
         }
-        diffuseColor.rgb = col;`,
+        diffuseColor.rgb = col * 0.86;`,
       )
       .replace('#include <clearcoat_normal_fragment_begin>', ripple('vP'))
+      .replace('#include <lights_physical_fragment>', polish)
       .replace(
         '#include <roughnessmap_fragment>',
         'float roughnessFactor = vPart > 4.5 && vPart < 5.5 ? 0.85 : mix(roughness, 0.08, shine);',
@@ -575,7 +578,7 @@ export interface Parked {
   air: number;
 }
 /** Metres from the aircraft at which a body is exchanged for a simpler one. */
-const NEAR = LOW_MEMORY ? [130, 520] : [260, 1300];
+const NEAR = LOW_MEMORY ? [85, 300] : [200, 800];
 const ATTR = { cBody: 3, cTail: 3, cMark: 3, dims: 4, plug: 1 } as const;
 type Attr = keyof typeof ATTR;
 
@@ -652,7 +655,9 @@ export class Fleet {
       if (this.hidden.has(i)) return;
       const e = this.at[i].elements,
         d = Math.hypot(e[12] - x, e[14] - z, up),
-        lod = d < NEAR[0] ? 0 : d < NEAR[1] ? 1 : 2,
+        // a Cessna is a third of an airliner: it looks small much sooner
+        size = p.type === 'ga' ? 0.33 : 1,
+        lod = d < NEAR[0] * size ? 0 : d < NEAR[1] * size ? 1 : 2,
         kind = p.type === 'ga' ? 'ga' : 'jet',
         { im } = this.sets.find((s) => s.kind === kind && s.lod === lod);
       if (d > 14000) return;

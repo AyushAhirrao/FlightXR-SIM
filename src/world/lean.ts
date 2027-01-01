@@ -54,7 +54,7 @@ void RE_IndirectSpecular_Physical( const in vec3 radiance, const in vec3 clearco
     reflectedLight.indirectSpecular += radiance * ( material.specularColorBlended * ab.x + ab.y );
   }
   #ifdef USE_CLEARCOAT
-    clearcoatSpecularIndirect += clearcoatRadiance * ( 0.04 + 0.96 * pow( 1.0 - saturate( dot( geometryClearcoatNormal, geometryViewDir ) ), 5.0 ) );
+    clearcoatSpecularIndirect += clearcoatRadiance * ( 0.085 + 0.915 * pow( 1.0 - saturate( dot( geometryClearcoatNormal, geometryViewDir ) ), 4.0 ) );
   #endif
 }
 #define RE_Direct RE_Direct_Physical

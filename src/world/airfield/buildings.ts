@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { ahead, bearing, dist, type Field, type Pt } from '../../sim/field';
 import { LOW_MEMORY } from '../assets';
 import { mood, sky, SUN_DIR } from '../mood';
+import { mirrors } from '../probe';
 import { heightAt } from '../terrain';
 
 const GLASS = 0,
@@ -94,12 +95,14 @@ let wallM: THREE.MeshStandardMaterial;
 /** Walls of every building, drawn from metres along and up: no textures, no two alike. */
 export function wallMaterial(env: THREE.Texture | null) {
   if (wallM) return wallM;
-  wallM = new THREE.MeshStandardMaterial({
-    envMap: env,
-    envMapIntensity: 0.85,
-    roughness: 0.8,
-    side: THREE.DoubleSide,
-  });
+  wallM = mirrors(
+    new THREE.MeshStandardMaterial({
+      envMap: env,
+      envMapIntensity: 0.85,
+      roughness: 0.8,
+      side: THREE.DoubleSide,
+    }),
+  );
   wallM.onBeforeCompile = (s) => {
     s.uniforms.uNight = sky.night;
     s.vertexShader = s.vertexShader

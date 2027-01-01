@@ -7,7 +7,7 @@ import { LOW_MEMORY } from '../assets';
 import { mood, SUN_DIR } from '../mood';
 import { heightAt } from '../terrain';
 import { Lamps } from './lights';
-import { kitMaterial, PAINTS, vehicleGeometry, type VehicleKind } from './vehicles';
+import { blobAt, blobs, kitMaterial, PAINTS, vehicleGeometry, type VehicleKind } from './vehicles';
 import { AIRLINE_COUNT, Fleet, type Parked, planeGeometry, PLANES, type PlaneType } from './planes';
 
 const dice = (seed: number) => {
@@ -114,7 +114,8 @@ export class Apron {
     stand: Stand | null;
   }[] = [];
   private bridges: Gangway[] = [];
-  private fixtures: { im: THREE.InstancedMesh; i: number; stand: Stand }[] = [];
+  private fixtures: { im: THREE.InstancedMesh; i: number; stand: Stand; u: number }[] = [];
+  private under: THREE.InstancedMesh | null = null;
   private shadows: THREE.InstancedMesh[] = [];
   readonly stands: Map<Stand, PlaneType> = new Map();
 
@@ -264,6 +265,8 @@ export class Apron {
       if (dist(end(v.stand), at) > 12) continue;
       v.im.setMatrixAt(v.i, zero);
       v.im.instanceMatrix.needsUpdate = true;
+      this.under.setMatrixAt(v.u, zero);
+      this.under.instanceMatrix.needsUpdate = true;
     }
     this.relight();
   }
@@ -387,6 +390,7 @@ export class Apron {
     const M = new THREE.Matrix4(),
       Q = new THREE.Quaternion(),
       one = new THREE.Vector3(1, 1, 1);
+    const under: THREE.Matrix4[] = [];
     for (const k of Object.keys(put) as VehicleKind[]) {
       if (!put[k].length) continue;
       const im = new THREE.InstancedMesh(vehicleGeometry(k), kitMaterial(env), put[k].length);
@@ -396,11 +400,18 @@ export class Apron {
           i,
           M.compose(new THREE.Vector3(p[0], heightAt(...p) + 0.01, p[1]), Q.setFromAxisAngle(UP, -hdg), one),
         );
-        this.fixtures.push({ im, i, stand: s });
+        im.getMatrixAt(i, M);
+        under.push(blobAt(k, M, new THREE.Matrix4()));
+        this.fixtures.push({ im, i, stand: s, u: under.length - 1 });
       });
       im.computeBoundingSphere();
       to.add(im);
     }
+    if (!under.length) return;
+    const im = (this.under = blobs(under.length));
+    under.forEach((m, i) => im.setMatrixAt(i, m));
+    im.computeBoundingSphere();
+    to.add(im);
   }
 
   /** Floodlights in front of the buildings. */

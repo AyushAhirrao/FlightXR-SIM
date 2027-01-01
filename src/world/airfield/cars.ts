@@ -7,7 +7,7 @@ import { LOW_MEMORY } from '../assets';
 import { sky } from '../mood';
 import { heightAt } from '../terrain';
 import { lightMaterial } from './lights';
-import { kitMaterial, PAINTS, vehicleGeometry, type VehicleKind } from './vehicles';
+import { blobAt, blobs, kitMaterial, PAINTS, vehicleGeometry, type VehicleKind } from './vehicles';
 
 const MOST = LOW_MEMORY ? 110 : 300,
   /** full model this close, and nothing at all beyond the second distance, m */
@@ -63,6 +63,8 @@ export class Cars {
   private list: Car[] = [];
   private sets = new Map<VehicleKind, { full: THREE.InstancedMesh; far: THREE.InstancedMesh }>();
   private lights: THREE.Points | null = null;
+  private under: THREE.InstancedMesh;
+  private B = new THREE.Matrix4();
   private tick = 0;
   constructor(
     private to: THREE.Object3D,
@@ -113,7 +115,9 @@ export class Cars {
           dir,
           side: q.one ? (lane - (each - 1) / 2) * 3.5 : 1.9 + lane * 3.4 + (q.kind > 0 && each > 1 ? 0.8 : 0),
           kind,
-          colour: new THREE.Color(PAINTS[Math.floor(r() * (q.kind === 0 ? 4 : PAINTS.length))]),
+          colour: new THREE.Color(
+            PAINTS[Math.floor(r() * (q.kind === 0 || kind === 'bus' || kind === 'truck' ? 4 : PAINTS.length))],
+          ),
           i: 0,
         });
       }
@@ -134,6 +138,9 @@ export class Cars {
       });
       this.sets.set(k, { full, far });
     }
+    this.under = blobs(this.list.length);
+    this.under.frustumCulled = false;
+    this.to.add(this.under);
     const g = new THREE.BufferGeometry(),
       n = this.list.length;
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
@@ -165,7 +172,7 @@ export class Cars {
     // from far away nobody sees them move: seldom, or not at all
     if (away > FAR + 6000) {
       for (const { full, far } of this.sets.values()) full.visible = far.visible = false;
-      if (this.lights) this.lights.visible = false;
+      if (this.lights) this.lights.visible = this.under.visible = false;
       return;
     }
     if (up > 500 && this.tick++ % 3) return;
@@ -176,7 +183,8 @@ export class Cars {
     const night = sky.night.value > 0.3,
       pos = this.lights.geometry.attributes.position as THREE.BufferAttribute,
       tint = this.lights.geometry.attributes.tint as THREE.BufferAttribute;
-    let n = 0;
+    let n = 0,
+      shade = 0;
     for (const c of this.list) {
       const { at, p } = c.road,
         l = at[at.length - 1];
@@ -206,6 +214,7 @@ export class Cars {
         q = im.count++;
       im.setMatrixAt(q, this.M.compose(this.P.set(cx, y, cz), this.Q.setFromAxisAngle(this.up, -h), this.one));
       im.setColorAt(q, c.colour);
+      if (d < NEAR * 3) this.under.setMatrixAt(shade++, blobAt(c.kind, this.M, this.B));
       if (night) {
         // white when it comes, red when it goes
         const comes = Math.sin(h) * (x - cx) - Math.cos(h) * (z - cz) > 0;
@@ -222,6 +231,9 @@ export class Cars {
         im.instanceMatrix.needsUpdate = true;
         im.instanceColor.needsUpdate = true;
       }
+    this.under.count = shade;
+    this.under.visible = shade > 0;
+    this.under.instanceMatrix.needsUpdate = true;
     this.lights.visible = n > 0;
     if (n) {
       this.lights.geometry.setDrawRange(0, n);

@@ -316,7 +316,7 @@ export function terrainMaterial(
       }
       if (uShade.x > 0.0) diffuseColor.rgb *= 1.0 - uShade.x * smoothstep(0.47, 0.6, texture2D(uNoise, (vW.xz + uShade.yz) / 15000.0).b);
       // some aerial photos show dry grass in turquoise
-      diffuseColor.b = min(diffuseColor.b, max(diffuseColor.r, diffuseColor.g * 0.74)); diffuseColor.r = max(diffuseColor.r, diffuseColor.g * 0.72);
+      { float teal = smoothstep(-0.004, 0.03, diffuseColor.b - diffuseColor.r) * step(diffuseColor.r, diffuseColor.g) * (1.0 - wet), l = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb = mix(diffuseColor.rgb, l * vec3(1.06, 1.0, 0.64), teal * 0.9); }
       // the photos already contain sun shading and haze; restore some contrast
       diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 1.02);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004, 0.022, 0.034) + diffuseColor.rgb * 0.35, wet);`,
