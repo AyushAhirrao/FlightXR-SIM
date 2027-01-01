@@ -78,12 +78,14 @@ const GLSL = /* glsl */ `
     return min(m, 0.0) + length(q) - r;
   }
   float boxD(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
+  // where two limits meet the corner is rounded, as everywhere else
+  float meet(float a, float b) { float h = max(0.09 - abs(a - b), 0.0); return max(a, b) + h * h / 0.36; }
   // the six flight-deck windows; negative = glass
   float cockpit(vec3 b) {
     float st = b.z + ${A320_CG.toFixed(1)}, ax = abs(b.x);
-    float front = max(quadD(vec2(ax, b.y), vec2(0.045, 0.575), vec2(0.80, 0.50), vec2(0.70, 1.02), vec2(0.045, 1.085), 0.05), st - 2.62);
-    float s1 = max(quadD(vec2(st, b.y), vec2(2.17, 0.47), vec2(2.92, 0.47), vec2(2.98, 1.05), vec2(2.47, 1.06), 0.06), 0.72 - ax);
-    float s2 = max(quadD(vec2(st, b.y), vec2(3.0, 0.52), vec2(3.52, 0.66), vec2(3.46, 0.98), vec2(3.06, 1.05), 0.07), 0.9 - ax);
+    float front = meet(quadD(vec2(ax, b.y), vec2(0.045, 0.575), vec2(0.80, 0.50), vec2(0.70, 1.02), vec2(0.045, 1.085), 0.05), st - 2.62);
+    float s1 = meet(quadD(vec2(st, b.y), vec2(2.17, 0.47), vec2(2.92, 0.47), vec2(2.98, 1.05), vec2(2.47, 1.06), 0.06), 0.72 - ax);
+    float s2 = meet(quadD(vec2(st, b.y), vec2(3.0, 0.52), vec2(3.52, 0.66), vec2(3.46, 0.98), vec2(3.06, 1.05), 0.07), 0.9 - ax);
     return min(front, min(s1, s2));
   }
   float lineD(float d, float w) { float a = max(fwidth(d), 0.0008); return (1.0 - smoothstep(w, w + a, abs(d))) * min(1.0, w * 2.0 / a + 0.15); }
@@ -124,13 +126,13 @@ const LIVERY = /* glsl */ `
   col = mix(vec3(0.012), col, smoothstep(0.022, 0.028, w)); // window seals
   diffuseColor.rgb = col;
 `;
-const LINER = /* glsl */ `
-  float w = cockpit(vB);
-  if (w < -0.004) discard;
-  vec3 col = mix(vec3(0.16, 0.18, 0.20), vec3(0.30, 0.315, 0.33), smoothstep(0.2, 1.2, vB.y));
-  col = mix(vec3(0.028, 0.038, 0.046), col, smoothstep(0.02, 0.024, w)); // same colour as the padded frame
-  diffuseColor.rgb = col * (0.75 + 0.5 * diffuseColor.g);
+const WALL_TONE = /* glsl */ `
+  diffuseColor.rgb = mix(vec3(0.105, 0.128, 0.15), vec3(0.215, 0.24, 0.265), smoothstep(0.15, 1.25, vB.y));
 `;
+const LINER =
+  /* glsl */ `
+  if (cockpit(vB) < -0.0005) discard;
+` + WALL_TONE;
 
 function shell(m: THREE.MeshStandardMaterial, key: string, body: string) {
   m.customProgramCacheKey = () => 'liner-' + key;
@@ -145,64 +147,207 @@ function shell(m: THREE.MeshStandardMaterial, key: string, body: string) {
   return m;
 }
 
-/** Outlines of the six flight-deck windows on the lining, for frames. Same corners as cockpit() in the shader. */
-export function windowLoops(inset: number): THREE.Vector3[][] {
-  const half = (st: number, y: number) => {
-    const [, w, yc, yt] = at(BODY, st),
-      k = (y - yc) / Math.max(0.01, yt - yc - inset);
-    return Math.abs(k) >= 1 ? 0 : (w - inset) * Math.sqrt(1 - k * k);
-  };
-  const outline = (c: [number, number][]) => {
-    const mx = c.reduce((q, p) => q + p[0], 0) / c.length,
-      my = c.reduce((q, p) => q + p[1], 0) / c.length,
-      out: [number, number][] = [];
-    c.forEach((p, i) => {
-      const n = c[(i + 1) % c.length];
-      for (const t of [0.09, 0.3, 0.5, 0.7, 0.91]) {
-        const x = p[0] + (n[0] - p[0]) * t,
-          y = p[1] + (n[1] - p[1]) * t;
-        out.push([x + Math.sign(x - mx) * 0.004, y + Math.sign(y - my) * 0.004]);
-      }
-    });
-    return out;
-  };
-  const loops: THREE.Vector3[][] = [];
-  for (const s of [-1, 1]) {
-    loops.push(
-      outline([
-        [0.045, 0.575],
-        [0.8, 0.5],
-        [0.7, 1.02],
-        [0.045, 1.085],
-      ]).map(([x, y]) => {
-        // the station where the body is x wide at height y
-        let lo = 1.1,
-          hi = 3.2;
-        for (let i = 0; i < 24; i++) {
-          const m = (lo + hi) / 2;
-          if (half(m, y) < x) lo = m;
-          else hi = m;
-        }
-        return V(s * x, y, hi);
-      }),
-    );
-    for (const c of [
-      [
-        [2.17, 0.47],
-        [2.92, 0.47],
-        [2.98, 1.05],
-        [2.47, 1.06],
-      ],
-      [
-        [3.0, 0.52],
-        [3.52, 0.66],
-        [3.46, 0.98],
-        [3.06, 1.05],
-      ],
-    ] as [number, number][][])
-      loops.push(outline(c).map(([st, y]) => V(s * half(st, y), y, st)));
+// ---------- the moulded wall around the windows ----------
+type P2 = [number, number];
+/** The flight-deck windows, the same shapes as cockpit() in the shader: front ones in x and y, side ones in station and y. */
+const WINDOWS: { front: boolean; c: P2[]; r: number }[] = [
+  {
+    front: true,
+    c: [
+      [0.045, 0.575],
+      [0.8, 0.5],
+      [0.7, 1.02],
+      [0.045, 1.085],
+    ],
+    r: 0.05,
+  },
+  {
+    front: false,
+    c: [
+      [2.17, 0.47],
+      [2.92, 0.47],
+      [2.98, 1.05],
+      [2.47, 1.06],
+    ],
+    r: 0.06,
+  },
+  {
+    front: false,
+    c: [
+      [3.0, 0.52],
+      [3.52, 0.66],
+      [3.46, 0.98],
+      [3.06, 1.05],
+    ],
+    r: 0.07,
+  },
+];
+const meet = (a: number, b: number) => Math.max(a, b) + Math.max(0.09 - Math.abs(a - b), 0) ** 2 / 0.36;
+/** Distance to one window along the wall, m; negative inside the opening. */
+function distance({ front, c, r }: (typeof WINDOWS)[0], x: number, y: number, st: number) {
+  const px = front ? Math.abs(x) : st;
+  let m = -9,
+    q = 0;
+  c.forEach((a, i) => {
+    const b = c[(i + 1) % 4],
+      l = Math.hypot(b[0] - a[0], b[1] - a[1]),
+      e = ((px - a[0]) * (b[1] - a[1]) - (y - a[1]) * (b[0] - a[0])) / l + r;
+    m = Math.max(m, e);
+    q += Math.max(e, 0) ** 2;
+  });
+  return meet(Math.min(m, 0) + Math.sqrt(q) - r, front ? st - 2.62 : (c[0][0] < 2.9 ? 0.72 : 0.9) - Math.abs(x));
+}
+const toWindow = (x: number, y: number, st: number) => Math.min(...WINDOWS.map((w) => distance(w, x, y, st)));
+const WALL = 0.05,
+  /** the wall is this much thicker around the windows, and how far it takes to get there */
+  SWELL = 0.036;
+const thickness = (d: number) => WALL + SWELL * (1 - THREE.MathUtils.smoothstep(d, 0.045, 0.17));
+
+/** Inner wall of the flight deck in one piece. Between two windows it is thick all the way across: that is the post. */
+function innerWall() {
+  const rows = steps(1.2, 4.1, 0.032),
+    // fine above the window sills, coarse below
+    turns: number[] = [];
+  for (let a = 0; a < Math.PI * 2 - 1e-6;) {
+    turns.push(a);
+    const low = a > 1.55 && a < Math.PI * 2 - 1.55;
+    a += low ? 0.13 : 0.016;
   }
-  return loops;
+  turns.push(Math.PI * 2);
+  const at3 = (st: number, a: number) => {
+    const [, w, yc, yt, yb] = at(BODY, st),
+      c = Math.cos(a),
+      s = Math.sin(a),
+      put = (inset: number) =>
+        V(s * Math.max(0.002, w - inset), yc + (c > 0 ? yt - yc - inset : yc - yb - inset) * c, st),
+      p = put(WALL);
+    return put(thickness(toWindow(p.x, p.y, st)));
+  };
+  const P: number[] = [],
+    N: number[] = [],
+    I: number[] = [],
+    n = turns.length,
+    e = 0.006;
+  rows.forEach((st, j) =>
+    turns.forEach((a, i) => {
+      const p = at3(st, a),
+        u = at3(st, a + e).sub(at3(st, a - e)),
+        v = at3(st + e, a).sub(at3(st - e, a)),
+        q = u.cross(v).normalize();
+      // into the cabin
+      if (q.x * p.x + q.y * (p.y - 0.2) > 0) q.negate();
+      P.push(p.x, p.y, p.z);
+      N.push(q.x, q.y, q.z);
+      if (i < n - 1 && j < rows.length - 1) {
+        const k = j * n + i;
+        I.push(k, k + 1, k + n, k + 1, k + n + 1, k + n);
+      }
+    }),
+  );
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setIndex(I);
+  return g;
+}
+
+/** Half width of the body at a height, and the station where it has a given half width. */
+function half(st: number, y: number, inset: number) {
+  const [, w, yc, yt] = at(BODY, st),
+    k = (y - yc) / Math.max(0.01, yt - yc - inset);
+  return Math.abs(k) >= 1 ? 0 : (w - inset) * Math.sqrt(1 - k * k);
+}
+function station(x: number, y: number, inset: number) {
+  let lo = 1.0,
+    hi = 3.4;
+  for (let i = 0; i < 26; i++) {
+    const m = (lo + hi) / 2;
+    if (half(m, y, inset) < x) lo = m;
+    else hi = m;
+  }
+  return hi;
+}
+/** Outline of an opening as it really is, and the direction away from it, found by feeling for the edge all around. */
+function outline(w: (typeof WINDOWS)[0]) {
+  const d = ([u, y]: P2) =>
+      w.front ? (u < 0.01 ? 1 : distance(w, u, y, station(u, y, WALL))) : distance(w, half(u, y, WALL), y, u),
+    mid: P2 = [0, 1].map((k) => w.c.reduce((a, p) => a + p[k] / 4, 0)) as P2,
+    raw: P2[] = [];
+  for (let i = 0; i < 720; i++) {
+    const a = (i / 720) * Math.PI * 2;
+    let lo = 0,
+      hi = 0.9;
+    for (let k = 0; k < 22; k++) {
+      const m = (lo + hi) / 2;
+      if (d([mid[0] + Math.cos(a) * m, mid[1] + Math.sin(a) * m]) < 0) lo = m;
+      else hi = m;
+    }
+    raw.push([mid[0] + Math.cos(a) * lo, mid[1] + Math.sin(a) * lo]);
+  }
+  // even steps along the edge
+  const out: { p: P2; n: P2 }[] = [];
+  let walked = 1;
+  raw.forEach((p, i) => {
+    const q = raw[(i + 1) % raw.length],
+      b = raw[(i + raw.length - 1) % raw.length];
+    walked += Math.hypot(p[0] - b[0], p[1] - b[1]);
+    if (walked < 0.014) return;
+    walked = 0;
+    const l = Math.hypot(q[0] - b[0], q[1] - b[1]);
+    out.push({ p, n: [(q[1] - b[1]) / l, -(q[0] - b[0]) / l] });
+  });
+  return out;
+}
+/**
+ * The returns of the openings: from the face of the wall in a soft curve back to the glass, and the rubber seal there.
+ * Starts under the wall's own surface, so there is no edge between the two.
+ */
+function returns(): { wall: THREE.BufferGeometry; seal: THREE.BufferGeometry } {
+  const place = (front: boolean, s: number, [u, y]: P2, inset: number) =>
+      front ? V(s * u, y, station(u, y, inset)) : V(s * half(u, y, inset), y, u),
+    top = WALL + SWELL,
+    // away from the opening, depth below the skin
+    wall: P2[] = [
+      [0.012, top - 0.006],
+      [0.008, top - 0.0015],
+      [0.004, top - 0.0025],
+      [-0.0005, top - 0.008],
+      [-0.0035, top - 0.02],
+      [-0.005, 0.014],
+    ],
+    // begins inside the wall: two faces in one place would flicker
+    seal: P2[] = [
+      [0.006, 0.022],
+      [-0.0085, 0.022],
+      [-0.0125, 0.017],
+      [-0.013, 0.002],
+    ];
+  const sweep = (profile: P2[]) => {
+    const P: number[] = [],
+      I: number[] = [];
+    for (const s of [-1, 1])
+      for (const w of WINDOWS) {
+        const o = outline(w),
+          at0 = P.length / 3,
+          m = profile.length;
+        o.forEach(({ p, n }, i) => {
+          for (const [away, deep] of profile)
+            P.push(...place(w.front, s, [p[0] + n[0] * away, p[1] + n[1] * away], deep).toArray());
+          const next = (i + 1) % o.length;
+          for (let k = 0; k < m - 1; k++) {
+            const a = at0 + i * m + k,
+              b = at0 + next * m + k;
+            I.push(a, b, a + 1, b, b + 1, a + 1);
+          }
+        });
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    g.setIndex(I);
+    g.computeVertexNormals();
+    return g;
+  };
+  return { wall: sweep(wall), seal: sweep(seal) };
 }
 
 export interface LinerParts {
@@ -222,6 +367,8 @@ export interface LinerParts {
   landing: THREE.SpotLight[];
   taxi: THREE.SpotLight;
   liner: THREE.Mesh;
+  /** returns of the windows and their seals: belong to the inside, like the lining */
+  trims: THREE.Mesh[];
 }
 
 export function buildLinerframe() {
@@ -289,27 +436,18 @@ export function buildLinerframe() {
     const g = new THREE.SphereGeometry(1, 36, 20).scale(1.95, 0.62, 4.6);
     add(g, new THREE.MeshPhysicalMaterial({ color: 0x9a9ea2, ...gloss })).position.copy(V(0, -1.72, 16.6));
   }
-  const lm = shell(
-    new THREE.MeshStandardMaterial({
-      side: THREE.BackSide,
-      color: 0x66727c, // smooth moulded panels
-      roughness: 0.78,
-      envMapIntensity: 1.0,
-    }),
-    'lining',
-    LINER,
-  );
   {
-    const g = skin(
-      [...steps(1.2, 4.1, 0.08)].map((s) => ring(s, 0.05)),
-      [],
-      true,
+    const look = { roughness: 0.72, envMapIntensity: 1.15 },
+      r = returns();
+    parts.liner = add(
+      innerWall(),
+      shell(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...look }), 'lining', LINER),
     );
-    const p = g.attributes.position,
-      uv = new Float32Array(p.count * 2);
-    for (let i = 0; i < p.count; i++) uv.set([p.getZ(i) * 3, (p.getY(i) + Math.abs(p.getX(i))) * 3], i * 2);
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    parts.liner = add(g, lm);
+    // part of the wall: same colour, same light, no edge
+    parts.trims = [
+      add(r.wall, shell(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...look }), 'returns', WALL_TONE)),
+      add(r.seal, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, color: 0x0b0d0f, roughness: 0.75 })),
+    ];
   }
   {
     const gm = glassMaterial({

@@ -39,7 +39,10 @@ export function buildLiner(shared: CabinMaterials, hands: Aircraft['hands']) {
   // the skin's shadow pass would ignore the windows: solids stand in for the body, and a roof shades the flight deck
   ext.getObjectByName('skin').castShadow = false;
   ext.getObjectByName('skin').receiveShadow = false; // the solids below would print their outlines on it
-  parts.liner.castShadow = false;
+  for (const o of [parts.liner, ...parts.trims]) {
+    o.castShadow = false;
+    o.receiveShadow = o !== parts.trims[1];
+  }
   const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   const solid = (g: THREE.BufferGeometry, x: number, y: number, z: number) => {
     const b = new THREE.Mesh(g, unseen);

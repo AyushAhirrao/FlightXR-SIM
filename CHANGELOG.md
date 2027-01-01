@@ -6,7 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [0.16.0]
 ### Changed
-- A320: flat window frames with chamfered edges and rubber seals instead of round tubes, smooth moulded posts.
+- A320: the wall around the windows is one moulded piece. It swells into the posts and curves back to the glass and its rubber
+  seal; no frames are laid on top any more.
 - Buttons, keys and small knobs are real raised shapes with soft edges in the A320 and the F-22; they were only painted. Legends
   such as the letters of the flight computer are drawn twice as fine.
 - F-22: dark keys with thin index lines around the displays and a keypad with legends; the white blocks are gone.

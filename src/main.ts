@@ -233,10 +233,18 @@ async function boot() {
   useCabinLight(ac.parts.liner);
   jet.cabin.root.traverse(useCabinLight);
   liner.cabin.root.traverse(useCabinLight);
-  useCabinLight(liner.parts.liner);
+  for (const o of [liner.parts.liner, ...liner.parts.trims]) useCabinLight(o);
   const parked = parkAircraft(ac.ext);
   // the landing lamps do not reach the cockpit, and on a headset the fine plastic grain would only be noise
-  for (const o of [ac.cabin.root, ac.parts.liner, jet.cabin.root, liner.cabin.root, liner.parts.liner, efb.root])
+  for (const o of [
+    ac.cabin.root,
+    ac.parts.liner,
+    jet.cabin.root,
+    liner.cabin.root,
+    liner.parts.liner,
+    ...liner.parts.trims,
+    efb.root,
+  ])
     o.traverse((c) => {
       const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial;
       if (!m?.isMeshStandardMaterial) return;
