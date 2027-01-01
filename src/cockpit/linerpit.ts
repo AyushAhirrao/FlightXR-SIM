@@ -33,7 +33,7 @@ import {
   wingPanel,
   word,
 } from './deckart';
-import { ceilingAt, hullSection, insideHull, windowLoops } from './linerframe';
+import { ceilingAt, hullSection, insideHull } from './linerframe';
 import { buildOverhead } from './overhead';
 
 const D2R = Math.PI / 180,
@@ -46,79 +46,6 @@ const D2R = Math.PI / 180,
   DIM = '#7d8a92',
   YEL = '#ffe23c';
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
-
-/**
- * Surround of a window: a flat frame with chamfered edges, as the real ones are, and a dark rubber seal against the glass.
- * `loop`: points along the opening, in order.
- */
-function windowFrame(loop: THREE.Vector3[]): [THREE.BufferGeometry, number][] {
-  const n = loop.length,
-    mid = loop.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(n),
-    plane = new THREE.Vector3();
-  loop.forEach((p, i) =>
-    plane.add(
-      p
-        .clone()
-        .sub(mid)
-        .cross(loop[(i + 1) % n].clone().sub(mid)),
-    ),
-  );
-  plane.normalize();
-  // into the cabin
-  if (plane.dot(mid.clone().negate()) < 0) plane.negate();
-  const sweep = (profile: [number, number][]) => {
-    const P: number[] = [],
-      I: number[] = [],
-      m = profile.length;
-    // each flat of the profile has corners of its own, so the edges stay sharp
-    for (let k = 0; k < m - 1; k++)
-      for (let i = 0; i <= n; i++) {
-        const p = loop[i % n],
-          t = loop[(i + 1) % n]
-            .clone()
-            .sub(loop[(i + n - 1) % n])
-            .normalize(),
-          out = t.clone().cross(plane).normalize();
-        if (out.dot(p.clone().sub(mid)) < 0) out.negate();
-        // the inward direction stays square to the frame where the window is curved
-        const up = plane.clone().addScaledVector(t, -plane.dot(t)).normalize();
-        for (const [b, u] of [profile[k], profile[k + 1]]) {
-          const q = p.clone().addScaledVector(out, b).addScaledVector(up, u);
-          P.push(q.x, q.y, q.z);
-        }
-        if (i < n) {
-          const a = k * (n + 1) * 2 + i * 2;
-          I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-        }
-      }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    g.setIndex(I);
-    g.computeVertexNormals();
-    return g;
-  };
-  return [
-    [
-      sweep([
-        [-0.004, 0.006],
-        [-0.002, 0.021],
-        [0.004, 0.0265],
-        [0.036, 0.0265],
-        [0.044, 0.02],
-        [0.047, -0.02],
-      ]),
-      0,
-    ],
-    [
-      sweep([
-        [-0.0115, -0.022],
-        [-0.0115, 0.004],
-        [-0.004, 0.0075],
-      ]),
-      1,
-    ],
-  ];
-}
 
 export function buildLinerpit(M: CabinMaterials) {
   const root = new THREE.Group(),
@@ -337,19 +264,6 @@ export function buildLinerpit(M: CabinMaterials) {
     box(0.36, 0.05, 0.5, 0.02, dark, s * LINER.seatX, -1.17, -0.75);
   }
   box(2.2, 0.55, 0.04, 0.01, M.blackMatt, 0, -0.95, -1.1);
-
-  // window frames: padded surrounds following the openings
-  {
-    const frameM = M.plastic(0x46535e, 0.66);
-    frameM.envMapIntensity = 1.9;
-    const seal = M.plastic(0x0c0e10, 0.8);
-    for (const loop of windowLoops(0.055)) {
-      const pts = loop.map((v) => v.sub(DECK));
-      const c = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.25);
-      for (const [g, m] of windowFrame(c.getSpacedPoints(110).slice(0, -1)))
-        mesh(g, m ? seal : frameM).userData.onHull = true;
-    }
-  }
 
   // ---------- glareshield with the autopilot panel ----------
   {
