@@ -9,7 +9,7 @@ const bytes = (dir: string): number =>
     (n, e) =>
       n +
       (e.isDirectory()
-        ? e.name === 'tiles' || e.name === 'ext'
+        ? ['tiles', 'ext', 'fields'].includes(e.name)
           ? 0
           : bytes(join(dir, e.name))
         : statSync(join(dir, e.name)).size),

@@ -265,10 +265,20 @@ for k, s in {'c172': 'Cessna one seven two sierra foxtrot,', 'f22': 'Raptor, two
     say('r.' + k, s, 'ljspeech', True, 1.15, 40)
 for k, (n, r) in {'ksba': ('Santa Barbara tower', 'zero seven'), 'vabb': ('Mumbai tower', 'two seven'),
                   'klax': ('Los Angeles tower', 'two five left'), 'koxr': ('Oxnard tower', 'two five'),
-                  'kiza': ('Santa Ynez radio', 'zero eight')}.items():
+                  'kiza': ('Santa Ynez radio', 'zero eight'), 'kcma': ('Camarillo tower', 'two six'),
+                  'kvny': ('Van Nuys tower', 'one six right'), 'kbur': ('Burbank tower', 'zero eight'),
+                  'ksmo': ('Santa Monica tower', 'two one'), 'klgb': ('Long Beach tower', 'three zero'),
+                  'ksna': ('John Wayne tower', 'two zero right'), 'kpmd': ('Palmdale tower', 'two five')}.items():
     say(f'r.{k}.go', f'{n}. Runway {r}, cleared for take off.', 'ljspeech', True, 1.15, 40)
     say(f'r.{k}.land', f'{n}. Runway {r}, cleared to land.', 'ljspeech', True, 1.15, 40)
 say('r.welcome', 'welcome. Taxi to parking when ready.', 'ljspeech', True, 1.15, 40)
+
+# on the ground: ramp, tug crew and ground control; the words are in src/sim/ground.ts
+for k, s, voice in (('push', 'Pushback approved.', 'ljspeech'), ('engines', 'Brakes released. Clear to start engines.', 'norman'),
+                    ('taxi', 'Taxi to the runway. Follow the green lights.', 'ljspeech'),
+                    ('stand', 'Welcome. Follow the green lights to your stand.', 'ljspeech'),
+                    ('parked', 'Brakes set. Welcome.', 'norman')):
+    say('g.' + k, s, voice, True, 1.15, 40)
 
 # the copilot, as a woman and as a man; the words are in src/sim/copilot.ts
 for k, s in {'hello': 'Good to go. I will handle gear, flaps, and calls.', 'mycontrol': 'I have control. Sit back and watch.',

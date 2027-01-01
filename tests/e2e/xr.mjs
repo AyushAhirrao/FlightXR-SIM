@@ -45,6 +45,7 @@ try {
         crew: 'off',
         look: 'none',
         weather: 'calm',
+        start: 'runway',
       }),
     ),
   );

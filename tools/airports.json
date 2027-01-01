@@ -1,0 +1,14 @@
+{
+  "ksba": { "region": "ksba", "lat": 34.4277, "lon": -119.8446, "radius": 2200 },
+  "koxr": { "region": "ksba", "lat": 34.2008, "lon": -119.2072, "radius": 1700 },
+  "klax": { "region": "ksba", "lat": 33.9405, "lon": -118.405, "radius": 3600 },
+  "kiza": { "region": "ksba", "lat": 34.6068, "lon": -120.0755, "radius": 1200 },
+  "kcma": { "region": "ksba", "lat": 34.2137, "lon": -119.0943, "radius": 1700 },
+  "kvny": { "region": "ksba", "lat": 34.2098, "lon": -118.49, "radius": 2200 },
+  "kbur": { "region": "ksba", "lat": 34.2006, "lon": -118.3587, "radius": 2000 },
+  "ksmo": { "region": "ksba", "lat": 34.0158, "lon": -118.4513, "radius": 1300 },
+  "klgb": { "region": "ksba", "lat": 33.8177, "lon": -118.1516, "radius": 2600 },
+  "ksna": { "region": "ksba", "lat": 33.6757, "lon": -117.8682, "radius": 2000 },
+  "kpmd": { "region": "ksba", "lat": 34.6294, "lon": -118.0846, "radius": 4200 },
+  "vabb": { "region": "mumbai", "lat": 19.0896, "lon": 72.8656, "radius": 3200 }
+}

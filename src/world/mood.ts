@@ -140,6 +140,8 @@ export const sky = {
   /** how deep inside a cloud the aircraft is */
   inside: { value: 0 },
   time: { value: 0 },
+  /** grey, low sky: 0 clear, 1 nothing but mist */
+  murk: { value: 0 },
   city: { value: null as THREE.Texture },
   /** x0, z0, width, depth of the city light map; the same numbers are in tools/bake_lights.py */
   cityRect: { value: new THREE.Vector4() },

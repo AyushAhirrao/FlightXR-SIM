@@ -1,10 +1,13 @@
 // World assembly: photographic sky and lighting, real terrain around Santa Barbara (KSBA), airport and scenery.
 import * as THREE from 'three';
 import type { Flight } from '../sim/flight';
+import { inside } from '../sim/field';
 import { WIND } from '../sim/flight';
 import { type AirportId, airportsIn, APRONS, frame, toRunway, useAirport } from '../sim/places';
 import { compressed, initTextures, json, made, sceneryDir, texture } from './assets';
+import { airfields, buildAirfield, fields as layouts, loadField } from './airfield';
 import { buildClouds } from './clouds';
+import { Globe } from './globe';
 import { grade } from './grade';
 import { leanLighting, surface } from './lean';
 import { type Cover, hour, mood, setMood, sky, SUN_DIR, type TimeOfDay } from './mood';
@@ -12,13 +15,14 @@ import { buildBuildings, buildRunways, buildTrees, buildWindsock } from './scene
 import type { OuterTerrain } from './outer';
 import { buildSun } from './shadows';
 import { buildSky } from './sky';
-import { buildTerrain, clearTerrain, heightAt, loadExtension, origin, patchMesh } from './terrain';
+import { beyond, buildTerrain, clearTerrain, heightAt, loadExtension, origin, patchMesh } from './terrain';
 
 export { heightAt, origin };
 
 /** Runways everywhere; at Santa Barbara the parallel taxiway, elsewhere the levelled strip beside the runway. */
 export function isPaved(x: number, z: number) {
   for (const r of airportsIn(frame.region)) {
+    if (layouts.get(r.airport)?.paved(x, z)) return true;
     const [u, v] = toRunway(r, x, z);
     for (const [a, b, c, d] of APRONS[r.airport] ?? []) if (u > a && u < b && v > c && v < d) return true;
     if (Math.abs(v) > r.len / 2 + 60) continue;
@@ -36,6 +40,11 @@ export interface World {
   /** how deep inside a cloud the aircraft is, 0..1 */
   readonly inCloud: number;
   clouds: ReturnType<typeof buildClouds>;
+  globe: Globe;
+  /** haze of the real weather; 0: the usual haze of the hour */
+  haze: number;
+  /** how overcast it is, 0..1; takes effect with setTime */
+  grey: number;
   /** environment map for everything inside the cabin */
   cabinEnv: THREE.Texture;
   readonly outer: OuterTerrain | undefined;
@@ -89,6 +98,24 @@ function dress(o: THREE.Object3D, env: THREE.Texture | null) {
   });
 }
 
+/** The outline of a terminal or hangar that the airport itself has built. */
+const own = (p: { x: number; y: number }[], x: number, z: number) => {
+  for (const { f } of airfields.values()) {
+    // and anything standing where aircraft are parked
+    if (f.stands.some((s) => s.p.some((a) => p.some((q) => Math.hypot(a[0] - q.x - x, a[1] - q.y - z) < 17))))
+      return true;
+    for (const b of [f.terminals, f.hangars])
+      for (const { ring } of b) {
+        // the two maps were drawn from different photos: a corner counts when it is inside or close
+        const same = p.filter(
+          (q) => inside([q.x + x, q.y + z], ring) || ring.some((r) => Math.hypot(r[0] - q.x - x, r[1] - q.y - z) < 4),
+        ).length;
+        if (same > p.length * 0.45) return true;
+      }
+  }
+  return false;
+};
+
 /** Everything that belongs to one region and goes when the aircraft moves to another one. */
 async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?: () => Promise<void>) {
   const group = new THREE.Group(),
@@ -98,6 +125,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
   /** Free the graphics memory: a headset has no room for two regions. */
   const drop = () => {
     dead = true;
+    airfields.clear();
     for (const t of [terrain, ext]) if (t) t.outer.dead = true;
     group.removeFromParent();
     group.traverse((o) => {
@@ -122,8 +150,10 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
     breathe = rest ?? (async () => {});
 
   try {
+    const home = airportsIn(frame.region)[0],
+      layout = await loadField(home.airport);
     const [t, city] = await Promise.all([
-      buildTerrain(group, renderer, rest),
+      buildTerrain(group, renderer, rest, layout ? { away: layout.clearance(), elev: home.elev } : undefined),
       texture(`${sceneryDir()}lights.png`, { srgb: false, aniso: 2 }),
     ]);
     terrain = t;
@@ -133,7 +163,9 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
     await breathe();
     const runway = await buildRunways(group, airportsIn(frame.region).slice(0, 1));
     await breathe();
-    await buildBuildings(group, terrain.nearMaps);
+    await buildAirfield(group, airportsIn(frame.region)[0].airport, null, breathe);
+    await breathe();
+    await buildBuildings(group, terrain.nearMaps, undefined, undefined, null, [], own);
     await breathe();
     const trees = await buildTrees(group),
       sock = buildWindsock(group, WIND);
@@ -158,10 +190,12 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
         group.add(m);
         await pause();
       }
+      await buildAirfield(group, a.id as AirportId, scene.environment, pause);
+      await pause();
       const town = new THREE.Group();
       town.position.set(a.x, 0, a.z);
       if (dead) return;
-      await buildBuildings(town, photos, `ext/b_${a.id}.json`, a, scene.environment, a.patches);
+      await buildBuildings(town, photos, `ext/b_${a.id}.json`, a, scene.environment, a.patches, own);
       dress(town, scene.environment);
       if (!dead) group.add(town);
     };
@@ -224,19 +258,43 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
   const [first, light] = await Promise.all([loadLand(scene, renderer), buildSky(scene, renderer)]),
     { cabinEnv } = light;
   let land: typeof first | null = first;
+  const globe = new Globe(scene);
+  beyond.height = (x, z) => globe.height(x, z);
+  /** The detailed squares of the region: the endless map leaves them out. */
+  let joined: boolean | null = null;
+  const join = () => {
+    const wide = !!land?.extended;
+    if (joined === wide || !land) return;
+    joined = wide;
+    globe.use(
+      [
+        { x: 0, z: 0, half: 40960 },
+        ...(wide && frame.region === 'ksba' ? [{ x: 35840, z: -117760, half: 76800 }] : []),
+      ],
+      scene.environment,
+    );
+  };
   const clouds = buildClouds(scene),
     white = new THREE.Color();
   let deep = 0;
   return {
     cabinEnv,
     clouds,
+    globe,
+    haze: 0,
+    grey: 0,
     get inCloud() {
       return deep;
     },
     setTime(t, flood) {
       if (t !== hour) setMood(t);
       light.relight(t, flood);
-      sun.light(mood.light, mood.power);
+      const murk = (sky.murk.value = Math.max(
+        this.grey * 0.62,
+        THREE.MathUtils.smoothstep(this.haze, 0.00005, 0.0003),
+      ));
+      sun.light(mood.light, mood.power * (1 - 0.72 * murk));
+      for (const a of airfields.values()) a.relight();
     },
     setClouds: (c) => clouds.set(c),
     get outer() {
@@ -251,6 +309,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
     async travel(to) {
       land?.drop();
       land = null;
+      joined = null;
       clearTerrain();
       useAirport(to);
       setMood(hour); // the sun's direction depends on the region
@@ -262,8 +321,15 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       sky.time.value = t % 1000;
       deep += (clouds.update(f.pos) - deep) * 0.06;
       sky.inside.value = deep;
-      fog.density = mood.haze + deep * deep * 0.011;
-      fog.color.copy(sky.horizon.value).lerp(white.copy(sky.shade.value).lerp(sky.lit.value, 0.6), deep);
+      fog.density =
+        (this.haze || mood.haze) * (1 - 0.3 * Math.min(1, Math.max(0, f.pos.y) / 9000)) + deep * deep * 0.011;
+      const g = Math.min(1, sky.murk.value * 1.5) * 0.75,
+        h = sky.horizon.value,
+        m = (h.r * 0.3 + h.g * 0.5 + h.b * 0.2) * 1.06;
+      fog.color
+        .copy(h)
+        .lerp(white.setRGB(m, m, m), g)
+        .lerp(white.copy(sky.shade.value).lerp(sky.lit.value, 0.6), deep);
       // keep the aircraft near the drawing origin: graphics cards count in 32 bits
       const cell = 2048,
         far = Math.max(Math.abs(f.pos.x), Math.abs(f.pos.z)) > 3000;
@@ -273,6 +339,8 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       scene.position.set(-origin.x, 0, -origin.z);
       sun.update(f.pos, f.q, f.tel.agl > 260, origin);
       land?.update(f, t);
+      join();
+      if (land) globe.update(f.pos, f.tel.agl);
     },
   };
 }

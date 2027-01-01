@@ -110,7 +110,8 @@ export function buildLiner(shared: CabinMaterials, hands: Aircraft['hands']) {
     parts.beacons.forEach((o) => (o.visible = !!(s.dc && s.sw.beacon) && t % 1.1 < 0.14));
     parts.navs.forEach((o) => (o.visible = !!(s.dc && s.sw.nav)));
     const land = s.ac ? (s.sw.landL + s.sw.landR) * 1700 + (g > 0.9 ? s.sw.nose * 600 : 0) : 0;
-    parts.landing[0].intensity = land;
+    // near walls and other aircraft only the taxi light is right
+    parts.landing[0].intensity = land * (f.onGround && f.tel.gs < 40 ? 0.22 : 1);
   }
   return { root, rig, ext, cabin, hands, parts, materials: M, animate };
 }

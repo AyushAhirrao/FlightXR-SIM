@@ -4,6 +4,28 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.17.0]
+### Added
+- From gate to gate: start at a gate or stand, pushback with tug and engine start, taxi along green lights, line up, and after
+  landing taxi in, dock, and see the report. The copilot can taxi for you. Starting on the runway is still possible.
+- Airports built from real layouts (OpenStreetMap): every taxiway, holding point, sign, apron, gate, jet bridge, terminal, hangar
+  and tower of all 12 airports. `tools/bake_airport.py` makes the layout of any airport in the world.
+- Parked aircraft of seven types in the colours of eight invented airlines, service vehicles, and other flights that taxi, take off and land.
+- An endless map: satellite ground with real mountains streams in around the aircraft beyond the detailed regions.
+- Real weather of the moment (wind, gusts, clouds, visibility), with an ordinary day as fallback. Grey and misty skies.
+- The pilot has a body in uniform (flight suit in the F-22); the arms follow the controllers and hold the controls.
+- Tower calls for the seven airports that had none, and ground crew voices.
+
+### Changed
+- Runways: clean grooved asphalt or concrete slabs with tyre rubber, shoulders and blast pads instead of a cracked road.
+- A320 windows as in photos of the real cockpit: slim posts, crisp corners, thin seals, standby compass on the centre post.
+- Buildings have walls drawn from their real size: glass fronts, windows, ribbed metal; lit windows at night.
+- Airfields are level, and aprons are floodlit at night.
+
+### Fixed
+- Hands stay where they were when a controller falls asleep, and follow again once it is steady.
+- A320: two window openings overlapped at the top of the corner post.
+
 ## [0.16.0]
 ### Changed
 - A320: the wall around the windows is one moulded piece. It swells into the posts and curves back to the glass and its rubber

@@ -7,6 +7,7 @@ import type { Airliner } from '../sim/a320';
 import type { AutoFlight } from '../sim/autoflight';
 import type { Copilot, CrewMode } from '../sim/copilot';
 import type { Flight } from '../sim/flight';
+import type { GroundOps } from '../sim/ground';
 import { type AirportId, AIRPORTS, airportsIn, frame } from '../sim/places';
 import { NM, PERF } from '../sim/route';
 import { Chart, type ChartView } from '../ui/chart';
@@ -47,6 +48,7 @@ export interface EfbState {
   flight: Flight;
   nav: AutoFlight;
   crew: Copilot;
+  ops: GroundOps;
   kind: Kind;
   look: 'f' | 'm' | 'none';
   /** simulation speed */
@@ -62,6 +64,7 @@ export interface EfbState {
   pick: boolean;
   flood: number;
   sharp: boolean;
+  start: 'gate' | 'runway';
   /** how the picture is doing, headset only */
   stats: string;
   /** flight being put together on the "New flight" page */
@@ -484,6 +487,7 @@ export class Efb extends Panel {
       p = nav.plan,
       t = f.tel;
     if (!p) return void this.text('No flight plan. Open "New flight".', x, y + 40, 28, COL.dim);
+    if (s.ops.busy) return this.drawGround(s, x, y, w, h);
     const n = nav.next,
       min = nav.minutes(f),
       mm = (m: number) =>
@@ -581,6 +585,173 @@ export class Efb extends Panel {
     b(3, 'skip:final', 'Approach', 'skip ahead');
     b(4, 'rwy', 'Start again');
     b(5, 'e:page:map', 'Full map');
+  }
+  /** At the gate, pushed back, taxiing or parked: what to do now, and where to go. */
+  private drawGround(s: EfbState, x: number, y: number, w: number, h: number) {
+    const o = s.ops,
+      p = s.nav.plan,
+      f = s.flight,
+      bus = s.kind === 'a320',
+      place = o.stand?.ref ? `${bus ? 'gate' : 'stand'} ${o.stand.ref}` : bus ? 'the gate' : 'the parking place',
+      a = s.xr ? 'A' : 'P',
+      [title, now] = {
+        gate: [`At ${place}`, bus ? `Ready? Press ${a} for pushback.` : `Ready? Release the parking brake with ${a}.`],
+        push: ['Pushback', 'The ground crew moves the aircraft. Engines start by themselves.'],
+        taxi: [`Taxi to runway ${AIRPORTS[p.from].id}`, 'Follow the green lights. 20 knots at most, 10 in turns.'],
+        taxiIn: [`Taxi to ${place}`, 'Follow the green lights.'],
+        dock: [`Parking at ${place}`, 'Very slowly. Stop at the line.'],
+        parked: [`Arrived at ${place}`, 'Welcome. The flight is complete.'],
+        ready: ['', ''],
+        off: ['', ''],
+      }[o.phase];
+    this.text(title, x, y + 14, 34, COL.text, 'left', 700);
+    this.text(`${AIRPORTS[p.from].name}  →  ${AIRPORTS[p.to].name}`, x + w, y + 14, 21, COL.dim, 'right');
+    this.box(x, y + 50, w, 78, '#12281d', 14, '#245c3d');
+    this.text(now, x + 24, y + 89, 27, '#bfe3cd', 'left', 600, w - 48);
+    const cw = (w - 24) / 3,
+      cy = y + 144,
+      card = (i: number, a1: string, b: string, u: string, col?: string) => {
+        this.box(x + i * (cw + 12), cy, cw, 104, COL.card, 14, COL.line);
+        this.stat(a1, b, u, x + i * (cw + 12) + 18, cy + 26, cw - 30, col);
+      };
+    const rolling = /taxi|dock/.test(o.phase);
+    if (o.phase === 'parked') {
+      card(0, 'Touchdown', o.touch ? `${o.touch}` : '--', 'ft/min', o.touch && o.touch < 200 ? COL.green : COL.text);
+      card(1, 'On the ground', `${Math.round(o.time / 60)}`, 'min');
+    } else {
+      card(0, 'Speed', f.tel.gs.toFixed(0), 'kt', f.tel.gs > 25 ? COL.amber : COL.text);
+      card(
+        1,
+        o.phase === 'dock' ? 'To the stop line' : 'To go',
+        rolling ? `${Math.max(0, Math.round(o.phase === 'dock' ? o.stop : o.left))}` : '--',
+        'm',
+      );
+    }
+    card(2, 'Taxiways', o.route && o.phase !== 'parked' ? o.route.via.slice(0, 5).join(' ') || 'direct' : '--', '');
+    this.taxiMap(s, x, cy + 118, Math.round(w * 0.6), h - 118 - 144);
+    const bx = x + Math.round(w * 0.6) + 14,
+      bw = w - Math.round(w * 0.6) - 14,
+      bh = (h - 118 - 144 - 30) / 4,
+      b = (i: number, id: string, label: string, sub: string, on = false, col: string = COL.blue) =>
+        this.button(id, label, bx, cy + 118 + i * (bh + 10), bw, bh, on, col, sub);
+    if (o.phase === 'gate')
+      b(0, 'ops:go', bus ? 'Push back' : 'Let’s go', bus ? 'bridge away, engines start' : 'brake off', true, '#1f7a4a');
+    else if (o.phase === 'parked') b(0, 'e:page:plan', 'Next flight', 'choose where to', true);
+    else
+      b(
+        0,
+        'ops:auto',
+        o.auto ? 'Copilot taxis ✓' : 'Copilot taxis',
+        o.auto ? 'press to steer yourself' : 'sit back',
+        o.auto,
+        '#1f7a4a',
+      );
+    b(
+      1,
+      'rwy',
+      o.phase === 'parked' ? 'Fly again' : 'To the runway',
+      o.phase === 'parked' ? 'from the runway' : 'skip the taxiing',
+    );
+    b(2, 'ops:gate', 'Back to the gate', 'begin again');
+    b(3, 'e:page:check', 'Checklist', 'what to set');
+  }
+  /** Airport map: taxiways, the way to go, and the aircraft; turned so that ahead is up. */
+  private taxiMap(s: EfbState, x: number, y: number, w: number, h: number) {
+    const g = this.g,
+      o = s.ops,
+      F = o.field,
+      f = s.flight;
+    this.box(x, y, w, h, '#1a2417', 14, COL.line);
+    if (!F) return;
+    const fwd = ((f.tel.hdg - frame.hdgMag) * Math.PI) / 180,
+      R = 330,
+      k = h / (R * 1.5);
+    g.save();
+    g.beginPath();
+    g.roundRect(x, y, w, h, 14);
+    g.clip();
+    g.translate(x + w / 2, y + h * 0.68);
+    g.rotate(-fwd);
+    g.scale(k, k);
+    g.translate(-f.pos.x, -f.pos.z);
+    const close = (p: [number, number], r = R * 1.9) => Math.abs(p[0] - f.pos.x) < r && Math.abs(p[1] - f.pos.z) < r,
+      line = (p: [number, number][], col: string, lw: number) => {
+        g.beginPath();
+        p.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q)));
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.stroke();
+      },
+      fill = (p: [number, number][], col: string) => {
+        g.beginPath();
+        p.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q)));
+        g.fillStyle = col;
+        g.fill();
+      };
+    g.lineCap = g.lineJoin = 'round';
+    for (const a of F.aprons) if (a.ring.some((q) => close(q))) fill(a.ring, '#3b4249');
+    for (const t of F.strips) if (t.p.some((q) => close(q))) line(t.p, '#454d55', t.width);
+    const r = F.rwy,
+      rx = Math.sin(r.rot) * (r.len / 2),
+      rz = -Math.cos(r.rot) * (r.len / 2);
+    line(
+      [
+        [r.x - rx, r.z - rz],
+        [r.x + rx, r.z + rz],
+      ],
+      '#20242a',
+      r.width,
+    );
+    for (const a of F.terminals) if (a.ring.some((q) => close(q))) fill(a.ring, '#5f7fae');
+    for (const a of F.hangars) if (a.ring.some((q) => close(q))) fill(a.ring, '#6b6257');
+    for (const t of F.strips) if (!t.lane && t.p.some((q) => close(q))) line(t.p, '#8a7a20', 1.2);
+    if (o.route && o.phase !== 'parked') line(o.route.p.slice(Math.max(0, o.at - 1)), '#2bff6a', 5);
+    g.restore();
+    // names of the taxiways stay upright
+    const at = (q: [number, number]): [number, number] => {
+      const dx = (q[0] - f.pos.x) * k,
+        dz = (q[1] - f.pos.z) * k;
+      return [
+        x + w / 2 + dx * Math.cos(fwd) + dz * Math.sin(fwd),
+        y + h * 0.68 - dx * Math.sin(fwd) + dz * Math.cos(fwd),
+      ];
+    };
+    const seen = new Set<string>();
+    for (const t of F.strips) {
+      if (!t.ref || t.lane || seen.has(t.ref)) continue;
+      const q = t.p.find((c) => close(c, R));
+      if (!q) continue;
+      const [tx, ty] = at(t.p[Math.floor(t.p.length / 2)]);
+      if (tx < x + 24 || tx > x + w - 24 || ty < y + 20 || ty > y + h - 20) continue;
+      seen.add(t.ref);
+      this.box(tx - 17, ty - 13, 34, 26, '#0c0c0c', 5, '#f8c21c');
+      this.text(t.ref, tx, ty + 1, 16, '#f8c21c', 'center', 700, 30);
+    }
+    // the aircraft
+    g.save();
+    g.translate(x + w / 2, y + h * 0.68);
+    g.fillStyle = '#ffd84a';
+    g.beginPath();
+    const z = Math.max(0.55, (k * (s.kind === 'a320' ? 37 : 12)) / 34);
+    for (const [a, b] of [
+      [0, -17],
+      [3, -8],
+      [17, 3],
+      [17, 6],
+      [3, 2],
+      [2, 11],
+      [7, 15],
+      [0, 14],
+      [-7, 15],
+      [-2, 11],
+      [-3, 2],
+      [-17, 6],
+      [-17, 3],
+      [-3, -8],
+    ])
+      g.lineTo(a * z, b * z);
+    g.fill();
+    g.restore();
   }
   /** The aircraft, the path flown to, and the target with its distance and course. */
   private miniMap(s: EfbState, x: number, y: number, w: number, h: number) {
@@ -801,7 +972,14 @@ export class Efb extends Panel {
       this.button('draft:cruise:up', '+', x + 374, y + 480 + low, 90, 74);
     }
     this.button('draft:go', 'Start this flight', x, y + h - 96, w, 92, true);
-    this.text('You start on the runway, engines running.', x + w, y + 517 + low, 21, COL.dim, 'right');
+    this.text(
+      s.start === 'gate' ? 'You start at the gate.' : 'You start on the runway.',
+      x + w,
+      y + 517 + low,
+      21,
+      COL.dim,
+      'right',
+    );
   }
 
   private drawCrew(s: EfbState, x: number, y: number, w: number, h: number) {
@@ -917,14 +1095,15 @@ export class Efb extends Panel {
       bh = 88;
     this.text('Settings', x, y + 14, 34, COL.text, 'left', 700);
     const b: [string, string, boolean?, string?][] = [
-      ['rwy', 'Start again', f.crashed],
+      ['rwy', 'Start on the runway', f.crashed],
+      ['ops:gate', 'Start at the gate'],
       ['final', 'Practise a landing'],
       ['start', f.running ? 'Engine running' : 'Start the engine', !f.running, '#8a5a10'],
       ['park', 'Parking brake', f.ctl.park, '#8a5a10'],
       ['lights', 'Lights', s.lights, '#1f7a4a'],
       ['hour', `Time: ${s.time}`],
       ['clouds', `Clouds: ${{ random: 'surprise', clear: 'none', few: 'some', many: 'many' }[s.clouds]}`],
-      ['weather', `Wind: ${s.weather}`],
+      ['weather', `Weather: ${s.weather === 'live' ? 'real' : s.weather}`],
       ['flood', `Cockpit light: ${Math.round(s.flood * 100)}%`],
       ...(s.xr
         ? ([
