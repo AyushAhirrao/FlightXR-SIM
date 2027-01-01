@@ -159,7 +159,7 @@ function detailNoise(size = 512) {
 
 /** Where the drawing origin is in the region's frame: the scene is shifted so the aircraft stays near zero. */
 export const origin = new THREE.Vector3();
-const shared = {
+export const shared = {
   uOrigin: { value: origin },
   uNoise: { value: null as THREE.Texture },
   uTime: { value: 0 },
@@ -309,6 +309,8 @@ export function terrainMaterial(
       }`
           : ''
       }
+      // some aerial photos show dry grass in turquoise
+      diffuseColor.b = min(diffuseColor.b, max(diffuseColor.r, diffuseColor.g * 0.74)); diffuseColor.r = max(diffuseColor.r, diffuseColor.g * 0.72);
       // the photos already contain sun shading and haze; restore some contrast
       diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 1.02);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004, 0.022, 0.034) + diffuseColor.rgb * 0.35, wet);`,
@@ -513,7 +515,23 @@ export function clearTerrain() {
   EXT.level = null;
 }
 
-export async function buildTerrain(scene: THREE.Object3D, renderer: THREE.WebGLRenderer, rest?: () => Promise<void>) {
+/** The ground under an airport is made level, blending into the land around it over a few hundred metres. */
+function level(l: Level, away: (x: number, z: number) => number, elev: number) {
+  const s = l.size / (l.n - 1);
+  for (let j = 0; j < l.n; j++)
+    for (let i = 0; i < l.n; i++) {
+      const k = THREE.MathUtils.smoothstep(away(i * s - l.size / 2, j * s - l.size / 2), 70, 420);
+      if (k < 1) l.h[j * l.n + i] = elev + (l.h[j * l.n + i] - elev) * k;
+    }
+}
+
+export async function buildTerrain(
+  scene: THREE.Object3D,
+  renderer: THREE.WebGLRenderer,
+  rest?: () => Promise<void>,
+  /** distance to the main airport's pavement, and its height */
+  flat?: { away: (x: number, z: number) => number; elev: number },
+) {
   const DIR = sceneryDir(),
     // the sharpest strip covers the main runway: 3 km long at Santa Barbara, 4 km at Mumbai
     fieldLen = frame.region === 'ksba' ? 3072 : 4096;
@@ -533,6 +551,7 @@ export async function buildTerrain(scene: THREE.Object3D, renderer: THREE.WebGLR
     LEVELS[k] = { size: sizes[k][0], n: sizes[k][1], h: Float32Array.from(new Int16Array(bins[i]), (v) => v / 10) };
   });
   LEVELS.far = { size: tiles.n * tiles.size, n: tiles.grid, h: await decodeHeights(outerH, tiles.grid) };
+  if (flat) for (const l of [LEVELS.near, LEVELS.mid]) level(l, flat.away, flat.elev);
   // stitch the edge of each level to the next coarser one
   const { near, mid, far } = LEVELS;
   for (const [fine, coarse] of [

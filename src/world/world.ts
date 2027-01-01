@@ -1,9 +1,11 @@
 // World assembly: photographic sky and lighting, real terrain around Santa Barbara (KSBA), airport and scenery.
 import * as THREE from 'three';
 import type { Flight } from '../sim/flight';
+import { inside } from '../sim/field';
 import { WIND } from '../sim/flight';
 import { type AirportId, airportsIn, APRONS, frame, toRunway, useAirport } from '../sim/places';
 import { compressed, initTextures, json, made, sceneryDir, texture } from './assets';
+import { airfields, buildAirfield, fields as layouts, loadField } from './airfield';
 import { buildClouds } from './clouds';
 import { grade } from './grade';
 import { leanLighting, surface } from './lean';
@@ -19,6 +21,7 @@ export { heightAt, origin };
 /** Runways everywhere; at Santa Barbara the parallel taxiway, elsewhere the levelled strip beside the runway. */
 export function isPaved(x: number, z: number) {
   for (const r of airportsIn(frame.region)) {
+    if (layouts.get(r.airport)?.paved(x, z)) return true;
     const [u, v] = toRunway(r, x, z);
     for (const [a, b, c, d] of APRONS[r.airport] ?? []) if (u > a && u < b && v > c && v < d) return true;
     if (Math.abs(v) > r.len / 2 + 60) continue;
@@ -89,6 +92,20 @@ function dress(o: THREE.Object3D, env: THREE.Texture | null) {
   });
 }
 
+/** The outline of a terminal or hangar that the airport itself has built. */
+const own = (p: { x: number; y: number }[], x: number, z: number) => {
+  for (const { f } of airfields.values())
+    for (const b of [f.terminals, f.hangars])
+      for (const { ring } of b) {
+        // the two maps were drawn from different photos: a corner counts when it is inside or close
+        const same = p.filter(
+          (q) => inside([q.x + x, q.y + z], ring) || ring.some((r) => Math.hypot(r[0] - q.x - x, r[1] - q.y - z) < 4),
+        ).length;
+        if (same > p.length * 0.45) return true;
+      }
+  return false;
+};
+
 /** Everything that belongs to one region and goes when the aircraft moves to another one. */
 async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?: () => Promise<void>) {
   const group = new THREE.Group(),
@@ -98,6 +115,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
   /** Free the graphics memory: a headset has no room for two regions. */
   const drop = () => {
     dead = true;
+    airfields.clear();
     for (const t of [terrain, ext]) if (t) t.outer.dead = true;
     group.removeFromParent();
     group.traverse((o) => {
@@ -122,8 +140,10 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
     breathe = rest ?? (async () => {});
 
   try {
+    const home = airportsIn(frame.region)[0],
+      layout = await loadField(home.airport);
     const [t, city] = await Promise.all([
-      buildTerrain(group, renderer, rest),
+      buildTerrain(group, renderer, rest, layout ? { away: layout.clearance(), elev: home.elev } : undefined),
       texture(`${sceneryDir()}lights.png`, { srgb: false, aniso: 2 }),
     ]);
     terrain = t;
@@ -133,7 +153,9 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
     await breathe();
     const runway = await buildRunways(group, airportsIn(frame.region).slice(0, 1));
     await breathe();
-    await buildBuildings(group, terrain.nearMaps);
+    await buildAirfield(group, airportsIn(frame.region)[0].airport, null, breathe);
+    await breathe();
+    await buildBuildings(group, terrain.nearMaps, undefined, undefined, null, [], own);
     await breathe();
     const trees = await buildTrees(group),
       sock = buildWindsock(group, WIND);
@@ -158,10 +180,12 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
         group.add(m);
         await pause();
       }
+      await buildAirfield(group, a.id as AirportId, scene.environment, pause);
+      await pause();
       const town = new THREE.Group();
       town.position.set(a.x, 0, a.z);
       if (dead) return;
-      await buildBuildings(town, photos, `ext/b_${a.id}.json`, a, scene.environment, a.patches);
+      await buildBuildings(town, photos, `ext/b_${a.id}.json`, a, scene.environment, a.patches, own);
       dress(town, scene.environment);
       if (!dead) group.add(town);
     };
@@ -237,6 +261,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       if (t !== hour) setMood(t);
       light.relight(t, flood);
       sun.light(mood.light, mood.power);
+      for (const a of airfields.values()) a.relight();
     },
     setClouds: (c) => clouds.set(c),
     get outer() {
