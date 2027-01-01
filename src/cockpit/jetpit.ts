@@ -3,6 +3,8 @@
 // Shapes and arrangement were checked against public-domain US Air Force photographs of the F-22A and YF-22 cockpits.
 import * as THREE from 'three';
 import { type Pane, pane } from '../xr/panes';
+import { art, button, dial } from './deckart';
+import { capsFor, keyCap } from './caps';
 import { crisp, crispTexture } from './crisp';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Telemetry } from '../sim/flight';
@@ -58,10 +60,10 @@ export function buildJetpit(M: CabinMaterials) {
   const grey = M.plastic(0x4d5358, 0.62), // painted seat and floor structure
     tub = M.plastic(0x17181a, 0.82, 0.8),
     key = new THREE.MeshStandardMaterial({
-      color: 0xd8dad6,
+      color: 0x2c3033,
       roughness: 0.55,
       emissive: 0xffffff,
-      emissiveIntensity: 0.05,
+      emissiveIntensity: 0.004,
     }),
     yellow = M.plastic(0xe0ab00, 0.42, 0.2),
     edge = M.plastic(0x3a4a60, 0.7),
@@ -364,8 +366,14 @@ export function buildJetpit(M: CabinMaterials) {
     for (let i = 0; i < keys; i++)
       for (const s of [-1, 1]) {
         const o = (i + 0.5) / keys - 0.5;
-        plain(0.0088, 0.0098, 0.004, key, x + s * (size / 2 + b * 0.56), y + o * h * 0.8 - 0.006, 0.0135, p);
-        plain(0.0098, 0.0088, 0.004, key, x + o * size * 0.8, y + s * (h / 2 + b * 0.56), 0.0135, p);
+        // dark keys with a thin white index line, flush in the bezel
+        for (const [kx, ky, w, e] of [
+          [x + s * (size / 2 + b * 0.56), y + o * h * 0.8 - 0.006, 0.0086, 0.0094],
+          [x + o * size * 0.8, y + s * (h / 2 + b * 0.56), 0.0094, 0.0086],
+        ]) {
+          mesh(keyCap(w, e, 0.0028), key, p).position.set(kx, ky, 0.012);
+          plain(0.0046, 0.0008, 0.0002, M.white, kx, ky, 0.0149, p);
+        }
       }
     if (keys)
       for (const s of [-1, 1]) {
@@ -587,7 +595,27 @@ export function buildJetpit(M: CabinMaterials) {
     icp.rotation.x = -0.32;
     pit.add(icp);
     box(0.17, 0.086, 0.07, 0.005, M.black, 0, 0, -0.035, icp);
-    for (let i = 0; i < 9; i++) plain(0.0118, 0.0098, 0.005, key, (i - 4) * 0.0172, 0.0335, 0.002, icp);
+    // the key field, painted with its legends; the keys themselves are raised from the painting
+    const keys = printed(
+      art(170, 86, 6, (g) => {
+        g.fillStyle = '#17191b';
+        g.fillRect(0, 0, 170, 86);
+        ['AP', 'COM', 'GEAR', 'NAV', 'LDG', 'STPT', 'PARK', 'HUD', 'START'].forEach((t, i) =>
+          button(g, 85 + (i - 4) * 17.2, 9.5, 14.2, 10.6, t, '#e6ebe8'),
+        );
+        ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', 'ENT'].forEach((t, i) =>
+          button(g, 17 + (i % 3) * 14.5, 30.5 + Math.floor(i / 3) * 14.5, 11.8, 11.8, t, '#e6ebe8'),
+        );
+        for (let i = 0; i < 5; i++) dial(g, 66.5, 29.5 + i * 11.7, 4.4, 0.4 * i, '#4b5053');
+        for (const [y, t] of [
+          [39, '▲'],
+          [63, '▼'],
+        ] as const)
+          button(g, 158.5, y, 10.4, 11.8, t, '#e6ebe8');
+      }),
+    );
+    mesh(new THREE.PlaneGeometry(0.17, 0.086), keys, icp).position.z = 0.0003;
+    mesh(capsFor(keys.map), keys, icp).position.z = 0.0003;
     icp.updateMatrix();
     (
       [
@@ -607,21 +635,13 @@ export function buildJetpit(M: CabinMaterials) {
         hot: 0,
       }),
     );
-    for (let i = 0; i < 12; i++)
-      plain(0.0112, 0.0112, 0.005, key, -0.068 + (i % 3) * 0.0145, 0.0125 - Math.floor(i / 3) * 0.0145, 0.002, icp);
-    for (let i = 0; i < 5; i++) {
-      const k = cyl(0.0045, 0.005, 0.006, key, icp, 14);
-      k.rotation.x = Math.PI / 2;
-      k.position.set(-0.0185, 0.0135 - i * 0.0117, 0.003);
-    }
-    for (const y of [0.004, -0.02]) plain(0.0098, 0.0112, 0.005, key, 0.0735, y, 0.002, icp);
     const { g, tex } = canvasTex(300, 224);
     const m = mesh(
       new THREE.PlaneGeometry(0.075, 0.056),
       crisp(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: false }), 'screen'),
       icp,
     );
-    m.position.set(0.0275, -0.0098, 0.0006);
+    m.position.set(0.0275, -0.0098, 0.0009);
     pane(panes, m, tex);
     screens.push({
       g,

@@ -13,7 +13,15 @@ export function solids(root: THREE.Object3D) {
     if (o.userData.guest) return;
     const m = o as THREE.Mesh & { isInstancedMesh?: boolean; isSkinnedMesh?: boolean },
       t = m.material as THREE.MeshStandardMaterial;
-    if (m.isMesh && !m.isInstancedMesh && !m.isSkinnedMesh && t?.isMeshStandardMaterial && !t.transparent) out.push(m);
+    if (
+      m.isMesh &&
+      !m.isInstancedMesh &&
+      !m.isSkinnedMesh &&
+      t?.isMeshStandardMaterial &&
+      !t.transparent &&
+      m.geometry.attributes.position
+    )
+      out.push(m);
     o.children.forEach(walk);
   };
   walk(root);

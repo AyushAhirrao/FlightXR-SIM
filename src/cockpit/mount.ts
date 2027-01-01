@@ -9,6 +9,8 @@ export interface Mount {
   stow: [number, number, number];
   read: [number, number, number];
   readDesk: [number, number, number];
+  /** how much it turns towards the pilot, 0 parallel to the panel .. 1 square to the line of sight: holder, reading */
+  turn: [number, number];
   /** how far the tablet swings back on its way, around hands on the controls */
   swing: number;
   /** length of each of the two links, m */
@@ -19,33 +21,36 @@ export interface Mount {
 export const MOUNTS: Record<CraftId, Mount> = {
   // clamped to the door beside the seat; the holder is over the outer knee and the arm comes up from below
   c172: {
-    base: [0.241, -0.361, 0.059],
-    stow: [0.077, -0.438, -0.101],
-    read: [0.13, -0.12, -0.39],
-    readDesk: [0.1, -0.05, -0.32],
-    swing: 0.117,
-    link: 0.312,
-    elbow: [0.43, -0.91, 0.29],
+    base: [0.246, -0.383, 0.055],
+    stow: [0.09, -0.428, -0.089],
+    read: [0.125, -0.12, -0.388],
+    readDesk: [0.095, -0.049, -0.319],
+    turn: [1, 0.55],
+    swing: 0.116,
+    link: 0.32,
+    elbow: [0.426, -0.864, 0.469],
   },
   // on the rail under the side window
   a320: {
-    base: [0.656, -0.213, -0.597],
-    stow: [0.478, -0.174, -0.438],
-    read: [0.27, -0.12, -0.41],
-    readDesk: [0.2, -0.06, -0.33],
-    swing: 0.004,
-    link: 0.265,
-    elbow: [-0.085, -0.945, -0.309],
+    base: [0.642, -0.23, -0.607],
+    stow: [0.471, -0.169, -0.435],
+    read: [0.271, -0.124, -0.408],
+    readDesk: [0.191, -0.056, -0.323],
+    turn: [0.6, 0.55],
+    swing: 0,
+    link: 0.278,
+    elbow: [-0.012, -0.714, -0.241],
   },
   // on the canopy sill, ahead of the throttles
   f22: {
-    base: [0.438, -0.246, -0.592],
-    stow: [0.328, -0.125, -0.355],
-    read: [0.2, -0.12, -0.42],
-    readDesk: [0.17, -0.06, -0.32],
-    swing: 0.009,
-    link: 0.205,
-    elbow: [-0.072, -0.653, -0.154],
+    base: [0.413, -0.26, -0.496],
+    stow: [0.286, -0.155, -0.37],
+    read: [0.188, -0.1, -0.434],
+    readDesk: [0.164, -0.068, -0.322],
+    turn: [0.55, 0.55],
+    swing: 0,
+    link: 0.186,
+    elbow: [-0.386, -0.456, 0.029],
   },
 };
 /** Screen width, m: a large tablet, big enough to read at arm's length. */
@@ -70,3 +75,11 @@ export const along = (stow: THREE.Vector3, read: THREE.Vector3, k: number, swing
   out.lerpVectors(stow, read, k).z += Math.sin(Math.PI * k) * swing;
   return out;
 };
+
+/** Attitude at a place seen from the eye: upright edges, never tilted sideways. */
+export function facing(p: THREE.Vector3, turn: number, out = new THREE.Quaternion()) {
+  const yaw = Math.atan2(-p.x, -p.z) * turn,
+    // tipped back to look up at the pilot
+    pitch = Math.atan2(p.y, Math.hypot(p.x, p.z)) * (turn < 1 ? 0.85 : 1);
+  return out.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+}

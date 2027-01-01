@@ -2,6 +2,7 @@
 // proportions follow photographs of the real cockpit; the metric positions are in layout.ts.
 import * as THREE from 'three';
 import { onlyLight, type Pane, pane } from '../xr/panes';
+import { capsFor, keyCap } from './caps';
 import { crisp, crispTexture } from './crisp';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Airliner } from '../sim/a320';
@@ -45,6 +46,79 @@ const D2R = Math.PI / 180,
   DIM = '#7d8a92',
   YEL = '#ffe23c';
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+
+/**
+ * Surround of a window: a flat frame with chamfered edges, as the real ones are, and a dark rubber seal against the glass.
+ * `loop`: points along the opening, in order.
+ */
+function windowFrame(loop: THREE.Vector3[]): [THREE.BufferGeometry, number][] {
+  const n = loop.length,
+    mid = loop.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(n),
+    plane = new THREE.Vector3();
+  loop.forEach((p, i) =>
+    plane.add(
+      p
+        .clone()
+        .sub(mid)
+        .cross(loop[(i + 1) % n].clone().sub(mid)),
+    ),
+  );
+  plane.normalize();
+  // into the cabin
+  if (plane.dot(mid.clone().negate()) < 0) plane.negate();
+  const sweep = (profile: [number, number][]) => {
+    const P: number[] = [],
+      I: number[] = [],
+      m = profile.length;
+    // each flat of the profile has corners of its own, so the edges stay sharp
+    for (let k = 0; k < m - 1; k++)
+      for (let i = 0; i <= n; i++) {
+        const p = loop[i % n],
+          t = loop[(i + 1) % n]
+            .clone()
+            .sub(loop[(i + n - 1) % n])
+            .normalize(),
+          out = t.clone().cross(plane).normalize();
+        if (out.dot(p.clone().sub(mid)) < 0) out.negate();
+        // the inward direction stays square to the frame where the window is curved
+        const up = plane.clone().addScaledVector(t, -plane.dot(t)).normalize();
+        for (const [b, u] of [profile[k], profile[k + 1]]) {
+          const q = p.clone().addScaledVector(out, b).addScaledVector(up, u);
+          P.push(q.x, q.y, q.z);
+        }
+        if (i < n) {
+          const a = k * (n + 1) * 2 + i * 2;
+          I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    g.setIndex(I);
+    g.computeVertexNormals();
+    return g;
+  };
+  return [
+    [
+      sweep([
+        [-0.004, 0.006],
+        [-0.002, 0.021],
+        [0.004, 0.0265],
+        [0.036, 0.0265],
+        [0.044, 0.02],
+        [0.047, -0.02],
+      ]),
+      0,
+    ],
+    [
+      sweep([
+        [-0.0115, -0.022],
+        [-0.0115, 0.004],
+        [-0.004, 0.0075],
+      ]),
+      1,
+    ],
+  ];
+}
 
 export function buildLinerpit(M: CabinMaterials) {
   const root = new THREE.Group(),
@@ -110,6 +184,9 @@ export function buildLinerpit(M: CabinMaterials) {
   const face = (w: number, h: number, m: THREE.Material, p: THREE.Object3D, x = 0, y = 0, z = 0) => {
     const o = mesh(new THREE.PlaneGeometry(w / 1000, h / 1000), m, p);
     o.position.set(x, y, z);
+    // what is painted as a button also stands out like one
+    const caps = capsFor((m as THREE.MeshStandardMaterial).map);
+    if (caps) mesh(caps, m, o);
     return o;
   };
   const lathe = (pts: [number, number][], m: THREE.Material, p: THREE.Object3D, n = 28) =>
@@ -263,12 +340,14 @@ export function buildLinerpit(M: CabinMaterials) {
 
   // window frames: padded surrounds following the openings
   {
-    const frameM = M.plastic(0x2c353b, 0.75);
-    frameM.envMapIntensity = 1.3;
+    const frameM = M.plastic(0x46535e, 0.66);
+    frameM.envMapIntensity = 1.9;
+    const seal = M.plastic(0x0c0e10, 0.8);
     for (const loop of windowLoops(0.055)) {
       const pts = loop.map((v) => v.sub(DECK));
       const c = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.25);
-      mesh(new THREE.TubeGeometry(c, pts.length * 4, 0.024, 8, true), frameM).userData.onHull = true;
+      for (const [g, m] of windowFrame(c.getSpacedPoints(110).slice(0, -1)))
+        mesh(g, m ? seal : frameM).userData.onHull = true;
     }
   }
 
@@ -286,11 +365,12 @@ export function buildLinerpit(M: CabinMaterials) {
       [-1.35, 0.72, -0.212],
       [-1.75, 0.4, -0.27],
     ];
-    for (const [z, w, y] of rows)
+    rows.forEach(([z, w, y], j) => {
       for (let i = 0; i <= N; i++) {
         const t = (i / N) * 2 - 1;
-        P.push(t * w, y - 0.03 * Math.pow(Math.abs(t), 4), z + 0.15 * Math.pow(Math.abs(t), 2.4));
+        P.push(t * w, y + (j < 2 ? 0.012 : 0.014) * Math.pow(Math.abs(t), 4), z + 0.15 * Math.pow(Math.abs(t), 2.4));
       }
+    });
     for (let j = 0; j < rows.length - 1; j++)
       for (let i = 0; i < N; i++) {
         const a = j * (N + 1) + i;
@@ -332,7 +412,7 @@ export function buildLinerpit(M: CabinMaterials) {
     face(520, 86, endM, e);
     e.updateMatrix();
     [-0.139, -0.095].forEach((x, i) => {
-      box(0.025, 0.018, 0.008, 0.002, lamps[i], x, -0.004, 0.003, e);
+      mesh(keyCap(0.025, 0.018, 0.007), lamps[i], e).position.set(x, -0.004, 0);
       const at = new THREE.Vector3(x, -0.004, 0.01).applyMatrix4(e.matrix);
       target('master', i ? 'MASTER CAUTION' : 'MASTER WARNING', at, 0.018, shield);
     });
@@ -431,7 +511,7 @@ export function buildLinerpit(M: CabinMaterials) {
       ['appr', 'APPR', 'APPROACH (ILS)', 0.103, -0.018],
     ];
     for (const [id, , name, x, y] of buttons) {
-      box(0.022, 0.0155, 0.008, 0.002, M.black, x, y, 0.004, shield);
+      mesh(keyCap(0.022, 0.0155, 0.0078), M.black, shield).position.set(x, y, 0);
       target('ap:' + id, name, new THREE.Vector3(x, y, 0.009), 0.0125, shield);
     }
     // button legends and lamps
@@ -457,7 +537,7 @@ export function buildLinerpit(M: CabinMaterials) {
     o.position.set(-0.005 + (512 - 256) * (0.204 / 1024), -0.018, 0.0086);
     for (const s of [-1, 1]) {
       for (let i = 0; i < 5; i++)
-        box(0.014, 0.01, 0.006, 0.0015, M.black, s * (0.235 + i * 0.026), 0.0225, 0.003, shield);
+        mesh(keyCap(0.0145, 0.0105, 0.0045), M.black, shield).position.set(s * (0.235 + i * 0.026), 0.0225, 0);
       const [a, , c] = [0.262, 0.324, 0.372].map((x, i) =>
         rotary(s * x, i < 2 ? -0.014 : -0.012, 0, i < 2 ? 0.0088 : 0.0085, shield, i < 2 ? inkM : knobM),
       );
@@ -505,6 +585,8 @@ export function buildLinerpit(M: CabinMaterials) {
     for (let i = 0; i < at.count; i++)
       uv.setXY(i, s > 0 ? at.getX(i) / 0.23 : 1 + at.getX(i) / 0.23, at.getY(i) / 0.34 + 0.5);
     mesh(g, wingM, w);
+    const caps = capsFor(wingM.map);
+    if (caps) mesh(caps, wingM, w).position.x = s * 0.115;
     const back = mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.02, bevelEnabled: false }), blue, w);
     back.position.z = -0.0205;
   }

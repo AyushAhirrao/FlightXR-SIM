@@ -1,24 +1,30 @@
 // Painted surfaces of the A320 flight deck: engraved labels, panel seams, quarter-turn fasteners, wear, and the soft
 // contact shadows around everything mounted on a panel. All drawing is in millimetres.
 import * as THREE from 'three';
+import { LOW_MEMORY } from '../world/assets';
+import { type Cap, noteCaps } from './caps';
 
 export type Mm = CanvasRenderingContext2D;
 export const PANEL = '#566570'; // Airbus blue-grey as lit
 const INK = '#e9eef0';
 
+/** buttons and dials of the panel being painted */
+let raised: Cap[] = [];
 /** Canvas texture of w x h millimetres. */
 export function art(w: number, h: number, px: number, draw: (g: Mm) => void) {
   const c = document.createElement('canvas');
   // finer than the headset shows, up to a size every graphics chip takes easily
-  px = Math.min(px * 1.3, 2600 / Math.max(w, h));
+  px = Math.min(px * (LOW_MEMORY ? 1.5 : 1.9), 3600 / Math.max(w, h), Math.sqrt(7e6 / (w * h)));
   c.width = Math.round(w * px);
   c.height = Math.round(h * px);
   const g = c.getContext('2d');
   g.scale(c.width / w, c.height / h);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
+  raised = [];
   draw(g);
   const t = new THREE.CanvasTexture(c);
+  noteCaps(t, w, h, raised);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
@@ -125,10 +131,11 @@ export function word(g: Mm, s: string, x: number, y: number, mm = 4.4, col = INK
 }
 /** Square push button with a dark face and optional lit text. */
 export function button(g: Mm, x: number, y: number, w = 13, h = 11, t = '', col = '#cfd6da') {
+  raised.push({ x, y, w, h, up: Math.min(3.2, Math.max(1.8, h * 0.24)) });
   contact(g, x, y, w + 2, h + 2, 1.6, 2.2, 0.7);
   const f = g.createLinearGradient(0, y - h / 2, 0, y + h / 2);
-  f.addColorStop(0, '#30363a');
-  f.addColorStop(1, '#15181a');
+  f.addColorStop(0, '#2b3034');
+  f.addColorStop(1, '#1d2124');
   g.fillStyle = f;
   g.beginPath();
   g.roundRect(x - w / 2, y - h / 2, w, h, 1.2);
@@ -137,6 +144,7 @@ export function button(g: Mm, x: number, y: number, w = 13, h = 11, t = '', col 
 }
 /** Painted small round knob, for places too small to deserve geometry. */
 export function dial(g: Mm, x: number, y: number, r = 6, a = 0.5, col = '#c9ced0') {
+  raised.push({ x, y, w: r * 2, h: r * 2, up: r * 1.15, round: true });
   contact(g, x, y, r * 2, r * 2, r, 3, 0.7);
   const f = g.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
   f.addColorStop(0, '#f4f6f6');
@@ -346,7 +354,7 @@ const MCDU_KEYS = [
 ];
 /** flight-management keyboard, 150 x 240 mm; the display is a separate surface */
 export const mcduPanel = () =>
-  art(150, 240, 3.4, (g) => {
+  art(150, 240, 5.6, (g) => {
     base(g, 150, 240, '#4b5963', 0.2);
     plate(g, 1, 1, 148, 238);
     contact(g, 75, 52, 108, 82, 4, 5);
