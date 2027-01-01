@@ -92,9 +92,9 @@ export function buildLinerpit(M: CabinMaterials) {
     return t;
   };
   const eng = new THREE.Group();
-  const blue = M.plastic(0x46545e, 0.62), // the Airbus blue-grey
-    dark = M.plastic(0x23292c, 0.72),
-    trim = M.plastic(0x3b464d, 0.68);
+  const blue = M.plastic(0x4a5359, 0.5), // the Airbus blue-grey
+    dark = M.plastic(0x232729, 0.6),
+    trim = M.plastic(0x3d4549, 0.55);
   for (const m of [blue, dark, trim]) m.envMapIntensity = 1.35;
   const painted = (map: THREE.Texture, rough = 0.6) =>
     crisp(
@@ -159,7 +159,7 @@ export function buildLinerpit(M: CabinMaterials) {
   box(2.7, 0.03, 2.4, 0.005, M.carpet, 0, -1.2, -0.35);
   const wallM = painted(
     art(290, 230, 3, (g) => {
-      base(g, 290, 230, '#4c5963', 0.35);
+      base(g, 290, 230, '#50585c', 0.35);
       plate(g, 104, 26, 82, 202, false);
       plate(g, 108, 30, 74, 90, true);
       plate(g, 108, 124, 74, 102, true);
@@ -183,7 +183,7 @@ export function buildLinerpit(M: CabinMaterials) {
   }
   const consoleM = painted(
     art(360, 1500, 1.5, (g) => {
-      base(g, 360, 1500, '#3f4b54', 0.1);
+      base(g, 360, 1500, '#434a4f', 0.1);
       plate(g, 8, 8, 344, 330);
       plate(g, 8, 346, 344, 360);
       plate(g, 8, 714, 344, 380);
@@ -659,7 +659,7 @@ export function buildLinerpit(M: CabinMaterials) {
   // right of the centre displays: gear lights, autobrake, gear lever
   const gearM = surface(256, 256, 4, (g, t, s) => {
     blank(g, 256, 256);
-    g.fillStyle = '#4b5963';
+    g.fillStyle = '#50585d';
     g.fillRect(0, 0, 256, 256);
     const f = L(s),
       dc = f.sys.dc,
@@ -733,7 +733,7 @@ export function buildLinerpit(M: CabinMaterials) {
       240,
       painted(
         art(158, 240, 2.6, (g) => {
-          base(g, 158, 240, '#4b5963', 0.2);
+          base(g, 158, 240, '#50585d', 0.2);
           plate(g, 1, 1, 156, 238);
           word(g, 'SWITCHING', 79, 14, 4.6);
           ['ATT HDG', 'AIR DATA', 'EIS DMC', 'ECAM/ND'].forEach((t, i) => {
@@ -1059,7 +1059,7 @@ export function buildLinerpit(M: CabinMaterials) {
   // panels closing the ceiling beside the overhead panel
   const ceilM = painted(
     art(420, 760, 1.4, (g) => {
-      base(g, 420, 760, '#46525b', 0.2);
+      base(g, 420, 760, '#4a5155', 0.2);
       plate(g, 6, 6, 408, 240);
       plate(g, 6, 252, 408, 250);
       plate(g, 6, 508, 408, 246);

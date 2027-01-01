@@ -355,7 +355,7 @@ const MCDU_KEYS = [
 /** flight-management keyboard, 150 x 240 mm; the display is a separate surface */
 export const mcduPanel = () =>
   art(150, 240, 5.6, (g) => {
-    base(g, 150, 240, '#4b5963', 0.2);
+    base(g, 150, 240, '#50585d', 0.2);
     plate(g, 1, 1, 148, 238);
     contact(g, 75, 52, 108, 82, 4, 5);
     for (const s of [0, 1])

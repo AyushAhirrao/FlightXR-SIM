@@ -168,6 +168,8 @@ export const shared = {
   uTime: { value: 0 },
   uRipple: { value: null as THREE.Texture },
   uGrass: { value: null as THREE.Texture },
+  /** shadows of clouds on the land: how dark, and how far they have drifted, m */
+  uShade: { value: new THREE.Vector3() },
 };
 
 export interface TileUniforms {
@@ -267,7 +269,7 @@ export function terrainMaterial(
     let f = s.fragmentShader.replace(
       '#include <common>',
       `#include <common>
-      varying vec3 vW; uniform float uTime; uniform vec2 uTexel; uniform vec3 uOrigin; uniform sampler2D uRipple, uGrass, uNoise;
+      varying vec3 vW; uniform float uTime; uniform vec2 uTexel; uniform vec3 uOrigin; uniform sampler2D uRipple, uGrass, uNoise; uniform vec3 uShade;
       ${water ? 'uniform sampler2D uWater; uniform vec3 uSpan;' : ''} float wet = 0.0;
       ${tile ? 'uniform sampler2D uTile; uniform vec3 uRect; uniform float uFade;' : ''}
       ${CITY}`,
@@ -312,8 +314,9 @@ export function terrainMaterial(
       }`
           : ''
       }
+      if (uShade.x > 0.0) diffuseColor.rgb *= 1.0 - uShade.x * smoothstep(0.47, 0.6, texture2D(uNoise, (vW.xz + uShade.yz) / 15000.0).b);
       // some aerial photos show dry grass in turquoise
-      diffuseColor.b = min(diffuseColor.b, max(diffuseColor.r, diffuseColor.g * 0.74)); diffuseColor.r = max(diffuseColor.r, diffuseColor.g * 0.72);
+      { float teal = smoothstep(-0.004, 0.03, diffuseColor.b - diffuseColor.r) * step(diffuseColor.r, diffuseColor.g) * (1.0 - wet), l = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb = mix(diffuseColor.rgb, l * vec3(1.06, 1.0, 0.64), teal * 0.9); }
       // the photos already contain sun shading and haze; restore some contrast
       diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), diffuseColor.rgb, 1.02);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004, 0.022, 0.034) + diffuseColor.rgb * 0.35, wet);`,

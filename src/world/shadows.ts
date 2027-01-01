@@ -140,10 +140,15 @@ export function buildSun(scene: THREE.Scene, dir: THREE.Vector3) {
     }
     frame++;
   };
+  let full = 3.4;
   const light = (c: [number, number, number], power: number) => {
     cabin.light.color.setRGB(...c);
-    cabin.light.intensity = power;
+    cabin.light.intensity = full = power;
     frame = 0;
   };
-  return { fit, update, light };
+  /** A cloud in front of the sun: 1 none, 0 dark. */
+  const dim = (k: number) => {
+    cabin.light.intensity = full * k;
+  };
+  return { fit, update, light, dim };
 }

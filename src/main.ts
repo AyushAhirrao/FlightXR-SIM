@@ -16,7 +16,7 @@ import type { Touch } from './cockpit/panel';
 import { glow } from './cockpit/crisp';
 import { occlude, occlusionShader, solids } from './cockpit/occlusion';
 import { PointerLabels } from './cockpit/pointer';
-import { mergeStatic, staticCopy } from './cockpit/merge';
+import { mergeStatic } from './cockpit/merge';
 import { Input, type Plane } from './input/input';
 import { A320, Airliner } from './sim/a320';
 import { Jet } from './sim/f22';
@@ -35,7 +35,9 @@ import { mood } from './world/mood';
 import { type Now, weatherAt } from './world/weather';
 import { airfields, loadField } from './world/airfield';
 import { Greens, Tug } from './world/airfield/guide';
+import { adopt } from './world/airfield/planes';
 import { Traffic } from './world/airfield/traffic';
+import { mirrors } from './world/probe';
 import { buildWorld, heightAt, isPaved } from './world/world';
 import { Panes } from './xr/panes';
 import { applyStep, Governor, prepareSession, STEPS } from './xr/quality';
@@ -240,7 +242,6 @@ async function boot() {
   jet.cabin.root.traverse(useCabinLight);
   liner.cabin.root.traverse(useCabinLight);
   for (const o of [liner.parts.liner, ...liner.parts.trims]) useCabinLight(o);
-  const parked = parkAircraft(ac.ext);
   // the landing lamps do not reach the cockpit, and on a headset the fine plastic grain would only be noise
   for (const o of [
     ac.cabin.root,
@@ -257,6 +258,23 @@ async function boot() {
       if (LEAN && m.normalMap === ac.materials.grain) m.normalMap = null;
       if (!m.defines || !('LEAN_CABIN' in m.defines)) surface(m, 'cabin');
     });
+  // the outside of our own aircraft mirrors what is around it
+  for (const p of [ac, jet, liner])
+    p.ext.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      if (
+        m?.isMeshStandardMaterial &&
+        o !== ac.parts.liner &&
+        o !== liner.parts.liner &&
+        !liner.parts.trims.includes(o as THREE.Mesh)
+      )
+        mirrors(m, 1);
+    });
+  // the other aircraft at the airports have the bodies of our own
+  await Promise.all([
+    adopt('jet', liner.ext, [liner.parts.liner, ...liner.parts.trims], 11.33, 3.72, 16.4, 37.57, 3.95),
+    adopt('ga', ac.ext, [ac.parts.liner], 1.12, 1.3, 2.05, 8.28, 1.12),
+  ]).catch((e) => console.warn('fleet', e));
   mergeStatic(ac.ext);
   mergeStatic(ac.cabin.root, false, FINE);
   mergeStatic(jet.ext);
@@ -1137,6 +1155,7 @@ async function boot() {
     await Promise.race([world.settle(flight.pos.x, flight.pos.z), wait(20000)]);
     if (setup.start === 'gate') await toGate();
     else leaveGround();
+    world.probe.update(0, flight.pos, flight.tel.agl, [plane.model.root], true);
     S.warm = 5;
     // a few pictures behind the dark screen: shaders and textures reach the graphics chip now
     await steady();
@@ -1444,7 +1463,6 @@ async function boot() {
           (ops.phase === 'taxiIn' && ops.along < 160),
       });
     }
-    for (const p of parked) p.visible = frame.region === 'ksba' && p.position.distanceToSquared(flight.pos) < 1.4e6;
     // clouds are bumpy inside
     if (live) flight.turbulence = S.rough + world.inCloud * 1.3;
     labels.update(
@@ -1592,6 +1610,7 @@ async function boot() {
     if (ticks === 1) fly('f22');
     if (ticks === 3) fly('a320');
     if (ticks === 5) fly(setup.kind);
+    if (S.flying) world.probe.update(dt, flight.pos, t.agl, [plane.model.root]);
     if (xr) panes.update(plane.model.root, plane.ac.rig);
     renderer.render(scene, camera);
     // each cockpit is photographed once for the reflections in its own windows
@@ -1623,6 +1642,7 @@ async function boot() {
     }
   });
   (window as any).__sim = {
+    airfields,
     S,
     input,
     instruments,
@@ -1666,25 +1686,6 @@ function clearance(f: Flight) {
   for (const s of [4, 8, 14])
     c = Math.min(c, f.pos.y + f.vel.y * s - heightAt(f.pos.x + f.vel.x * s, f.pos.z + f.vel.z * s));
   return c;
-}
-
-/** A few parked aircraft on the ramp, reusing the exterior model. */
-function parkAircraft(ext: THREE.Object3D) {
-  const flat = staticCopy(ext),
-    out: THREE.Object3D[] = [];
-  for (const [x, z, r] of [
-    [-205, 330, 0.4],
-    [-219, 318, 0.45],
-    [-233, 306, 0.38],
-    [-190, 342, 0.42],
-  ]) {
-    const a = flat.clone();
-    a.position.set(x, heightAt(x, z) + 1.29, z);
-    a.rotation.set(0.045, r + Math.PI / 2, 0, 'YXZ');
-    scene.add(a);
-    out.push(a);
-  }
-  return out;
 }
 
 boot().catch((e) => {

@@ -10,15 +10,19 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
   landing taxi in, dock, and see the report. The copilot can taxi for you. Starting on the runway is still possible.
 - Airports built from real layouts (OpenStreetMap): every taxiway, holding point, sign, apron, gate, jet bridge, terminal, hangar
   and tower of all 12 airports. `tools/bake_airport.py` makes the layout of any airport in the world.
-- Parked aircraft of seven types in the colours of eight invented airlines, service vehicles, and other flights that taxi, take off and land.
+- Parked aircraft in the colours of eight invented airlines with the same detailed bodies as our own A320 and Cessna, service vehicles, and other flights that taxi, take off and land.
 - An endless map: satellite ground with real mountains streams in around the aircraft beyond the detailed regions.
 - Real weather of the moment (wind, gusts, clouds, visibility), with an ordinary day as fallback. Grey and misty skies.
 - The pilot has a body in uniform (flight suit in the F-22); the arms follow the controllers and hold the controls.
+- Cars, vans, buses and trucks on the real roads around each airport and service vehicles on its own roads, with headlights at night.
+- Live reflections: paint, glass and metal mirror the real surroundings, photographed again as the aircraft moves. Clouds in
+  front of the sun dim its light and throw shadows on the land.
 - Tower calls for the seven airports that had none, and ground crew voices.
 
 ### Changed
 - Runways: clean grooved asphalt or concrete slabs with tyre rubber, shoulders and blast pads instead of a cracked road.
 - A320 windows as in photos of the real cockpit: slim posts, crisp corners, thin seals, standby compass on the centre post.
+- Calmer, more natural colours; neutral cockpit light; worn, uneven surfaces and a polished coat on aircraft.
 - Buildings have walls drawn from their real size: glass fronts, windows, ribbed metal; lit windows at night.
 - Airfields are level, and aprons are floodlit at night.
 

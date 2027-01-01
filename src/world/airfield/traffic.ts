@@ -7,13 +7,14 @@ import { SUN_DIR } from '../mood';
 import { heightAt } from '../terrain';
 import { Lamps } from './lights';
 import { flatShadow } from './life';
-import { AIRLINE_COUNT, planeBatch, PLANES, type PlaneType } from './planes';
+import { AIRLINE_COUNT, Fleet, type Parked, PLANES, type PlaneType } from './planes';
 
 type Act = 'wait' | 'out' | 'line' | 'roll' | 'climb' | 'final' | 'land' | 'in' | 'stand';
 interface Mover {
   act: Act;
   type: PlaneType;
-  im: THREE.InstancedMesh;
+  im: Fleet;
+  seen: boolean;
   lamp: THREE.Points;
   shadow: THREE.Mesh;
   path: Pt[];
@@ -38,6 +39,7 @@ const STEP = 3;
 
 export class Traffic {
   private list: Mover[] = [];
+  private who: Player = { x: 0, z: 0, up: 0, first: false };
   private field: Field | null = null;
   private group = new THREE.Group();
   private runway: Mover | null = null;
@@ -61,20 +63,15 @@ export class Traffic {
       f.rwy.len > 1900 && f.rwy.width > 40
         ? ['b737', 'a320', 'crj', 'a321']
         : f.rwy.len > 1300
-          ? ['atr', 'ga']
+          ? ['crj', 'ga']
           : ['ga', 'ga'];
     this.free = free;
     [0, 1].forEach((i) => this.add(kinds[Math.floor(Math.random() * kinds.length)], i ? 'final' : 'out', 6 + i * 50));
   }
   private free: () => Stand[] = () => [];
   private add(type: PlaneType, next: 'out' | 'final', rest: number) {
-    const im = planeBatch(
-      type,
-      [{ type, x: 0, y: -500, z: 0, hdg: 0, air: Math.floor(Math.random() * AIRLINE_COUNT) }],
-      this.env,
-    );
-    im.frustumCulled = false;
-    im.visible = false;
+    const body: Parked = { type, x: 0, y: -500, z: 0, hdg: 0, air: Math.floor(Math.random() * AIRLINE_COUNT) },
+      im = new Fleet(this.group, [body], this.env);
     const l = new Lamps(),
       p = PLANES[type];
     l.add(0, p.up * 0.6, -1, 0xfff0d8, 5);
@@ -89,11 +86,12 @@ export class Traffic {
     lamp.visible = false;
     const shadow = flatShadow(type);
     shadow.visible = false;
-    this.group.add(im, lamp, shadow);
+    this.group.add(lamp, shadow);
     this.list.push({
       act: 'wait',
       type,
       im,
+      seen: false,
       lamp,
       shadow,
       path: [],
@@ -108,7 +106,6 @@ export class Traffic {
     } as Mover & { next: string });
   }
   private drop(m: Mover) {
-    m.im.removeFromParent();
     m.lamp.removeFromParent();
     m.shadow.removeFromParent();
     m.im.dispose();
@@ -139,13 +136,15 @@ export class Traffic {
       m.s = m.v = 0;
       m.next = 'final';
     }
-    m.im.visible = m.lamp.visible = true;
+    m.seen = m.lamp.visible = true;
+    m.im.hide(0, false);
   }
 
   /** Moves everybody. `who`: where the player is. */
   update(dt: number, who: Player) {
     const f = this.field;
     if (!f || !(dt > 0)) return;
+    this.who = who;
     const r = f.rwy;
     for (const m of this.list as (Mover & { next?: string })[]) {
       const p = PLANES[m.type],
@@ -168,8 +167,7 @@ export class Traffic {
           blocked =
             (who.up < 20 && ahead([who.x, who.z], 48)) ||
             this.list.some(
-              (o) =>
-                o !== m && o.im.visible && o.pos.y < heightAt(o.pos.x, o.pos.z) + 15 && ahead([o.pos.x, o.pos.z], 42),
+              (o) => o !== m && o.seen && o.pos.y < heightAt(o.pos.x, o.pos.z) + 15 && ahead([o.pos.x, o.pos.z], 42),
             ),
           // short of the runway until it is free
           hold = m.act === 'out' && left < 190 && this.runway !== m && (who.first || !!this.runway || left < 150),
@@ -266,7 +264,8 @@ export class Traffic {
     if (this.runway === m) this.runway = null;
     m.act = 'wait';
     m.rest = secs;
-    m.im.visible = m.lamp.visible = m.shadow.visible = false;
+    m.seen = m.lamp.visible = m.shadow.visible = false;
+    m.im.hide(0);
   }
   private M = new THREE.Matrix4();
   private Q = new THREE.Quaternion();
@@ -278,15 +277,15 @@ export class Traffic {
     const back = PLANES[m.type].len * 0.34,
       up = new THREE.Vector3(0, Math.sin(m.pitch) * back, 0);
     this.M.compose(up.add(m.pos), this.Q, this.one);
-    m.im.setMatrixAt(0, this.M);
-    m.im.instanceMatrix.needsUpdate = true;
+    m.im.move(0, this.M);
+    m.im.update(this.who.x, this.who.z, this.who.up);
     m.lamp.position.copy(up);
     m.lamp.quaternion.copy(this.Q);
     // the shadow lies where the sun throws it
     const g = heightAt(m.pos.x, m.pos.z),
       h = m.pos.y - g + PLANES[m.type].up * 0.85,
       k = h / Math.max(0.2, SUN_DIR.y);
-    m.shadow.visible = m.im.visible && h < 120;
+    m.shadow.visible = m.seen && h < 120;
     m.shadow.position.set(m.pos.x - SUN_DIR.x * k, g + 0.13, m.pos.z - SUN_DIR.z * k);
     m.shadow.rotation.y = -m.hdg;
   }

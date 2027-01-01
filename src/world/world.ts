@@ -13,9 +13,10 @@ import { leanLighting, surface } from './lean';
 import { type Cover, hour, mood, setMood, sky, SUN_DIR, type TimeOfDay } from './mood';
 import { buildBuildings, buildRunways, buildTrees, buildWindsock } from './scenery';
 import type { OuterTerrain } from './outer';
+import { Probe } from './probe';
 import { buildSun } from './shadows';
 import { buildSky } from './sky';
-import { beyond, buildTerrain, clearTerrain, heightAt, loadExtension, origin, patchMesh } from './terrain';
+import { beyond, buildTerrain, clearTerrain, heightAt, loadExtension, origin, patchMesh, shared } from './terrain';
 
 export { heightAt, origin };
 
@@ -41,6 +42,8 @@ export interface World {
   readonly inCloud: number;
   clouds: ReturnType<typeof buildClouds>;
   globe: Globe;
+  /** reflections of the surroundings */
+  probe: Probe;
   /** haze of the real weather; 0: the usual haze of the hour */
   haze: number;
   /** how overcast it is, 0..1; takes effect with setTime */
@@ -208,6 +211,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
       dress(group, scene.environment);
       for (const a of await json<OtherAirport[]>('scenery/ksba/ext/airports.json')) fields.push({ a, done: null });
     };
+    let was = 0;
     return {
       drop,
       get terrain() {
@@ -239,6 +243,9 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
         if (!ext && !loading && frame.region === 'ksba' && f.pos.z < -6000) void this.extend(false);
         trees(f.pos);
         for (const l of lights) l.update(f.pos);
+        const dt = Math.min(0.1, Math.max(0, t - was));
+        was = t;
+        for (const a of airfields.values()) a.update(dt, f.pos.x, f.pos.z, f.tel.agl);
         sock(t);
       },
     };
@@ -274,6 +281,10 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
       scene.environment,
     );
   };
+  const probe = new Probe(renderer, scene, light.hdr);
+  let sunny = 1,
+    cover: Cover = 'few',
+    clock = 0;
   const clouds = buildClouds(scene),
     white = new THREE.Color();
   let deep = 0;
@@ -289,14 +300,16 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
     setTime(t, flood) {
       if (t !== hour) setMood(t);
       light.relight(t, flood);
-      const murk = (sky.murk.value = Math.max(
-        this.grey * 0.62,
-        THREE.MathUtils.smoothstep(this.haze, 0.00005, 0.0003),
-      ));
-      sun.light(mood.light, mood.power * (1 - 0.72 * murk));
+      sky.murk.value = Math.max(this.grey * 0.62, THREE.MathUtils.smoothstep(this.haze, 0.00005, 0.0003));
+      sun.light(mood.light, mood.power);
       for (const a of airfields.values()) a.relight();
+      probe.stale();
     },
-    setClouds: (c) => clouds.set(c),
+    setClouds: (c) => {
+      cover = c;
+      clouds.set(c);
+    },
+    probe,
     get outer() {
       return land?.terrain.outer;
     },
@@ -330,6 +343,26 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
         .copy(h)
         .lerp(white.setRGB(m, m, m), g)
         .lerp(white.copy(sky.shade.value).lerp(sky.lit.value, 0.6), deep);
+      // a cloud between the aircraft and the sun takes most of its light away; others throw shadows on the land
+      let block = 0;
+      for (const c of clouds.list) {
+        const x = c.x - f.pos.x,
+          y = c.y + c.h * 0.45 - f.pos.y,
+          z = c.z - f.pos.z,
+          k = x * SUN_DIR.x + y * SUN_DIR.y + z * SUN_DIR.z;
+        if (k <= 0) continue;
+        const d = Math.hypot(x - SUN_DIR.x * k, (y - SUN_DIR.y * k) * 1.6, z - SUN_DIR.z * k) / c.r;
+        block = Math.max(block, 1 - THREE.MathUtils.smoothstep(d, 0.5, 1));
+      }
+      const step = Math.min(0.1, Math.max(0, t - clock));
+      clock = t;
+      sunny += (1 - 0.72 * block - sunny) * (1 - Math.exp(-step * 1.1));
+      sun.dim(sunny * (1 - 0.72 * sky.murk.value));
+      shared.uShade.value.set(
+        mood.night > 0.9 ? 0 : { clear: 0, few: 0.3, random: 0.36, many: 0.5 }[cover] * (1 - sky.murk.value),
+        t * 7,
+        t * 3,
+      );
       // keep the aircraft near the drawing origin: graphics cards count in 32 bits
       const cell = 2048,
         far = Math.max(Math.abs(f.pos.x), Math.abs(f.pos.z)) > 3000;

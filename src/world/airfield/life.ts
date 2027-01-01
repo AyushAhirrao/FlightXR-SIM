@@ -4,10 +4,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ahead, bearing, dist, type Field, inside, type Pt, type Stand } from '../../sim/field';
 import { LOW_MEMORY } from '../assets';
-import { mood, sky, SUN_DIR } from '../mood';
+import { mood, SUN_DIR } from '../mood';
 import { heightAt } from '../terrain';
 import { Lamps } from './lights';
-import { AIRLINE_COUNT, type Parked, planeBatch, planeGeometry, PLANES, type PlaneType } from './planes';
+import { blobAt, blobs, kitMaterial, PAINTS, vehicleGeometry, type VehicleKind } from './vehicles';
+import { AIRLINE_COUNT, Fleet, type Parked, planeGeometry, PLANES, type PlaneType } from './planes';
 
 const dice = (seed: number) => {
   let a = (seed * 2654435761) >>> 0 || 1;
@@ -27,6 +28,8 @@ function model(list: Piece[], wheels: [x: number, z: number, r: number][] = []) 
       for (let i = 0; i < n; i++) col.toArray(a, i * 3);
       g.setAttribute('color', new THREE.BufferAttribute(a, 3));
       g.deleteAttribute('uv');
+      // dark bands are glass, the rest is painted metal
+      g.setAttribute('kind', new THREE.BufferAttribute(new Float32Array(n).fill(c === BAND ? 1 : 6), 1));
       return g.index ? g.toNonIndexed() : g;
     };
   return mergeGeometries([
@@ -42,126 +45,6 @@ function model(list: Piece[], wheels: [x: number, z: number, r: number][] = []) 
     ),
   ]);
 }
-const GLASSY = 0x10161c;
-export type VehicleKind = 'tug' | 'bags' | 'belt' | 'fuel' | 'food' | 'bus' | 'cones';
-const MODELS: Record<VehicleKind, () => THREE.BufferGeometry> = {
-  // pushback tractor, front at -z
-  tug: () =>
-    model(
-      [
-        [2.6, 0.75, 6.4, 0, 0.45, 0, 0xe8b418],
-        [2.5, 0.35, 2.2, 0, 1.2, 1.9, 0xe8b418],
-        [1.5, 1.15, 1.7, -0.45, 1.2, -1.9, 0xe2e4e6],
-        [1.52, 0.55, 1.72, -0.45, 1.6, -1.9, GLASSY],
-        [0.16, 0.16, 4.4, 0, 0.55, -5.2, 0xc43a22],
-        [0.25, 0.22, 0.25, -0.45, 2.35, -1.9, 0xff8a1a],
-      ],
-      [
-        [1.15, -2, 0.55],
-        [1.15, 2, 0.55],
-      ],
-    ),
-  bags: () =>
-    model(
-      [
-        [1.3, 0.5, 2.4, 0, 0.35, 0, 0x2d6fb5],
-        [1.2, 0.9, 0.12, 0, 0.85, 0.5, 0x2d6fb5],
-        ...[3, 6.2].flatMap((z): Piece[] => [
-          [1.6, 0.15, 2.7, 0, 0.5, z, 0x5b6064],
-          [1.5, 1.1, 2.5, 0, 0.65, z, z > 4 ? 0x4b4e57 : 0x7a4a35],
-          [1.65, 0.08, 2.75, 0, 1.85, z, 0xd7dadc],
-        ]),
-      ],
-      [
-        [0.6, -0.7, 0.3],
-        [0.7, 2.1, 0.22],
-        [0.7, 3.9, 0.22],
-        [0.7, 5.3, 0.22],
-        [0.7, 7.1, 0.22],
-      ],
-    ),
-  belt: () =>
-    model(
-      [
-        [2, 0.5, 4.2, 0, 0.35, 0.6, 0xe7e9ea],
-        [0.9, 0.9, 1.1, -0.55, 0.85, 1.6, 0xe7e9ea],
-        [0.95, 0.2, 7.6, 0.35, 1.45, -0.4, 0x2b2e31, 0.27],
-      ],
-      [
-        [0.85, -0.7, 0.34],
-        [0.85, 1.9, 0.34],
-      ],
-    ),
-  fuel: () =>
-    model(
-      [
-        [2.45, 0.5, 9.6, 0, 0.75, 0, 0x3a3f44],
-        [2.3, 1.75, 6.9, 0, 1.2, 1.2, 0xf0f1f1],
-        [2.32, 0.35, 6.92, 0, 1.75, 1.2, 0x1f6a3a],
-        [2.4, 1.9, 2, 0, 0.85, -3.7, 0xf0f1f1],
-        [2.42, 0.75, 1.6, 0, 1.75, -3.95, GLASSY],
-      ],
-      [
-        [1.05, -3.4, 0.5],
-        [1.05, 2, 0.5],
-        [1.05, 3.3, 0.5],
-      ],
-    ),
-  food: () =>
-    model(
-      [
-        [2.4, 0.5, 8, 0, 0.7, 0, 0x3a3f44],
-        [2.5, 2.4, 5.6, 0, 1.2, 1.1, 0xf5f6f6],
-        [2.52, 0.5, 5.62, 0, 2.2, 1.1, 0xc4352b],
-        [2.35, 1.7, 1.9, 0, 0.85, -3, 0xf5f6f6],
-        [2.37, 0.7, 1.5, 0, 1.6, -3.2, GLASSY],
-      ],
-      [
-        [1.05, -2.8, 0.48],
-        [1.05, 2.4, 0.48],
-      ],
-    ),
-  bus: () =>
-    model(
-      [
-        [2.9, 2.5, 12.5, 0, 0.4, 0, 0xeff1f2],
-        [2.93, 1.15, 11.9, 0, 1.35, 0, GLASSY],
-        [2.94, 0.25, 12.52, 0, 0.75, 0, 0x1a5fa8],
-      ],
-      [
-        [1.3, -4, 0.48],
-        [1.3, 3.8, 0.48],
-      ],
-    ),
-  cones: () =>
-    model([
-      [0.34, 0.05, 0.34, 0, 0, 0, 0x222222],
-      [0.17, 0.62, 0.17, 0, 0.05, 0, 0xf2581c],
-      [0.18, 0.16, 0.18, 0, 0.3, 0, 0xffffff],
-    ]),
-};
-const geos = new Map<VehicleKind, THREE.BufferGeometry>();
-export const vehicleGeometry = (k: VehicleKind) => {
-  if (!geos.has(k)) geos.set(k, MODELS[k]());
-  return geos.get(k);
-};
-let kitM: THREE.MeshStandardMaterial;
-/** Painted metal, floodlit at night. */
-export function kitMaterial(env: THREE.Texture | null) {
-  if (kitM) return kitM;
-  kitM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, envMap: env, envMapIntensity: 0.7 });
-  kitM.onBeforeCompile = (s) => {
-    s.uniforms.uNight = sky.night;
-    s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uNight;')
-      .replace(
-        '#include <emissivemap_fragment>',
-        'totalEmissiveRadiance += uNight * diffuseColor.rgb * vec3(0.3, 0.27, 0.22);',
-      );
-  };
-  return kitM;
-}
-
 // ---------- jet bridges ----------
 const TUNNEL = 0xc9cdd0,
   BAND = 0x1a232b;
@@ -229,12 +112,10 @@ export class Apron {
   readonly parked: {
     p: Parked;
     stand: Stand | null;
-    im: THREE.InstancedMesh;
-    i: number;
-    shadow: THREE.InstancedMesh;
   }[] = [];
   private bridges: Gangway[] = [];
-  private fixtures: { im: THREE.InstancedMesh; i: number; stand: Stand }[] = [];
+  private fixtures: { im: THREE.InstancedMesh; i: number; stand: Stand; u: number }[] = [];
+  private under: THREE.InstancedMesh | null = null;
   private shadows: THREE.InstancedMesh[] = [];
   readonly stands: Map<Stand, PlaneType> = new Map();
 
@@ -260,11 +141,9 @@ export class Apron {
         : s.room > 62 && q < 0.5
           ? 'b777'
           : s.room > 36
-            ? (['a320', 'b737', 'a321', 'b737', 'a320', 'crj', 'atr'] as const)[Math.floor(q * 7)]
+            ? (['a320', 'b737', 'a321', 'b737', 'a320', 'crj', 'a321'] as const)[Math.floor(q * 7)]
             : s.room > 25
-              ? q < 0.6
-                ? 'crj'
-                : 'atr'
+              ? 'crj'
               : 'ga';
       // what the neighbours leave room for
       const at = end(s);
@@ -323,27 +202,26 @@ export class Apron {
         }
     }
   }
+  private fleet: Fleet;
   private fly(to: THREE.Object3D, list: { p: Parked; stand: Stand | null }[], env: THREE.Texture | null) {
-    const groups = new Map<string, typeof list>();
+    this.fleet = new Fleet(
+      to,
+      list.map((q) => q.p),
+      env,
+    );
+    const groups = new Map<PlaneType, typeof list>();
     for (const q of list) {
-      const k = `${q.p.type}_${Math.floor(q.p.x / 900)}_${Math.floor(q.p.z / 900)}`;
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(q);
+      if (!groups.has(q.p.type)) groups.set(q.p.type, []);
+      groups.get(q.p.type).push(q);
     }
-    for (const [k, g] of groups) {
-      const type = k.split('_')[0] as PlaneType,
-        im = planeBatch(
-          type,
-          g.map((q) => q.p),
-          env,
-        ),
-        shadow = new THREE.InstancedMesh(shadowGeometry(type), shadowMaterial(type), g.length);
+    for (const [type, g] of groups) {
+      const shadow = new THREE.InstancedMesh(shadowGeometry(type), shadowMaterial(type), g.length);
       shadow.renderOrder = 2;
       shadow.userData.list = g.map((q) => q.p);
       this.shadows.push(shadow);
-      to.add(im, shadow);
-      g.forEach((q, i) => this.parked.push({ ...q, im, i, shadow }));
+      to.add(shadow);
     }
+    this.parked.push(...list);
     this.relight();
   }
   /** Shadows follow the hour. */
@@ -369,6 +247,11 @@ export class Apron {
   }
   private gone = new Set<Parked>();
 
+  /** Bodies with more or less detail, by distance. */
+  update(x: number, z: number, up: number) {
+    this.fleet.update(x, z, up);
+  }
+
   /** Take away whatever stands where the player's aircraft is, or comes back to. */
   clear(at: Pt, span: number) {
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -376,13 +259,14 @@ export class Apron {
       if (this.gone.has(q.p) || Math.hypot(q.p.x - at[0], q.p.z - at[1]) > (span + PLANES[q.p.type].span) / 2 + 4)
         continue;
       this.gone.add(q.p);
-      q.im.setMatrixAt(q.i, zero);
-      q.im.instanceMatrix.needsUpdate = true;
+      this.fleet.hide(this.parked.indexOf(q));
     }
     for (const v of this.fixtures) {
       if (dist(end(v.stand), at) > 12) continue;
       v.im.setMatrixAt(v.i, zero);
       v.im.instanceMatrix.needsUpdate = true;
+      this.under.setMatrixAt(v.u, zero);
+      this.under.instanceMatrix.needsUpdate = true;
     }
     this.relight();
   }
@@ -409,7 +293,7 @@ export class Apron {
             root: s.bridge,
             floor: y + 4.9,
             y,
-            k: t && t !== 'ga' && t !== 'atr' ? 1 : 0,
+            k: t && t !== 'ga' ? 1 : 0,
             stand: s,
             i,
             set,
@@ -472,6 +356,10 @@ export class Apron {
       food: [],
       bus: [],
       cones: [],
+      van: [],
+      truck: [],
+      sedan: [],
+      suv: [],
     };
     let n = 0;
     for (const s of this.f.stands) {
@@ -489,7 +377,8 @@ export class Apron {
         add('bags', side + 8, d.len * 0.62, 2 + r(), 0.35);
         add('fuel', d.span * 0.24, d.len * 0.22, Math.PI * 0.55, 0.4);
         add('food', side + 4.9, d.len * 0.68, -Math.PI / 2, 0.45);
-        add('tug', 0, -9.5, Math.PI, 0.7);
+        add('tug', 0, -7.4, Math.PI, 0.7);
+        add('van', side + 11, d.len * 0.45, 2 + r() * 2, 0.45);
         for (const q of [-1, 1]) add('cones', q * (d.span / 2 + 0.6), d.len * 0.55, 0, 1);
         add('cones', 0, d.len - 2, 0, 1);
       } else {
@@ -501,19 +390,28 @@ export class Apron {
     const M = new THREE.Matrix4(),
       Q = new THREE.Quaternion(),
       one = new THREE.Vector3(1, 1, 1);
+    const under: THREE.Matrix4[] = [];
     for (const k of Object.keys(put) as VehicleKind[]) {
       if (!put[k].length) continue;
       const im = new THREE.InstancedMesh(vehicleGeometry(k), kitMaterial(env), put[k].length);
       put[k].forEach(({ p, hdg, s }, i) => {
+        if (k === 'van') im.setColorAt(i, new THREE.Color(PAINTS[Math.floor(r() * 3)]));
         im.setMatrixAt(
           i,
           M.compose(new THREE.Vector3(p[0], heightAt(...p) + 0.01, p[1]), Q.setFromAxisAngle(UP, -hdg), one),
         );
-        this.fixtures.push({ im, i, stand: s });
+        im.getMatrixAt(i, M);
+        under.push(blobAt(k, M, new THREE.Matrix4()));
+        this.fixtures.push({ im, i, stand: s, u: under.length - 1 });
       });
       im.computeBoundingSphere();
       to.add(im);
     }
+    if (!under.length) return;
+    const im = (this.under = blobs(under.length));
+    under.forEach((m, i) => im.setMatrixAt(i, m));
+    im.computeBoundingSphere();
+    to.add(im);
   }
 
   /** Floodlights in front of the buildings. */

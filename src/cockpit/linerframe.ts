@@ -8,6 +8,7 @@ import { A320_CG } from '../sim/a320';
 import { airfoil, glowSprite, hinged, mirrorX } from './airframe';
 import { glassMaterial } from './glass';
 import { at, plate, skin } from './jetframe';
+import { polish, ripple } from '../world/probe';
 import { DECK } from './layout';
 
 /** [station, half width, y of greatest width, top, bottom] */
@@ -63,7 +64,7 @@ export function ceilingAt(x: number, z: number, inset = INSIDE) {
   return yc + (yt - yc - inset) * Math.sqrt(Math.max(0, 1 - (x / (w - inset)) ** 2));
 }
 /** Cross-section of the cockpit at a station, for the rear wall. */
-export const hullSection = (z: number) => ring(z + A320_CG, 0.045);
+export const hullSection = (z: number) => ring(z + A320_CG, 0.036);
 const steps = (a: number, b: number, d: number) => {
   const n = Math.max(1, Math.round((b - a) / d));
   return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
@@ -78,47 +79,44 @@ const WINDOWS: { front: boolean; c: P2[]; r: number; far: number }[] = [
   {
     front: true,
     c: [
-      [0.04, 0.56],
-      [0.95, 0.475],
-      [0.735, 1.07],
-      [0.04, 1.135],
+      [0.046, 0.55],
+      [0.965, 0.465],
+      [0.745, 1.085],
+      [0.046, 1.15],
+    ],
+    r: 0.03,
+    far: 2.68,
+  },
+  {
+    front: false,
+    c: [
+      [1.999, 0.45],
+      [2.945, 0.45],
+      [2.985, 1.1],
+      [2.632, 1.115],
+      // the forward edge follows the front window all the way up
+      [2.237, 0.775],
     ],
     r: 0.035,
-    far: 2.66,
+    far: 0.66,
   },
   {
     front: false,
     c: [
-      [2.055, 0.46],
-      [2.925, 0.46],
-      [2.97, 1.085],
-      [2.68, 1.1],
+      [2.993, 0.465],
+      [3.58, 0.63],
+      [3.52, 1.01],
+      [3.032, 1.1],
     ],
-    r: 0.04,
-    far: 0.68,
-  },
-  {
-    front: false,
-    c: [
-      [3.0, 0.48],
-      [3.56, 0.64],
-      [3.5, 1.0],
-      [3.045, 1.085],
-    ],
-    r: 0.05,
+    r: 0.045,
     far: 0.9,
   },
 ];
 const vec = ([x, y]: P2) => `vec2(${x.toFixed(4)}, ${y.toFixed(4)})`;
 
-const GLSL = /* glsl */ `
+export const GLSL = /* glsl */ `
   varying vec3 vB;
   float edgeD(vec2 p, vec2 a, vec2 b) { vec2 d = normalize(b - a); return dot(p - a, vec2(d.y, -d.x)); }
-  float quadD(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d, float r) {
-    vec4 e = vec4(edgeD(p, a, b), edgeD(p, b, c), edgeD(p, c, d), edgeD(p, d, a)) + r;
-    vec4 q = max(e, 0.0); float m = max(max(e.x, e.y), max(e.z, e.w));
-    return min(m, 0.0) + length(q) - r;
-  }
   float boxD(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
   // where two limits meet the corner is rounded, as everywhere else
   float meet(float a, float b) { float h = max(0.05 - abs(a - b), 0.0); return max(a, b) + h * h / 0.2; }
@@ -127,7 +125,9 @@ const GLSL = /* glsl */ `
     float st = b.z + ${A320_CG.toFixed(1)}, ax = abs(b.x), d = 9.0;
     ${WINDOWS.map(
       (w) =>
-        `d = min(d, meet(quadD(vec2(${w.front ? 'ax' : 'st'}, b.y), ${w.c.map(vec).join(', ')}, ${w.r.toFixed(3)}), ${w.front ? `st - ${w.far.toFixed(2)}` : `${w.far.toFixed(2)} - ax`}));`,
+        `{ vec2 p = vec2(${w.front ? 'ax' : 'st'}, b.y); float m = -9.0, q = 0.0, e;
+        ${w.c.map((a, i) => `e = edgeD(p, ${vec(a)}, ${vec(w.c[(i + 1) % w.c.length])}) + ${w.r.toFixed(3)}; m = max(m, e); q += e > 0.0 ? e * e : 0.0;`).join('\n        ')}
+        d = min(d, meet(min(m, 0.0) + sqrt(q) - ${w.r.toFixed(3)}, ${w.front ? `st - ${w.far.toFixed(2)}` : `${w.far.toFixed(2)} - ax`})); }`,
     ).join('\n    ')}
     return d;
   }
@@ -171,13 +171,13 @@ const LIVERY = /* glsl */ `
 `;
 const WALL_TONE = /* glsl */ `
   float axW = abs(vB.x), stW = vB.z + ${A320_CG.toFixed(1)};
-  vec3 tone = mix(vec3(0.105, 0.128, 0.15), vec3(0.225, 0.262, 0.295), smoothstep(0.15, 1.05, vB.y));
+  vec3 tone = mix(vec3(0.082, 0.1, 0.12), vec3(0.168, 0.192, 0.216), smoothstep(0.1, 0.75, vB.y));
   // ceiling panels begin above a dark trim band over the windows; the centre post has a dark cover
   float edge = max(fwidth(vB.y), 0.0006), band = smoothstep(1.178 - edge, 1.178 + edge, vB.y);
   float roof = smoothstep(1.262 - edge, 1.262 + edge, vB.y);
-  tone = mix(tone, vec3(0.03, 0.035, 0.04), band * (1.0 - roof));
-  tone = mix(tone, vec3(0.20, 0.222, 0.24), roof);
-  tone = mix(tone, vec3(0.05, 0.057, 0.064), (1.0 - smoothstep(0.037, 0.041, axW)) * step(stW, 2.6));
+  tone = mix(tone, vec3(0.05, 0.057, 0.064), band * (1.0 - roof));
+  tone = mix(tone, vec3(0.15, 0.166, 0.18), roof);
+  tone = mix(tone, vec3(0.05, 0.057, 0.064), (1.0 - smoothstep(0.043, 0.047, axW)) * step(stW, 2.6));
   diffuseColor.rgb = tone;
 `;
 const LINER =
@@ -193,6 +193,8 @@ function shell(m: THREE.MeshStandardMaterial, key: string, body: string) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = position;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\n' + GLSL)
+      .replace('#include <clearcoat_normal_fragment_begin>', ripple('vB'))
+      .replace('#include <lights_physical_fragment>', polish)
       .replace('#include <map_fragment>', '#include <map_fragment>\n' + body);
   };
   return m;
@@ -206,7 +208,7 @@ function distance({ front, c, r, far }: (typeof WINDOWS)[0], x: number, y: numbe
   let m = -9,
     q = 0;
   c.forEach((a, i) => {
-    const b = c[(i + 1) % 4],
+    const b = c[(i + 1) % c.length],
       l = Math.hypot(b[0] - a[0], b[1] - a[1]),
       e = ((px - a[0]) * (b[1] - a[1]) - (y - a[1]) * (b[0] - a[0])) / l + r;
     m = Math.max(m, e);
@@ -215,10 +217,10 @@ function distance({ front, c, r, far }: (typeof WINDOWS)[0], x: number, y: numbe
   return meet(Math.min(m, 0) + Math.sqrt(q) - r, front ? st - far : far - Math.abs(x));
 }
 const toWindow = (x: number, y: number, st: number) => Math.min(...WINDOWS.map((w) => distance(w, x, y, st)));
-const WALL = 0.05,
+const WALL = 0.034,
   /** the wall is this much thicker around the windows, and how far it takes to get there */
-  SWELL = 0.014;
-const thickness = (d: number) => WALL + SWELL * (1 - THREE.MathUtils.smoothstep(d, 0.03, 0.12));
+  SWELL = 0.008;
+const thickness = (d: number) => WALL + SWELL * (1 - THREE.MathUtils.smoothstep(d, 0.025, 0.09));
 
 /** Inner wall of the flight deck in one piece. Between two windows it is thick all the way across: that is the post. */
 function innerWall() {
@@ -292,7 +294,7 @@ function station(x: number, y: number, inset: number) {
 function outline(w: (typeof WINDOWS)[0]) {
   const d = ([u, y]: P2) =>
       w.front ? (u < 0.01 ? 1 : distance(w, u, y, station(u, y, WALL))) : distance(w, half(u, y, WALL), y, u),
-    mid: P2 = [0, 1].map((k) => w.c.reduce((a, p) => a + p[k] / 4, 0)) as P2,
+    mid: P2 = [0, 1].map((k) => w.c.reduce((a, p) => a + p[k] / w.c.length, 0)) as P2,
     raw: P2[] = [];
   for (let i = 0; i < 720; i++) {
     const a = (i / 720) * Math.PI * 2;
@@ -329,19 +331,19 @@ function returns(): { wall: THREE.BufferGeometry; seal: THREE.BufferGeometry } {
     top = WALL + SWELL,
     // away from the opening, depth below the skin
     wall: P2[] = [
-      [0.012, top - 0.006],
-      [0.008, top - 0.0015],
-      [0.004, top - 0.0025],
-      [-0.0005, top - 0.008],
-      [-0.0035, top - 0.02],
-      [-0.005, 0.014],
+      [0.01, top - 0.005],
+      [0.006, top - 0.0012],
+      [0.003, top - 0.002],
+      [-0.0005, top - 0.006],
+      [-0.002, top - 0.014],
+      [-0.003, 0.01],
     ],
     // begins inside the wall: two faces in one place would flicker
     seal: P2[] = [
-      [0.006, 0.016],
-      [-0.005, 0.016],
-      [-0.008, 0.012],
-      [-0.0085, 0.002],
+      [0.006, 0.0115],
+      [-0.003, 0.0115],
+      [-0.0052, 0.009],
+      [-0.0055, 0.002],
     ];
   const sweep = (profile: P2[]) => {
     const P: number[] = [],
@@ -458,7 +460,7 @@ export function buildLinerframe() {
     add(g, new THREE.MeshPhysicalMaterial({ color: 0x9a9ea2, ...gloss })).position.copy(V(0, -1.72, 16.6));
   }
   {
-    const look = { roughness: 0.72, envMapIntensity: 1.15 },
+    const look = { roughness: 0.42, envMapIntensity: 1.15 },
       r = returns();
     parts.liner = add(
       innerWall(),
