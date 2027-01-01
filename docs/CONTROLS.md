@@ -81,6 +81,8 @@ The start page has three parts:
 | Learn | The lessons |
 | Settings | Start again, practise a landing, engine, lights, time of day, clouds, wind, cockpit light, sound, seats, right thumbstick |
 
+**Time of day** is the real one at the airport. Choose another on the start page or under *Settings*; next time it is real again.
+
 **Long flight?** Switch the autopilot on, then *Speed up time*, or *Skip to next point*, or *Skip to the approach*. Or just
 enjoy the view.
 

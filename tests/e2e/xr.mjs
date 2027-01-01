@@ -49,7 +49,7 @@ try {
       }),
     ),
   );
-  await page.goto('http://localhost:4199/?plane=c172');
+  await page.goto('http://localhost:4199/?plane=c172&time=day');
   await page
     .waitForFunction(() => window.__sim && !document.getElementById('btnVR').disabled, null, { timeout: 60000 })
     .catch(async (e) => {

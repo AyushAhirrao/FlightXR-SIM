@@ -71,11 +71,10 @@ try {
           look: 'f',
           weather: 'calm',
           start: land ? 'runway' : 'gate',
-          time: 'day',
           clouds: 'clear',
         },
       );
-      await page.goto(`${URL}/?plane=${kind}&airport=${from}&to=${to}`);
+      await page.goto(`${URL}/?plane=${kind}&airport=${from}&to=${to}&time=day`);
       await page.waitForFunction(() => window.__sim && !document.getElementById('btnDesktop').disabled, null, {
         timeout: 90000,
       });

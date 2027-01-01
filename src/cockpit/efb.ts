@@ -8,6 +8,7 @@ import type { AutoFlight } from '../sim/autoflight';
 import type { Copilot, CrewMode } from '../sim/copilot';
 import type { Flight } from '../sim/flight';
 import type { GroundOps } from '../sim/ground';
+import { clockIn } from '../sim/daytime';
 import { type AirportId, AIRPORTS, airportsIn, frame } from '../sim/places';
 import { NM, PERF } from '../sim/route';
 import { Chart, type ChartView } from '../ui/chart';
@@ -59,6 +60,8 @@ export interface EfbState {
   lights: boolean;
   weather: string;
   time: string;
+  /** the light outside right now */
+  hour: string;
   clouds: string;
   /** the right thumbstick works switches */
   pick: boolean;
@@ -344,17 +347,9 @@ export class Efb extends Panel {
     // status bar
     g.fillStyle = '#080d13';
     g.fillRect(0, 0, W, BAR);
-    const now = new Date(),
-      p = nav.plan;
-    this.text(
-      now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      22,
-      BAR / 2 + 1,
-      21,
-      COL.text,
-      'left',
-      600,
-    );
+    const p = nav.plan;
+    // local time at the airport, not at the player's home
+    this.text(clockIn(frame.region), 22, BAR / 2 + 1, 21, COL.text, 'left', 600);
     this.text(NAMES[s.kind], 110, BAR / 2 + 1, 20, COL.dim);
     if (p)
       this.text(`${AIRPORTS[p.from].icao}  →  ${AIRPORTS[p.to].icao}`, W / 2, BAR / 2 + 1, 22, COL.text, 'center', 650);
@@ -1101,7 +1096,7 @@ export class Efb extends Panel {
       ['start', f.running ? 'Engine running' : 'Start the engine', !f.running, '#8a5a10'],
       ['park', 'Parking brake', f.ctl.park, '#8a5a10'],
       ['lights', 'Lights', s.lights, '#1f7a4a'],
-      ['hour', `Time: ${s.time}`],
+      ['hour', s.time === 'live' ? `Time: real (${s.hour})` : `Time: ${s.time}`],
       ['clouds', `Clouds: ${{ random: 'surprise', clear: 'none', few: 'some', many: 'many' }[s.clouds]}`],
       ['weather', `Weather: ${s.weather === 'live' ? 'real' : s.weather}`],
       ['flood', `Cockpit light: ${Math.round(s.flood * 100)}%`],

@@ -68,6 +68,13 @@ export function fromLatLon(region: RegionId, lat: number, lon: number): [x: numb
     n = (lat - g.lat) * g.mlat;
   return [e * Math.cos(g.hdg) - n * Math.sin(g.hdg), -(e * Math.sin(g.hdg) + n * Math.cos(g.hdg))];
 }
+/** And back. */
+export function toLatLon(region: RegionId, x: number, z: number): [lat: number, lon: number] {
+  const g = GEO[region],
+    c = Math.cos(g.hdg),
+    s = Math.sin(g.hdg);
+  return [g.lat + (-x * s - z * c) / g.mlat, g.lon + (x * c - z * s) / g.mlon];
+}
 /** Runway from its two ends, the landing end first (OurAirports). */
 function fromEnds(b: Omit<Base, 'x' | 'z' | 'rot' | 'len' | 'hdgMag'>, a: [number, number], c: [number, number]) {
   const [x0, z0] = fromLatLon(b.region, ...a),
