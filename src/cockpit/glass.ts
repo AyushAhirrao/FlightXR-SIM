@@ -220,6 +220,7 @@ export function captureRoom(
 
 const rooms = new Map<THREE.Object3D, THREE.WebGLRenderTarget>();
 let mirrors: THREE.PMREMGenerator = null;
+const NEUTRAL = new THREE.Color(1.2, 1.02, 0.74);
 /**
  * What metal, knobs and the glass of the displays mirror: a photograph from the pilot's eye with the windows, the sky and
  * the ground in it, taken once per cockpit and hour. Costs nothing in flight, only a different picture is looked up.
@@ -248,6 +249,7 @@ export function mirrorRoom(
   for (const m of shiny) {
     m.envMap = plain;
     m.envMapIntensity = m.userData.shine ??= m.envMapIntensity;
+    m.color.copy((m.userData.tone ??= m.color.clone()));
   }
   const out = [...hide, ...glass].filter((o) => o.visible);
   out.forEach((o) => (o.visible = false));
@@ -266,6 +268,8 @@ export function mirrorRoom(
   // a photograph holds less light than the open air: bring metal back to its brightness
   for (const m of shiny) {
     m.envMap = rt.texture;
-    m.envMapIntensity = m.userData.shine * (m.metalness > 0.5 ? 2.6 : 1.7);
+    m.envMapIntensity = m.userData.shine * (m.metalness > 0.5 ? 2.1 : 1.7);
+    // brushed metal looks grey under a blue sky: the eye corrects what a photograph does not
+    if (m.metalness > 0.5) m.color.multiply(NEUTRAL);
   }
 }

@@ -224,7 +224,7 @@ export interface LinerParts {
   liner: THREE.Mesh;
 }
 
-export function buildLinerframe(lining: THREE.Texture, liningNormal: THREE.Texture) {
+export function buildLinerframe() {
   const ext = new THREE.Group(),
     glass = new THREE.Group(),
     parts = {} as LinerParts;
@@ -292,10 +292,9 @@ export function buildLinerframe(lining: THREE.Texture, liningNormal: THREE.Textu
   const lm = shell(
     new THREE.MeshStandardMaterial({
       side: THREE.BackSide,
-      map: lining,
-      normalMap: liningNormal,
-      roughness: 0.88,
-      envMapIntensity: 0.9,
+      color: 0x66727c, // smooth moulded panels
+      roughness: 0.78,
+      envMapIntensity: 1.0,
     }),
     'lining',
     LINER,

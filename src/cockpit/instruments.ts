@@ -1,6 +1,7 @@
 // Panel instruments. Dial faces are static textures; needles, cards and balls are real geometry, so the panel reads as
 // depth in VR and costs no canvas redraws. Only the glass displays are redrawn, a few times a second.
 import * as THREE from 'three';
+import { keyCap } from './caps';
 import { onlyLight, type Pane, pane } from '../xr/panes';
 import { crisp, crispTexture, glow } from './crisp';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -741,7 +742,7 @@ export function buildInstruments(root: THREE.Group, M: CabinMaterials, targets: 
       root.add(m);
     }
   };
-  const keyGeo = new RoundedBoxGeometry(0.0085, 0.0042, 0.003, 1, 0.001),
+  const keyGeo = keyCap(0.0088, 0.0046, 0.0026),
     keyMat = M.plastic(0x2b2c2e, 0.5);
   const keys = (xs: number[], y: number, z: number, s = 1) => {
     for (const x of xs) {

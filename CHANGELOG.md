@@ -4,6 +4,17 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
 
+## [0.16.0]
+### Changed
+- A320: flat window frames with chamfered edges and rubber seals instead of round tubes, smooth moulded posts.
+- Buttons, keys and small knobs are real raised shapes with soft edges in the A320 and the F-22; they were only painted. Legends
+  such as the letters of the flight computer are drawn twice as fine.
+- F-22: dark keys with thin index lines around the displays and a keypad with legends; the white blocks are gone.
+- The tablet stands upright and nearly parallel to the panel instead of leaning towards the pilot.
+
+### Fixed
+- A320: the warning light panels stuck out through the ends of the glareshield.
+
 ## [0.15.0]
 ### Added
 - Seven more airports on a larger map: Camarillo, Van Nuys, Burbank, Santa Monica, Long Beach, Orange County (John Wayne)

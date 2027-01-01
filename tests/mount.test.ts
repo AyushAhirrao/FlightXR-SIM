@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { along, elbow, JOINT, MOUNTS, TABLET } from '../src/cockpit/mount';
+import { along, elbow, facing, JOINT, MOUNTS, TABLET } from '../src/cockpit/mount';
 
 type V = [number, number, number];
 /** Space the controls and the hands on them need, from the eye, tablet side positive x: box centre, half size. */
@@ -27,17 +27,15 @@ describe('tablet arm', () => {
       ['screen', m.readDesk],
     ] as [string, V][])
       it(`${kind}, ${name}: clear of the controls while it moves`, () => {
-        const pose = (p: V) => {
+        const pose = (p: V, turn: number) => {
           const v = new THREE.Vector3(...p);
           return {
             v,
-            q: new THREE.Quaternion().setFromRotationMatrix(
-              new THREE.Matrix4().lookAt(new THREE.Vector3(), v, new THREE.Vector3(0, 1, 0)),
-            ),
+            q: facing(v, turn),
           };
         };
-        const a = pose(m.stow),
-          b = pose(read),
+        const a = pose(m.stow, m.turn[0]),
+          b = pose(read, m.turn[1]),
           base = new THREE.Vector3(...m.base);
         /** An arm between the eye and the screen hides what is on it. */
         const hides = (p: THREE.Vector3, pos: THREE.Vector3, q: THREE.Quaternion) => {

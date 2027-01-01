@@ -26,7 +26,7 @@ export function buildLiner(shared: CabinMaterials, hands: Aircraft['hands']) {
   for (const m of Object.values(M) as THREE.MeshStandardMaterial[]) if (m.isMaterial) m.envMapIntensity *= 1.75;
   const root = new THREE.Group(),
     rig = new THREE.Group();
-  const { ext, glass, parts } = buildLinerframe(M.vinylMap, M.vinylNormal);
+  const { ext, glass, parts } = buildLinerframe();
   const cabin = buildLinerpit(M);
   root.add(ext, cabin.root, glass, rig);
   root.traverse((o) => {

@@ -13,7 +13,7 @@ import { Chart, type ChartView } from '../ui/chart';
 import { drawFigure, LESSONS } from '../ui/lessons';
 import { Checklists } from './guide';
 import type { CraftId as Kind } from '../sim/route';
-import { along, elbow, JOINT, MOUNTS, TABLET } from './mount';
+import { along, elbow, facing, JOINT, MOUNTS, TABLET } from './mount';
 import { Panel } from './panel';
 
 const W = 1280,
@@ -156,14 +156,14 @@ export class Efb extends Panel {
     this.kind = kind;
     // the pilot's free side, towards the nearer wall
     const s = swapped ? 1 : -1;
-    const pose = (o: typeof this.stow, x: number, y: number, z: number) => {
+    const pose = (o: typeof this.stow, turn: number, [x, y, z]: [number, number, number]) => {
       o.p.set(s * x, y, z).add(eye);
-      o.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(eye, o.p, new THREE.Vector3(0, 1, 0)));
+      facing(o.p.clone().sub(eye), turn, o.q);
     };
     const m = MOUNTS[kind],
       read = xr ? m.read : m.readDesk;
-    pose(this.stow, ...m.stow);
-    pose(this.read, ...read);
+    pose(this.stow, m.turn[0], m.stow);
+    pose(this.read, m.turn[1], read);
     this.base.set(s * m.base[0], m.base[1], m.base[2]).add(eye);
     this.elbow.set(s * m.elbow[0], m.elbow[1], m.elbow[2]);
     this.link = m.link;
