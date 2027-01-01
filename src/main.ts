@@ -9,7 +9,7 @@ import { buildLiner } from './cockpit/liner';
 import { captureRoom, mirrorRoom } from './cockpit/glass';
 import * as grip from './cockpit/layout';
 import { DECK, deckEye, EYE, JET, JET_EYE, LINER, setSeat, YOKE } from './cockpit/layout';
-import { CrewMember, type Hold } from './cockpit/crew';
+import { CrewMember, type Hold, type Wrist } from './cockpit/crew';
 import { Efb, type EfbState } from './cockpit/efb';
 import type { CraftId as Kind } from './sim/route';
 import type { Touch } from './cockpit/panel';
@@ -667,7 +667,32 @@ async function boot() {
   // ---------- the other pilot ----------
   const people: Partial<Record<'f' | 'm', Promise<CrewMember>>> = {};
   let mate: CrewMember | null = null,
+    /** the player's own body, without a head */
+    me: CrewMember | null = null,
     seating = 0;
+  const person = (look: 'f' | 'm') =>
+    (people[look] ??= CrewMember.load(look, world.cabinEnv).catch((e) => {
+      console.warn('pilot', e);
+      delete people[look];
+      return null;
+    }));
+  /** Put someone into a seat: back angle, hands in the lap, feet near the pedals. */
+  function seatIn(c: CrewMember, eye: THREE.Vector3, kind: Kind) {
+    if (kind === 'a320') {
+      c.idle.L.set(-0.16, -0.56, -0.3);
+      c.idle.R.set(0.16, -0.56, -0.3);
+      c.sit(plane.model.cabin.root, eye, 0.24, new THREE.Vector3(0.12, -1.12, -0.76));
+    } else if (kind === 'f22') {
+      c.idle.L.set(-0.15, -0.54, -0.3);
+      c.idle.R.set(0.15, -0.54, -0.3);
+      c.sit(plane.model.cabin.root, eye, 0.3, new THREE.Vector3(0.13, -0.92, -0.85));
+    } else {
+      c.idle.L.set(-0.15, -0.55, -0.27);
+      c.idle.R.set(0.15, -0.55, -0.27);
+      c.sit(plane.model.cabin.root, eye, 0.18, new THREE.Vector3(0.12, -0.96, -0.72));
+    }
+    c.seat.copy(eye);
+  }
   /** Put the chosen copilot in the free seat, or nobody. */
   async function seatCrew() {
     const turn = ++seating,
@@ -676,31 +701,78 @@ async function boot() {
     nav.crewFlies = crew.mode === 'fly';
     nav.throttleHelp = crew.mode !== 'off';
     mate?.dispose();
-    mate = null;
-    if (crew.mode === 'off' || setup.look === 'none') return;
-    const c = await (people[setup.look] ??= CrewMember.load(setup.look, world.cabinEnv)).catch((e) => {
-      console.warn('copilot', e);
-      return null;
-    });
-    if (!c || turn !== seating) return;
+    me?.dispose();
+    mate = me = null;
+    // two different people
+    const mine = setup.look === 'm' ? 'f' : 'm',
+      withMate = crew.mode !== 'off' && setup.look !== 'none',
+      [self, c] = await Promise.all([person(mine), withMate ? person(setup.look as 'f' | 'm') : null]);
+    if (turn !== seating) return;
+    if (self) {
+      const eye = plane.eye.clone();
+      if (kind === 'a320') eye.y -= 0.03;
+      seatIn(self, eye, kind);
+      self.look(S.view === 'chase', kind === 'f22');
+      me = self;
+    }
+    if (!c) return;
     const eye = plane.eye.clone();
     eye.x *= -1;
-    const s = Math.sign(eye.x);
-    if (kind === 'a320') {
-      eye.y -= 0.03;
-      eye.z += 0.05;
-      c.idle.L.set(-0.16, -0.56, -0.3);
-      c.idle.R.set(0.16, -0.56, -0.3);
-      c.sit(plane.model.cabin.root, eye, 0.24, new THREE.Vector3(0.12, -1.12, -0.76));
-    } else {
-      eye.y -= 0.02;
-      c.idle.L.set(-0.15, -0.55, -0.27);
-      c.idle.R.set(0.15, -0.55, -0.27);
-      c.sit(plane.model.cabin.root, eye, 0.18, new THREE.Vector3(0.12, -0.96, -0.72));
-    }
-    void s;
-    c.seat.copy(eye);
+    eye.y -= kind === 'a320' ? 0.03 : 0.02;
+    if (kind === 'a320') eye.z += 0.05;
+    seatIn(c, eye, kind);
+    c.look(true);
     mate = c;
+  }
+  const eyes = new THREE.Vector3(),
+    eyesQ = new THREE.Quaternion(),
+    wrists: Record<'L' | 'R', Wrist> = {
+      L: { p: new THREE.Vector3(), q: new THREE.Quaternion(), c: [] },
+      R: { p: new THREE.Vector3(), q: new THREE.Quaternion(), c: [] },
+    };
+  /** Move the player's own arms: with the controllers, or on the controls when flying with keys. */
+  function moveMe(dt: number, xr: boolean) {
+    if (!me) return;
+    const out: Partial<Record<'L' | 'R', Wrist | Hold>> = {};
+    for (const side of ['left', 'right'] as const) {
+      const k = side === 'left' ? 'L' : 'R',
+        h = input.hands[side],
+        drawn = ac.hands[side];
+      if (h.known && xr) {
+        drawn.visible = false;
+        const hold = input.holdOf(side);
+        if (hold) {
+          out[k] = hold;
+          continue;
+        }
+        const tip = drawn.tip.clone().applyQuaternion(drawn.quaternion).add(drawn.position),
+          [fist, thumb, index] = h.curl;
+        me.wrist(
+          k,
+          drawn.along.clone().applyQuaternion(drawn.quaternion),
+          drawn.palm.clone().applyQuaternion(drawn.quaternion),
+          tip,
+          [fist * 1.12, index, thumb * 0.55],
+          wrists[k],
+        );
+        out[k] = wrists[k];
+      } else if (!xr && S.flying && !flight.crashed && crew.mode !== 'fly') {
+        const stick = plane.liner
+          ? LINER.side < 0
+            ? 'L'
+            : 'R'
+          : plane.jet
+            ? JET.side > 0
+              ? 'R'
+              : 'L'
+            : swapped()
+              ? 'R'
+              : 'L';
+        out[k] = input.holdOf(side, k === stick ? 'yoke' : 'throttle');
+      }
+    }
+    me.look(S.view === 'chase', plane.jet && !plane.liner);
+    me.follow(dt, out, xr && S.view === 'cockpit' ? input.head(eyes, eyesQ) : me.seat);
   }
   const reachFor = (r: Reach): Hold => {
     const c = flight.ctl,
@@ -1189,6 +1261,7 @@ async function boot() {
       if (!plane.jet || plane.liner) copilotActs(dt);
     }
     mate?.update(dt, holding());
+    moveMe(dt, xr);
     plane.model.root.position.copy(flight.pos);
     plane.model.root.quaternion.copy(flight.q);
     input.mateFlies = crew.mode === 'fly' && plane.liner && engaged();
@@ -1350,8 +1423,15 @@ async function boot() {
         veil,
         efb.root,
         ...(mate ? [mate.root] : []),
+        ...(me ? [me.root] : []),
       ];
-      captureRoom(renderer, scene, plane.model.root, hide.slice(0, -1), true);
+      captureRoom(
+        renderer,
+        scene,
+        plane.model.root,
+        hide.filter((o) => o !== mate?.root),
+        true,
+      );
       mirrorRoom(renderer, scene, plane.model.cabin.root, plane.eye, world.cabinEnv, hide);
     }
     if (ticks < 8 && ++ticks === 8) {
@@ -1385,6 +1465,9 @@ async function boot() {
     move,
     get mate() {
       return mate;
+    },
+    get me() {
+      return me;
     },
     reachFor,
     get ac() {
