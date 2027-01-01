@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import type { Pt } from '../../sim/field';
 import { heightAt } from '../terrain';
-import { kitMaterial, vehicleGeometry } from './vehicles';
+import { kitReady, single } from './kit';
+import { kitMaterial, towBar } from './vehicles';
 
 const N = 40,
   STEP = 9;
@@ -75,9 +76,9 @@ export class Greens {
 
 /** Comes to the nose wheel, pushes, and drives off to the side. */
 export class Tug {
-  private mesh: THREE.Mesh;
+  private mesh = new THREE.Group();
   constructor(scene: THREE.Object3D, env: THREE.Texture | null) {
-    this.mesh = new THREE.Mesh(vehicleGeometry('tug'), kitMaterial(env));
+    this.mesh.add(new THREE.Mesh(towBar(), kitMaterial(env)));
     this.mesh.visible = false;
     scene.add(this.mesh);
   }
@@ -85,6 +86,7 @@ export class Tug {
   update(k: number, at: { p: Pt; hdg: number }) {
     this.mesh.visible = k > 0.01;
     if (!this.mesh.visible) return;
+    if (this.mesh.children.length < 2 && kitReady()) this.mesh.add(single('tug'));
     const e = 1 - k * k * (3 - 2 * k),
       // the bar reaches 7.4 m from the middle of the tug to the nose wheel
       ahead = 7.4 + e * 9,

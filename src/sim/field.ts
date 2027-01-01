@@ -237,6 +237,51 @@ export class Field {
     return this.stands.some((s) => Math.hypot(s.p[s.p.length - 1][0] - x, s.p[s.p.length - 1][1] - z) < 45);
   }
 
+  // ---------- public and service roads ----------
+  /** Width of a road, m. */
+  static roadWidth(q: { kind: number; lanes: number; one: boolean }) {
+    return (q.one ? q.lanes : Math.max(2, q.lanes)) * 3.5 + (q.kind === 2 ? 3.2 : q.kind === 1 ? 1 : 0);
+  }
+  private byRoad: Map<number, number[]> | null = null;
+  /** Metres from a place to the edge of the nearest road; below 0 on it, 99 far away. */
+  offRoad(x: number, z: number) {
+    const key = (u: number, v: number) => u * 65536 + v,
+      cell = (c: number) => Math.floor(c / 50);
+    if (!this.byRoad) {
+      // road and piece in one number, in the squares it passes through
+      this.byRoad = new Map();
+      this.roads.forEach((q, r) => {
+        for (let i = 1; i < q.p.length; i++) {
+          const a = q.p[i - 1],
+            b = q.p[i],
+            n = Math.ceil(dist(a, b) / 25) || 1;
+          let last = NaN;
+          for (let k = 0; k <= n; k++) {
+            const [u, v] = lerp(a, b, k / n).map(cell),
+              c = key(u, v);
+            if (c === last) continue;
+            last = c;
+            const l = this.byRoad.get(c);
+            if (l) l.push(r * 4096 + i);
+            else this.byRoad.set(c, [r * 4096 + i]);
+          }
+        }
+      });
+    }
+    let m = 99;
+    const u = cell(x),
+      v = cell(z);
+    for (let e = -1; e < 2; e++)
+      for (let g = -1; g < 2; g++)
+        for (const c of this.byRoad.get(key(u + e, v + g)) ?? []) {
+          const r = this.roads[Math.floor(c / 4096)],
+            i = c % 4096,
+            [q] = near([x, z], r.p[i - 1], r.p[i]);
+          m = Math.min(m, Math.hypot(q[0] - x, q[1] - z) - Field.roadWidth(r) / 2);
+        }
+    return m;
+  }
+
   // ---------- network ----------
   private network(d: FieldData) {
     const known = new Map<string, number>(),

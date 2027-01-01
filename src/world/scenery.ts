@@ -2,10 +2,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { airportsIn, frame, fromRunway, type Runway, toRunway } from '../sim/places';
+import { Solids } from '../sim/solid';
 import { buffer, json, LOW_MEMORY, made, sceneryDir, texture } from './assets';
 import { wallMaterial } from './airfield/buildings';
 import { Ground, layRunway } from './airfield/ground';
 import { lightMaterial } from './airfield/lights';
+import { standing } from './shadows';
+import { worn } from './surface';
 import { heightAt, heightAt as groundAt } from './terrain';
 
 function canvas(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, repeat = true) {
@@ -28,6 +31,13 @@ const rand = (i: number) => {
  * `aerial`: photos for the roofs. `at`: buildings around another airport, in metres from it, with the ground each photo
  * covers: x0, x1, z0, z1.
  */
+/** Houses are solid too. */
+export const city = {
+  solid: new Solids(),
+  drop() {
+    this.solid = new Solids();
+  },
+};
 export async function buildBuildings(
   scene: THREE.Object3D,
   aerial: THREE.Texture[],
@@ -41,16 +51,25 @@ export async function buildBuildings(
     main = file === 'buildings.json',
     heightAt = (x: number, z: number) => groundAt(x + at.x, z + at.z);
   const wallMat = wallMaterial(main ? null : env);
-  const roofMats = aerial.map((map) => new THREE.MeshStandardMaterial({ map, roughness: 0.95, envMapIntensity: 0.5 }));
+  const roofMats = aerial.map((map) =>
+    worn(new THREE.MeshStandardMaterial({ map, roughness: 0.95, envMapIntensity: 0.5 }), {
+      dirt: 0.6,
+      top: 0.1,
+      high: '9.0',
+    }),
+  );
   if (!main) for (const m of roofMats) m.envMap = env;
   // roofs beyond the sharp photo have no picture of their own: plain concrete
   roofMats.push(
-    new THREE.MeshStandardMaterial({
-      color: 0x8f8b85,
-      roughness: 0.95,
-      envMapIntensity: 0.5,
-      envMap: main ? null : env,
-    }),
+    worn(
+      new THREE.MeshStandardMaterial({
+        color: 0x8f8b85,
+        roughness: 0.95,
+        envMapIntensity: 0.5,
+        envMap: main ? null : env,
+      }),
+      { dirt: 1, top: 0.3, high: '9.0' },
+    ),
   );
   const cells = new Map<string, { P: number[]; N: number[]; W: number[]; RP: number[]; RU: number[] }>();
   list.forEach((b, bi) => {
@@ -79,6 +98,7 @@ export async function buildBuildings(
       big = Math.abs(THREE.ShapeUtils.area(pts)),
       q0 = rand(bi + 0.5),
       kind = hi - lo > 22 && q0 < 0.45 ? 0 : big > 900 && hi - lo < 14 ? (q0 < 0.55 ? 1 : q0 < 0.8 ? 2 : 7) : 7;
+    city.solid.add('a building', [{ ring: pts.map((p): [number, number] => [p.x + at.x, p.y + at.z]), lo, hi }]);
     let along = 0;
     pts.forEach((p, i) => {
       const q = pts[(i + 1) % pts.length],
@@ -121,7 +141,7 @@ export async function buildBuildings(
     r.setAttribute('uv', new THREE.Float32BufferAttribute(c.RU, 2));
     r.computeVertexNormals();
     scene.add(
-      new THREE.Mesh(w, wallMat),
+      standing(new THREE.Mesh(w, wallMat)),
       new THREE.Mesh(
         r,
         roofMats[
@@ -140,7 +160,10 @@ export async function buildBuildings(
   }
 }
 
-export async function buildTrees(scene: THREE.Object3D) {
+export async function buildTrees(
+  scene: THREE.Object3D,
+  may: (x: number, z: number, y: number) => boolean = () => true,
+) {
   const [bin, a, b] = await Promise.all([
     buffer(sceneryDir() + 'trees.bin'),
     texture('textures/tree_a.webp'),
@@ -178,6 +201,7 @@ export async function buildTrees(scene: THREE.Object3D) {
     };
   const cells = new Map<string, number[]>();
   for (let i = 0; i < d.length; i += 4) {
+    if (!may(d[i], d[i + 1], heightAt(d[i], d[i + 1]))) continue;
     const k = `${Math.floor(d[i] / 1024)}_${Math.floor(d[i + 1] / 1024)}_${i % 12 ? 1 : 0}`;
     const v = cells.get(k);
     if (v) v.push(i);

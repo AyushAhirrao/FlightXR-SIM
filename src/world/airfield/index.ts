@@ -3,10 +3,13 @@
 import * as THREE from 'three';
 import { Field, type FieldData } from '../../sim/field';
 import { type AirportId, AIRPORTS } from '../../sim/places';
+import { type Block, Solids } from '../../sim/solid';
 import { buffer } from '../assets';
 import { tarmac } from '../scenery';
+import { heightAt } from '../terrain';
 import { buildBlocks, Shade } from './buildings';
 import { Cars } from './cars';
+import { loadKit } from './kit';
 import { Ground, layGround } from './ground';
 import { Apron } from './life';
 import { fieldLights, signs } from './lights';
@@ -38,8 +41,10 @@ export interface Airfield {
   f: Field;
   apron: Apron;
   cars: Cars;
+  /** what cannot be driven through */
+  solid: Solids;
   /** everything that depends on where the player is */
-  update(dt: number, x: number, z: number, up: number): void;
+  update(dt: number, x: number, z: number, up: number, planes?: Block[][], soon?: Block[][]): void;
   /** the hour has changed: shadows fall elsewhere */
   relight(): void;
 }
@@ -52,7 +57,7 @@ export async function buildAirfield(
   env: THREE.Texture | null,
   pause: () => Promise<void> = async () => {},
 ) {
-  const f = await loadField(id);
+  const [f] = await Promise.all([loadField(id), loadKit(env)]);
   if (!f) return null;
   await pause();
   // floodlights stand where airliners do
@@ -75,17 +80,24 @@ export async function buildAirfield(
   fieldLights(to, f);
   signs(to, f);
   await pause();
-  const shade = new Shade(to, buildBlocks(to, f, env));
+  const blocks = buildBlocks(to, f, env),
+    shade = new Shade(to, blocks),
+    solid = new Solids();
+  for (const b of blocks) {
+    const y = b.ring.map((p) => heightAt(...p));
+    solid.add('a building', [{ ring: b.ring, lo: Math.min(...y) - 2, hi: Math.min(...y) + b.h }]);
+  }
   await pause();
-  const apron = new Apron(to, f, env),
-    cars = new Cars(to, f, env),
+  const apron = new Apron(to, f, env, solid),
+    cars = new Cars(to, f, solid),
     a: Airfield = {
       f,
       apron,
       cars,
-      update(dt, x, z, up) {
+      solid,
+      update(dt, x, z, up, planes, soon) {
         apron.update(x, z, up);
-        cars.update(dt, x, z, up);
+        cars.update(dt, x, z, up, planes, soon);
       },
       relight() {
         shade.draw();

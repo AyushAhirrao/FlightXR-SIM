@@ -3,11 +3,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ahead, bearing, dist, type Field, inside, type Pt, type Stand } from '../../sim/field';
+import { aircraft, along, beside, type Block, box, type Solid, Solids, wider } from '../../sim/solid';
 import { LOW_MEMORY } from '../assets';
 import { mood, SUN_DIR } from '../mood';
+import { painted, standing } from '../shadows';
 import { heightAt } from '../terrain';
 import { Lamps } from './lights';
-import { blobAt, blobs, kitMaterial, PAINTS, vehicleGeometry, type VehicleKind } from './vehicles';
+import { Crowd, kitReady, type Model, sizeOf } from './kit';
+import { blobAt, blobs, cone, kitMaterial } from './vehicles';
 import { AIRLINE_COUNT, Fleet, type Parked, planeGeometry, PLANES, type PlaneType } from './planes';
 
 const dice = (seed: number) => {
@@ -16,6 +19,18 @@ const dice = (seed: number) => {
 };
 const UP = new THREE.Vector3(0, 1, 0);
 const end = (s: Stand) => s.p[s.p.length - 1];
+/** Metres from a place to a line. */
+const away = (p: Pt, l: Pt[]) => {
+  let m = Infinity;
+  for (let i = 1; i < l.length; i++) {
+    const [a, b] = [l[i - 1], l[i]],
+      dx = b[0] - a[0],
+      dz = b[1] - a[1],
+      t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+    m = Math.min(m, Math.hypot(a[0] + dx * t - p[0], a[1] + dz * t - p[1]));
+  }
+  return m;
+};
 
 // ---------- small models: boxes with a colour per corner ----------
 type Piece = [w: number, h: number, l: number, x: number, y: number, z: number, colour: number, tilt?: number];
@@ -28,8 +43,9 @@ function model(list: Piece[], wheels: [x: number, z: number, r: number][] = []) 
       for (let i = 0; i < n; i++) col.toArray(a, i * 3);
       g.setAttribute('color', new THREE.BufferAttribute(a, 3));
       g.deleteAttribute('uv');
-      // dark bands are glass, the rest is painted metal
-      g.setAttribute('kind', new THREE.BufferAttribute(new Float32Array(n).fill(c === BAND ? 1 : 6), 1));
+      // dark bands are glass, tunnels have ribbed walls, the rest is painted metal
+      const kind = c === BAND ? 1 : c === TUNNEL || c === INNER ? 8 : 6;
+      g.setAttribute('kind', new THREE.BufferAttribute(new Float32Array(n).fill(kind), 1));
       return g.index ? g.toNonIndexed() : g;
     };
   return mergeGeometries([
@@ -47,6 +63,7 @@ function model(list: Piece[], wheels: [x: number, z: number, r: number][] = []) 
 }
 // ---------- jet bridges ----------
 const TUNNEL = 0xc9cdd0,
+  INNER = 0xdfe2e4,
   BAND = 0x1a232b;
 /** Unit pieces; length runs along -z from 0 to 1. */
 const BRIDGE = {
@@ -59,7 +76,7 @@ const BRIDGE = {
     ]),
   inner: () =>
     stretch([
-      [3, 2.6, 1, 0, -1.3, -0.5, 0xdfe2e4],
+      [3, 2.6, 1, 0, -1.3, -0.5, INNER],
       [3.04, 0.7, 0.98, 0, -0.3, -0.5, BAND],
       [3.1, 0.2, 1, 0, -1.42, -0.5, 0x6f757a],
     ]),
@@ -99,6 +116,7 @@ interface Gangway {
   stand: Stand;
   i: number;
   set: Record<Part, THREE.InstancedMesh>;
+  solid: Solid | null;
 }
 /** Door of an aircraft on a stand, left side; and how high its sill is. */
 const doorOf = (s: Stand, t: PlaneType): [Pt, number] => {
@@ -114,15 +132,23 @@ export class Apron {
     stand: Stand | null;
   }[] = [];
   private bridges: Gangway[] = [];
-  private fixtures: { im: THREE.InstancedMesh; i: number; stand: Stand; u: number }[] = [];
+  private fixtures: { i: number; stand: Stand; u: number; at: THREE.Vector3; solid: Solid }[] = [];
+  private crowd: Crowd | null = null;
+  private cones: { im: THREE.InstancedMesh; stand: Stand[] } | null = null;
+  private tick = 0;
   private under: THREE.InstancedMesh | null = null;
   private shadows: THREE.InstancedMesh[] = [];
   readonly stands: Map<Stand, PlaneType> = new Map();
+
+  private bodies = new Map<Parked, Solid>();
+  private body = (p: Parked) => aircraft(PLANES[p.type], [p.x, p.z], p.y, p.hdg);
 
   constructor(
     to: THREE.Object3D,
     private f: Field,
     env: THREE.Texture | null,
+    /** everything solid at this airport; the buildings are in it already */
+    private solid: Solids,
   ) {
     const r = dice([...f.id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7)),
       list: { p: Parked; stand: Stand | null }[] = [],
@@ -151,19 +177,42 @@ export class Apron {
       if (!free(at, PLANES[t].span) || (t === 'ga' && s.bridge)) continue;
       // tail clear of the taxiway
       if (t !== 'ga' && f.offRunway(...ahead(at, s.hdg, -PLANES[t].len)) < 20) continue;
-      list.push({
-        stand: s,
-        p: { type: t, x: at[0], y: heightAt(...at), z: at[1], hdg: s.hdg, air: Math.floor(r() * AIRLINE_COUNT) },
-      });
+      const p: Parked = {
+        type: t,
+        x: at[0],
+        y: heightAt(...at),
+        z: at[1],
+        hdg: s.hdg,
+        air: Math.floor(r() * AIRLINE_COUNT),
+      };
+      // the nose may reach up to the terminal, but not into it, and nothing hangs over a taxiway
+      if (!this.fits(p) && (t === 'crj' || !jet || !this.fits({ ...p, type: 'crj' }))) continue;
+      if (!this.fits(p)) p.type = t = 'crj';
+      this.bodies.set(p, this.solid.add('another aircraft', this.body(p)));
+      list.push({ stand: s, p });
       this.stands.set(s, t);
     }
     this.small(list, r);
     this.fly(to, list, env);
     this.gangways(to, env);
-    this.service(to, r, env);
     this.masts(to);
+    this.service(to, r, env);
   }
 
+  /** Room for this aircraft: not in anything, and its tail and wing tips clear of whoever taxies past. */
+  private fits(p: Parked) {
+    const a = PLANES[p.type],
+      at: Pt = [p.x, p.z],
+      aft = a.nose - a.len;
+    if (!this.solid.free(wider(this.body(p), 0.5))) return false;
+    if (p.type === 'ga') return true;
+    const tips: Pt[] = [
+      beside(at, p.hdg, 0, aft),
+      beside(at, p.hdg, a.span / 2, aft * 0.6),
+      beside(at, p.hdg, -a.span / 2, aft * 0.6),
+    ];
+    return tips.every((q) => this.f.strips.every((t) => t.lane || t.width < 14 || away(q, t.p) > 19.5));
+  }
   /** Light aircraft in rows on the aprons that airliners do not use. */
   private small(list: { p: Parked; stand: Stand | null }[], r: () => number) {
     const { f } = this;
@@ -187,18 +236,18 @@ export class Apron {
           if (!list.every((q) => Math.hypot(q.p.x - p[0], q.p.z - p[1]) > (PLANES[q.p.type].span + 11) / 2 + 2))
             continue;
           if (f.stands.some((s) => dist(end(s), p) < 16)) continue;
+          const one: Parked = {
+            type: 'ga',
+            x: p[0],
+            y: heightAt(...p),
+            z: p[1],
+            hdg: hdg + Math.PI / 2 + (v % 2 ? Math.PI : 0) + (r() - 0.5) * 0.08,
+            air: Math.floor(r() * 8),
+          };
+          if (!this.fits(one)) continue;
           left--;
-          list.push({
-            stand: null,
-            p: {
-              type: 'ga',
-              x: p[0],
-              y: heightAt(...p),
-              z: p[1],
-              hdg: hdg + Math.PI / 2 + (v % 2 ? Math.PI : 0) + (r() - 0.5) * 0.08,
-              air: Math.floor(r() * 8),
-            },
-          });
+          this.bodies.set(one, this.solid.add('another aircraft', this.body(one)));
+          list.push({ stand: null, p: one });
         }
     }
   }
@@ -250,24 +299,36 @@ export class Apron {
   /** Bodies with more or less detail, by distance. */
   update(x: number, z: number, up: number) {
     this.fleet.update(x, z, up);
+    if (!this.crowd || this.tick-- > 0) return;
+    this.tick = 15;
+    for (const v of this.fixtures) if (v.u >= 0) this.crowd.seen(v.i, Math.hypot(v.at.x - x, v.at.z - z, up), 4500);
   }
 
-  /** Take away whatever stands where the player's aircraft is, or comes back to. */
-  clear(at: Pt, span: number) {
-    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  /** Take away whatever stands where the player's aircraft is, or comes back to, and whatever its wings would touch on `way`. */
+  clear(at: Pt, span: number, way: Block[] = []) {
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0),
+      hit = new Set(way.length ? this.solid.hits(way) : []);
     for (const q of this.parked) {
-      if (this.gone.has(q.p) || Math.hypot(q.p.x - at[0], q.p.z - at[1]) > (span + PLANES[q.p.type].span) / 2 + 4)
-        continue;
+      if (this.gone.has(q.p)) continue;
+      const s = this.bodies.get(q.p);
+      if (Math.hypot(q.p.x - at[0], q.p.z - at[1]) > (span + PLANES[q.p.type].span) / 2 + 4 && !hit.has(s)) continue;
       this.gone.add(q.p);
+      this.solid.remove(s);
       this.fleet.hide(this.parked.indexOf(q));
     }
     for (const v of this.fixtures) {
-      if (dist(end(v.stand), at) > 12) continue;
-      v.im.setMatrixAt(v.i, zero);
-      v.im.instanceMatrix.needsUpdate = true;
+      if (v.u < 0 || (dist(end(v.stand), at) > 12 && !hit.has(v.solid))) continue;
+      this.solid.remove(v.solid);
+      this.crowd.seen(v.i, 1, 0);
       this.under.setMatrixAt(v.u, zero);
       this.under.instanceMatrix.needsUpdate = true;
+      v.u = -1;
     }
+    this.cones?.stand.forEach((s, i) => {
+      if (dist(end(s), at) > 12) return;
+      this.cones.im.setMatrixAt(i, zero);
+      this.cones.im.instanceMatrix.needsUpdate = true;
+    });
     this.relight();
   }
 
@@ -284,7 +345,7 @@ export class Apron {
       const set = {} as Gangway['set'];
       for (const k of Object.keys(BRIDGE) as Part[]) {
         set[k] = new THREE.InstancedMesh((pieces[k] ??= BRIDGE[k]()), kitMaterial(env), g.length);
-        to.add(set[k]);
+        to.add(standing(set[k]));
       }
       g.forEach((s, i) => {
         const t = this.stands.get(s),
@@ -297,15 +358,27 @@ export class Apron {
             stand: s,
             i,
             set,
-          };
+            solid: null,
+          },
+          own = this.parked.find((q) => q.stand === s),
+          mine = own && this.bodies.get(own.p);
         this.bridges.push(b);
-        this.pose(b, t ?? 'a320');
+        // not through a neighbour: then it stays folded back, or there is none
+        let way = this.pose(b, t ?? 'a320');
+        if (b.k && !this.solid.free(way.slice(1), (o) => o === mine)) {
+          b.k = 0;
+          way = this.pose(b, t);
+        }
+        if (!this.solid.free(way.slice(1))) {
+          for (const k of Object.keys(set) as Part[]) set[k].setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+          b.i = -1;
+        } else b.solid = this.solid.add('a jet bridge', way);
       });
       for (const m of Object.values(set)) m.computeBoundingSphere();
     }
   }
   /** Rotunda at the building, two tunnels sliding into each other, cab at the door, legs on wheels. */
-  private pose(b: Gangway, type: PlaneType) {
+  private pose(b: Gangway, type: PlaneType): Block[] {
     const s = b.stand,
       [door, sill] = doorOf(s, type),
       ground = heightAt(...door),
@@ -336,82 +409,158 @@ export class Apron {
     put('leg', leg.clone().setY(leg.y - 1.4), level, 1, Math.max(0.5, leg.y - 1.4 - heightAt(leg.x, leg.z)), 1);
     put('cab', V(joint, y1), new THREE.Quaternion().setFromAxisAngle(UP, -face));
     for (const m of Object.values(b.set)) m.instanceMatrix.needsUpdate = true;
+    // the first piece belongs to the building
+    const tunnel = (k0: number, k1: number) => {
+      const y = [k0, k1].map((k) => b.floor + (y1 - b.floor) * k);
+      return box(
+        ahead(b.root, way, (l * (k0 + k1)) / 2),
+        way,
+        3.6,
+        l * (k1 - k0),
+        Math.min(...y) - 1.6,
+        Math.max(...y) + 1.6,
+      );
+    };
+    return [
+      box(b.root, way, 4.4, 4.4, b.y, b.floor + 1.8),
+      tunnel(Math.min(0.5, 7 / l), 0.6),
+      tunnel(0.6, 1),
+      box(ahead(joint, face, 1.5), face, 3.7, 3, y1 - 1.6, y1 + 1.7),
+      box([leg.x, leg.z], way, 3.2, 1.1, heightAt(leg.x, leg.z), leg.y),
+    ];
   }
   /** Move the bridge of a stand: 1 at the door, 0 clear of the aircraft. */
   bridge(s: Stand, k: number, type: PlaneType = 'a320') {
     const b = this.bridges.find((q) => q.stand === s);
-    if (!b || (Math.abs(b.k - k) < 1e-4 && b.i < 0)) return !!b;
+    if (!b || b.i < 0) return !!b;
     b.k = k;
-    this.pose(b, type);
+    this.solid.move(b.solid, this.pose(b, type));
     return true;
   }
 
   // ---------- vehicles ----------
   private service(to: THREE.Object3D, r: () => number, env: THREE.Texture | null) {
-    const put: Record<VehicleKind, { p: Pt; hdg: number; s: Stand }[]> = {
-      tug: [],
-      bags: [],
-      belt: [],
-      fuel: [],
-      food: [],
-      bus: [],
-      cones: [],
-      van: [],
-      truck: [],
-      sedan: [],
-      suv: [],
-    };
+    const put: { k: Model | 'cone'; p: Pt; hdg: number; s: Stand }[] = [];
+    // kept free while vehicles are put down: service roads, taxiways, and every empty stand with the way into it
+    const keep: Solid[] = [],
+      ways = new Map<Stand, Block[]>(),
+      hold = (parts: Block[]) => keep.push(this.solid.add('', parts));
+    for (const q of this.f.roads) if (q.kind === 0) hold(along(q.p, 7.6, -1e4, 1e4));
+    for (const t of this.f.strips) if (!t.lane) hold(along(t.p, t.width + 5, -1e4, 1e4));
+    for (const s of this.f.stands) {
+      const y = heightAt(...end(s));
+      const way = along(s.p, this.stands.get(s) === 'ga' ? 3 : 13, y - 5, y + 2.6);
+      hold(way);
+      if (this.stands.has(s)) ways.set(s, way);
+      if (!this.stands.has(s) && s.room > 30) hold(aircraft(PLANES.a320, end(s), y, s.hdg));
+    }
+    const body = (q: { k: Model | 'cone'; p: Pt; hdg: number }): Block[] => {
+        if (q.k === 'cone' || !kitReady()) return [];
+        const [w, h, l] = sizeOf(q.k),
+          y = heightAt(...q.p);
+        return [box(q.p, q.hdg, w + 0.3, l + 0.3, y, y + h)];
+      },
+      solids = new Map<(typeof put)[0], Solid>(),
+      // `own`: the way into its own stand may be used while an aircraft stands there
+      room = (q: (typeof put)[0]) => {
+        const b = body(q);
+        if (!b.length) return true;
+        const line = keep.find((o) => o.what === '' && o.parts === ways.get(q.s));
+        if (!this.solid.free(b, (o) => o === line)) return false;
+        solids.set(q, this.solid.add('a vehicle', b));
+        return true;
+      };
     let n = 0;
     for (const s of this.f.stands) {
       const t = this.stands.get(s);
       if (t === 'ga' || (!t && !s.bridge) || ++n > (LOW_MEMORY ? 26 : 60)) continue;
       const d = PLANES[t ?? 'a320'],
         at = (right: number, aft: number): Pt => ahead(ahead(end(s), s.hdg, -aft), s.hdg + Math.PI / 2, right),
-        add = (k: VehicleKind, right: number, aft: number, turn: number, chance: number) => {
-          if (r() < chance) put[k].push({ p: at(right, aft), hdg: s.hdg + turn + (r() - 0.5) * 0.1, s });
+        add = (k: Model | 'cone', right: number, aft: number, turn: number, chance: number) => {
+          const hdg = s.hdg + turn + (r() - 0.5) * 0.1;
+          if (r() >= chance) return false;
+          // a few metres further along if the place is taken
+          for (const d of k === 'cone' ? [0] : [0, 2, -2, 4.5, 7]) {
+            const q = { k, p: at(right + Math.sign(right) * Math.abs(d) * 0.5, aft + d), hdg, s };
+            if (!room(q)) continue;
+            put.push(q);
+            return true;
+          }
+          return false;
+        },
+        // a tractor with its carts behind it, in a slight bend
+        bags = (right: number, aft: number, turn: number, chance: number) => {
+          if (!add('tractor', right, aft, turn, chance)) return;
+          let { p, hdg } = put[put.length - 1],
+            gap = 3.3;
+          const bend = (r() - 0.5) * 0.24;
+          for (let i = 1 + Math.floor(r() * 3); i > 0; i--) {
+            p = ahead(p, hdg, -gap / 2);
+            hdg += bend;
+            p = ahead(p, hdg, -gap / 2);
+            gap = 3.1;
+            const c = { k: 'cart' as const, p, hdg, s };
+            if (!room(c)) return;
+            put.push(c);
+          }
         };
       if (t) {
-        const side = d.dia / 2;
-        add('belt', side + 3.4, d.len * 0.2, -Math.PI / 2, 0.6);
-        add('bags', side + 7.5, d.len * 0.26, 0.5 + r(), 0.75);
-        add('bags', side + 8, d.len * 0.62, 2 + r(), 0.35);
+        const side = d.dia / 2,
+          big = d.dia > 3;
+        // its belt rises towards the tail of the truck: it backs up to the hold, in front of the engine
+        add('belt', side + 4.2, d.len * 0.085, Math.PI / 2, 0.55);
+        if (big) add('loader', side + 4.6, d.len * 0.72, -Math.PI / 2, 0.3);
+        else add('gpu', 2.6, -1.5, r(), 0.5);
+        bags(side + 9.5, d.len * 0.24, 0.5 + r(), 0.75);
+        bags(side + 10, d.len * 0.5, 2 + r(), 0.3);
         add('fuel', d.span * 0.24, d.len * 0.22, Math.PI * 0.55, 0.4);
-        add('food', side + 4.9, d.len * 0.68, -Math.PI / 2, 0.45);
-        add('tug', 0, -7.4, Math.PI, 0.7);
-        add('van', side + 11, d.len * 0.45, 2 + r() * 2, 0.45);
-        for (const q of [-1, 1]) add('cones', q * (d.span / 2 + 0.6), d.len * 0.55, 0, 1);
-        add('cones', 0, d.len - 2, 0, 1);
+        if (big) add('food', side + 5.2, d.len * 0.86, -Math.PI / 2, 0.3);
+        add('tug', 0, -d.nose - 3.6, Math.PI, 0.7);
+        add(r() < 0.5 ? 'van' : 'pickup', side + 15, d.len * 0.45, 2 + r() * 2, 0.45);
+        if (big) add('gpu', -2.8, 1.5, Math.PI / 2, 0.4);
+        if (!s.bridge && big) add('stairs', -side - 5.2, d.dia * 1.28 - d.nose, -Math.PI / 2, 0.8);
+        for (const q of [-1, 1]) add('cone', q * (d.span / 2 + 0.6), d.len * 0.55, 0, 1);
+        add('cone', 0, d.len - 2, 0, 1);
       } else {
-        add('bags', 21, 6, r() * 6, 0.5);
+        bags(21, 6, r() * 6, 0.5);
         add('tug', 19, 15, r() * 6, 0.35);
+        if (r() < 0.3) add('gpu', 18, 2, r() * 6, 1);
       }
-      if (!s.bridge) add('bus', -d.span / 2 - 5, 4, r() < 0.5 ? 0 : Math.PI, 0.4);
+      if (!s.bridge) add(r() < 0.5 ? 'bus' : 'shuttle', -d.span / 2 - 5, 4, r() < 0.5 ? 0 : Math.PI, 0.4);
     }
     const M = new THREE.Matrix4(),
       Q = new THREE.Quaternion(),
-      one = new THREE.Vector3(1, 1, 1);
-    const under: THREE.Matrix4[] = [];
-    for (const k of Object.keys(put) as VehicleKind[]) {
-      if (!put[k].length) continue;
-      const im = new THREE.InstancedMesh(vehicleGeometry(k), kitMaterial(env), put[k].length);
-      put[k].forEach(({ p, hdg, s }, i) => {
-        if (k === 'van') im.setColorAt(i, new THREE.Color(PAINTS[Math.floor(r() * 3)]));
-        im.setMatrixAt(
-          i,
-          M.compose(new THREE.Vector3(p[0], heightAt(...p) + 0.01, p[1]), Q.setFromAxisAngle(UP, -hdg), one),
-        );
-        im.getMatrixAt(i, M);
-        under.push(blobAt(k, M, new THREE.Matrix4()));
-        this.fixtures.push({ im, i, stand: s, u: under.length - 1 });
-      });
+      one = new THREE.Vector3(1, 1, 1),
+      stand = (q: { p: Pt; hdg: number }) =>
+        M.compose(new THREE.Vector3(q.p[0], heightAt(...q.p) + 0.01, q.p[1]), Q.setFromAxisAngle(UP, -q.hdg), one);
+    for (const o of keep) this.solid.remove(o);
+    const few = put.filter((q) => q.k === 'cone');
+    if (few.length) {
+      const im = new THREE.InstancedMesh(cone(), kitMaterial(env), few.length);
+      few.forEach((q, i) => im.setMatrixAt(i, stand(q)));
       im.computeBoundingSphere();
-      to.add(im);
+      to.add(standing(im));
+      this.cones = { im, stand: few.map((q) => q.s) };
     }
-    if (!under.length) return;
-    const im = (this.under = blobs(under.length));
-    under.forEach((m, i) => im.setMatrixAt(i, m));
+    const list = put.filter((q) => q.k !== 'cone') as { k: Model; p: Pt; hdg: number; s: Stand }[],
+      solidOf = (q: (typeof list)[0]) => solids.get(q);
+    if (!list.length || !kitReady()) return;
+    this.crowd = new Crowd(list.length);
+    const im = (this.under = blobs(list.length));
+    list.forEach((q, u) => {
+      const i = this.crowd.add(q.k);
+      this.crowd.place(i, stand(q));
+      im.setMatrixAt(u, blobAt(q.k, M, new THREE.Matrix4()));
+      this.fixtures.push({
+        i,
+        stand: q.s,
+        u,
+        solid: solidOf(q),
+        at: new THREE.Vector3(M.elements[12], 0, M.elements[14]),
+      });
+    });
     im.computeBoundingSphere();
-    to.add(im);
+    to.add(im, standing(this.crowd.mesh));
   }
 
   /** Floodlights in front of the buildings. */
@@ -419,8 +568,25 @@ export class Apron {
     const at: Pt[] = [];
     for (const s of this.f.stands) {
       if (!s.bridge && !this.stands.has(s)) continue;
-      const p = ahead(ahead(end(s), s.hdg, 7), s.hdg + Math.PI / 2, 15);
-      if (at.every((q) => dist(p, q) > 70) && this.f.offStrip(...p) > 6) at.push(p);
+      for (const [u, v] of [
+        [15, 7],
+        [18, 8],
+        [-17, 8],
+        [15, 11],
+      ]) {
+        const p = beside(end(s), s.hdg, u, v),
+          y = heightAt(...p),
+          b = [box(p, 0, 1, 1, y, y + 22)];
+        if (
+          !at.every((q) => dist(p, q) > 70) ||
+          this.f.strips.some((t) => away(p, t.p) < (t.width < 14 ? 9 : 20)) ||
+          !this.solid.free(wider(b, 0.6))
+        )
+          continue;
+        at.push(p);
+        this.solid.add('a light mast', b);
+        break;
+      }
     }
     if (!at.length) return;
     const g = model([
@@ -437,14 +603,7 @@ export class Apron {
       lamps.add(p[0], y + 22.1, p[1], 0xffdfae, 3.4);
     });
     im.computeBoundingSphere();
-    to.add(im, lamps.build());
-  }
-
-  /** Distance to the nearest parked aircraft's outline, roughly: for the collision check. */
-  hits(x: number, z: number, reach: number) {
-    return this.parked.some(
-      (q) => !this.gone.has(q.p) && Math.hypot(q.p.x - x, q.p.z - z) < reach + PLANES[q.p.type].dia,
-    );
+    to.add(standing(im), lamps.build());
   }
 }
 const pieces: Partial<Record<Part, THREE.BufferGeometry>> = {};
@@ -497,15 +656,17 @@ function shadowMaterial(t: PlaneType) {
     map.flipY = true;
     shadowM.set(
       t,
-      new THREE.MeshBasicMaterial({
-        color: 0x05070c,
-        alphaMap: map,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -5,
-        polygonOffsetUnits: -22,
-      }),
+      painted(
+        new THREE.MeshBasicMaterial({
+          color: 0x05070c,
+          alphaMap: map,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -5,
+          polygonOffsetUnits: -22,
+        }),
+      ),
     );
   }
   return shadowM.get(t);

@@ -19,11 +19,22 @@ Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor
 
 ## Testing without a headset
 
+`npm run test:flight` lets the copilot fly five whole flights, about nine times faster than real time, and fails if the aircraft
+touches anything.
+
 - `npm test`: flight model against handbook figures, handling, yoke geometry.
 - `npm run test:xr`: builds the app and drives it in Chrome or Brave with an emulated Quest 3 (IWER). Checks that each
   hand can grab and move the yoke, throttle and flaps. Not part of CI, because it needs a GPU browser.
 - `?debug` shows live controller state in the headset; `window.__sim` exposes the running simulation.
 - Haptic strength, comfort and frame rate can only be judged on a real headset.
+
+## Making things look and behave real
+
+- `worn(material, { dirt, top, low, flood })` in `src/world/surface.ts` adds wear and floodlight to any standard material.
+- `standing(object)` in `src/world/shadows.ts` makes it throw and catch real shadows near the aircraft.
+- `mirrors(material)` in `src/world/probe.ts` makes it reflect the surroundings.
+- `Solids` in `src/sim/solid.ts` is what nothing may pass through: ask `free(parts)` before placing something, then `add` it.
+- A new vehicle: add it to `tools/vehicles.json`, run `node tools/bake_vehicles.mjs <cache-dir>`, and name it in `kit.ts`.
 
 ## Adding an airport to the ground kit
 

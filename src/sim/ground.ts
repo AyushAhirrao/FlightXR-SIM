@@ -45,7 +45,7 @@ export class GroundOps {
   along = 0;
   left = 0;
   xtk = 0;
-  private back: Pt[] = [];
+  back: Pt[] = [];
   private s = 0;
   private v = 0;
   private t = 0;
@@ -69,6 +69,7 @@ export class GroundOps {
     this.route = null;
     this.stand = null;
     this.tug = this.bridge = 0;
+    this.clear = Infinity;
     this.auto = false;
   }
 
@@ -336,6 +337,9 @@ export class GroundOps {
   /** nose wheel to the stop mark, m; negative when past it */
   stop = 99;
 
+  /** metres of the way ahead that are free of other traffic */
+  clear = Infinity;
+
   /** Follows the route with rudder pedals, thrust and brakes, as a pilot would. */
   private drive(dt: number, f: Flight, me: Pt, h: number) {
     const p = this.route.p,
@@ -373,6 +377,7 @@ export class GroundOps {
         this.phase === 'dock' ? 2.2 : 9.5,
         Math.sqrt(0.75 / Math.max(0.004, sharp)),
         Math.sqrt(Math.max(0, end) * 0.55) + (end > 1 ? 0.25 : 0),
+        Math.sqrt(Math.max(0, this.clear) * 0.6),
       ),
       e = want - v;
     c.park = false;
@@ -380,7 +385,7 @@ export class GroundOps {
     this.thr = clamp(this.thr + e * dt * (bus ? 0.03 : 0.05), 0, bus ? 0.3 : 0.45);
     c.thr = e < -0.6 || end < 2 ? 0 : clamp(this.thr + e * (bus ? 0.035 : 0.07), 0, bus ? 0.32 : 0.5);
     if (e < -0.6) this.thr *= 1 - Math.min(1, dt * 3);
-    c.brakeL = c.brakeR = end < 0.6 ? 0.8 : e < -0.35 ? clamp(-e * 0.16, 0.05, 0.5) : 0;
+    c.brakeL = c.brakeR = end < 0.6 || this.clear <= 0 ? 0.8 : e < -0.35 ? clamp(-e * 0.16, 0.05, 0.5) : 0;
   }
 
   // ---------- at the stand ----------

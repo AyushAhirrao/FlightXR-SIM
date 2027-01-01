@@ -13,6 +13,7 @@
 | Runway data | [OurAirports](https://ourairports.com/data/) | Public domain |
 | Sky, asphalt, leather, vinyl, carpet, grass textures, tree scans | [Poly Haven](https://polyhaven.com) | CC0 |
 | Texture transcoder | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | Apache 2.0 |
+| Cars, trucks, buses and airport vehicles | [Mint](https://mint.gg/free-3d-models), list in `tools/vehicles.json`; reduced and packed by `tools/bake_vehicles.mjs` | CC0 |
 | Hand models | [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) | MIT |
 | Copilots | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) avatars Pilot_Female_01 and Pilot_Male_01, reduced; © 2020 Microsoft | MIT, see `public/crew/LICENSE` |
 | Clouds | cut out of the sky panorama above, `tools/bake_clouds.py` | CC0 |
