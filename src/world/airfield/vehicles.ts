@@ -1,5 +1,6 @@
 // Small things of the apron that are drawn by code, the paint they share with the jet bridges, and the soft shadows under vehicles.
 // The vehicles themselves are in kit.ts.
+import { ON_TARMAC } from './ground';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mirrors } from '../probe';
@@ -71,7 +72,7 @@ export function blobs(n: number, moving = false) {
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -5,
-        polygonOffsetUnits: -24,
+        polygonOffsetUnits: ON_TARMAC - 20,
       });
     blobM.push(painted(soft()), soft());
   }

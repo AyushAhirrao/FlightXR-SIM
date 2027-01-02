@@ -592,7 +592,20 @@ export class Efb extends Panel {
       [title, now] = {
         gate: [`At ${place}`, bus ? `Ready? Press ${a} for pushback.` : `Ready? Release the parking brake with ${a}.`],
         push: ['Pushback', 'The ground crew moves the aircraft. Engines start by themselves.'],
-        taxi: [`Taxi to runway ${AIRPORTS[p.from].id}`, 'Follow the green lights. 20 knots at most, 10 in turns.'],
+        taxi:
+          o.short < 1e6
+            ? [
+                `Hold short of runway ${AIRPORTS[p.from].id}`,
+                'Stop before the yellow lines. The tower calls when it is free.',
+              ]
+            : o.crossing
+              ? [`Cross runway ${AIRPORTS[p.from].id}`, 'Keep moving, and follow the green lights.']
+              : o.cleared
+                ? [
+                    `Runway ${AIRPORTS[p.from].id}: cleared for take-off`,
+                    'Follow the green lights onto the centre line.',
+                  ]
+                : [`Taxi to runway ${AIRPORTS[p.from].id}`, 'Follow the green lights. 20 knots at most, 10 in turns.'],
         taxiIn: [`Taxi to ${place}`, 'Follow the green lights.'],
         dock: [`Parking at ${place}`, 'Very slowly. Stop at the line.'],
         parked: [`Arrived at ${place}`, 'Welcome. The flight is complete.'],

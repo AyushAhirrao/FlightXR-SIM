@@ -578,7 +578,7 @@ export interface Parked {
   air: number;
 }
 /** Metres from the aircraft at which a body is exchanged for a simpler one. */
-const NEAR = LOW_MEMORY ? [85, 300] : [200, 800];
+const NEAR = LOW_MEMORY ? [130, 520] : [200, 800];
 const ATTR = { cBody: 3, cTail: 3, cMark: 3, dims: 4, plug: 1 } as const;
 type Attr = keyof typeof ATTR;
 

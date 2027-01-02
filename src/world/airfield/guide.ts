@@ -1,4 +1,5 @@
 // What is there only for the player's own aircraft: green lights along the taxi route, and the tug that pushes it back.
+import { ON_TARMAC } from './ground';
 import * as THREE from 'three';
 import type { Pt } from '../../sim/field';
 import { heightAt } from '../terrain';
@@ -36,7 +37,7 @@ export class Greens {
         fog: false,
         polygonOffset: true,
         polygonOffsetFactor: -7,
-        polygonOffsetUnits: -40,
+        polygonOffsetUnits: ON_TARMAC - 30,
       }),
       N,
     );

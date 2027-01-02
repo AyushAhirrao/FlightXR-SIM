@@ -55,10 +55,12 @@ export class Panes {
     if (m) return m;
     m = new THREE.ShaderMaterial({
       uniforms: { dim },
-      vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      vertexShader:
+        'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n#include <own_depth>\n}',
       fragmentShader:
         'uniform float dim; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - pow(clamp(dim, 0.0, 1.0), 0.4545)); }',
       blending: THREE.NoBlending,
+      defines: { OWN_DEPTH: '' },
     });
     this.holes.set(dim, m);
     return m;

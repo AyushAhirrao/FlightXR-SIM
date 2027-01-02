@@ -111,9 +111,27 @@ Never read data back through a canvas: some browsers (Brave) alter the pixels on
 Windows, seals, stripes, rivets and door lines are signed-distance shapes in `airframe.ts`. The same function cuts the
 skin, the liner and the glass, so openings always line up.
 
+## Depth
+
+One depth range cannot hold a yoke at 8 cm and a ridge at 60 km. `world/depth.ts` gives our own aircraft the front quarter of the
+depth buffer and the world the rest, with a near limit that grows with height. Everything that belongs to the aircraft must be
+passed to `ownDepth()`; shaders of our own need `#include <own_depth>` after `gl_Position`. Flat things on tarmac use the
+polygon offset `ON_TARMAC`, and a new kind of pavement needs a place in `LAYER` (`world/airfield/ground.ts`).
+
+## Clouds
+
+`tools/bake_clouds.mjs` renders four volumes from 8 sides and 3 heights, each with light from above, right and left
+(`clouds.webp`), and writes where the puffs for flying through them are (`clouds.json`). `world/clouds.ts` mixes the views and the
+lights for the present sun.
+
+## Tower and traffic
+
+`sim/tower.ts` hands out the runway. `GroundOps` asks for the player, `airfield/traffic.ts` for the others, `runwayUse()` in
+`main.ts` tells it what the player does on the runway and in the air. `Field.holdsOn()` finds the holding points of a route.
+
 ## Lighting
 
-The sky photo is the backdrop; its HDR version lights the outside. The cabin uses its own small environment (daylight at
+An HDR photo of a sky lights the outside by day. The cabin uses its own small environment (daylight at
 window height, dark floor). `material.envMapIntensity` only works on a material's own `envMap`, so `main.ts` assigns it.
 
 ## Performance

@@ -1,51 +1,48 @@
-// The sky: a photographed panorama by day; at other hours the same clouds in the light of that hour, with stars and moon.
+// The sky: air, sun or moon, stars, and thin ice clouds. Everything that can be flown around is in clouds.ts.
 // Also makes the reflections and ambient light that belong to it.
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { buffer, LOW_MEMORY, texture } from './assets';
-import { mood, sky, SUN_DIR } from './mood';
+import { buffer } from './assets';
+import { hour, mood, sky, SUN_DIR } from './mood';
+import { shared } from './terrain';
 
 export async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
-  const [map, hdr] = await Promise.all([
-    texture('textures/sky.webp', { maxSize: LOW_MEMORY ? 4096 : 0 }),
-    buffer('textures/sky_env.hdr').then(async (b) => {
-      const u = URL.createObjectURL(new Blob([b]));
-      const t = await new HDRLoader().setDataType(THREE.FloatType).loadAsync(u);
-      URL.revokeObjectURL(u);
-      return t;
-    }),
-  ]);
-  map.wrapS = THREE.RepeatWrapping;
+  const hdr = await buffer('textures/sky_env.hdr').then(async (b) => {
+    const u = URL.createObjectURL(new Blob([b]));
+    const t = await new HDRLoader().setDataType(THREE.FloatType).loadAsync(u);
+    URL.revokeObjectURL(u);
+    return t;
+  });
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: { map: { value: map }, ...sky },
+    uniforms: { ...sky, uNoise: shared.uNoise },
     vertexShader: `varying vec3 d; void main() { d = position; vec4 p = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }`,
-    fragmentShader: /* glsl */ `uniform sampler2D map; uniform vec3 horizon, mid, top, glowCol, lit, shade, sun, photoSun, sunCol;
-      uniform float photo, night, inside, murk; varying vec3 d;
-      void main() { vec3 n = normalize(d); float e = max(n.y, 0.0);
-        vec2 uv = vec2(atan(n.z, n.x) * 0.15915494 + 0.5, 0.5 - asin(e) * 0.31830989);
-        vec3 c = textureGrad(map, uv, dFdx(uv) * step(abs(dFdx(uv.x)), 0.3), dFdy(uv) * step(abs(dFdy(uv.x)), 0.3)).rgb;
-        if (photo < 0.5) {
-          // clouds are the grey parts of the photo; its own sun and the white glow around it are left out
-          float cloud = smoothstep(0.42, 0.85, c.r / max(c.b, 0.001)) * (1.0 - smoothstep(0.93, 0.985, dot(n, photoSun)));
-          float l = clamp(dot(c, vec3(0.3, 0.5, 0.2)) * 1.25, 0.0, 1.0), s = max(dot(n, sun), 0.0);
-          vec3 a = mix(horizon, mid, smoothstep(0.0, 0.22, e)); a = mix(a, top, smoothstep(0.12, 0.75, e));
-          a += glowCol * (0.55 * pow(s, 5.0) * exp(-5.0 * e) + 0.8 * pow(s, 60.0));
-          vec3 k = mix(shade, lit, l * (0.45 + 0.55 * smoothstep(-0.4, 0.9, dot(n, sun))));
-          c = mix(a, k, cloud * 0.8);
-          float disc = night > 0.9 ? smoothstep(0.99994, 0.99996, s) : smoothstep(0.99988, 0.99993, s);
-          c += sunCol * disc * (night > 0.9 ? 1.1 : 9.0) * (1.0 - cloud * 0.8);
-          if (night > 0.9) c += sunCol * 0.05 * pow(s, 900.0);
-        }
-        c = mix(horizon, c, smoothstep(-0.005, 0.075, n.y));
-        // a grey day: the blue goes first, then the clouds dissolve into mist from the horizon up
+    fragmentShader: /* glsl */ `uniform vec3 horizon, mid, top, glowCol, lit, shade, sun, sunCol; uniform sampler2D uNoise;
+      uniform float night, inside, murk; varying vec3 d;
+      void main() { vec3 n = normalize(d); float e = max(n.y, 0.0), s = max(dot(n, sun), 0.0);
+        // air: pale where one looks through much of it, deep blue overhead
+        vec3 c = mix(mix(mid, horizon, exp(-10.0 * e)), top, smoothstep(0.1, 0.95, e));
+        c += glowCol * (0.55 * pow(s, 5.0) * exp(-4.0 * e) + 0.7 * pow(s, 60.0) + 0.5 * pow(s, 400.0));
+        // ice clouds ten kilometres up: thin streaks, too far away for any difference between the eyes. Cumulus are in clouds.ts
+        vec2 q = n.xz / (n.y + 0.09);
+        q = mat2(0.84, 0.54, -0.54, 0.84) * q;
+        vec4 a = textureLod(uNoise, q * vec2(0.035, 0.012) + 0.13, 0.0), b = textureLod(uNoise, q * vec2(0.13, 0.05) + a.rg * 0.05, 0.0), f = textureLod(uNoise, q * vec2(0.4, 0.17) + b.rg * 0.04, 1.0);
+        float ice = smoothstep(0.46, 0.8, a.b * 0.55 + b.b * 0.45) * (0.45 + 0.55 * smoothstep(0.3, 0.7, f.b)) * smoothstep(0.03, 0.3, e) * (1.0 - murk);
+        c = mix(c, mix(shade, lit, 0.72 + 0.25 * s * s), ice * 0.24);
+        float disc = night > 0.9 ? smoothstep(0.99994, 0.99996, s) : smoothstep(0.99988, 0.99993, s);
+        c += sunCol * disc * (night > 0.9 ? 1.1 : 9.0) * (1.0 - ice * 0.5);
+        if (night > 0.9) c += sunCol * 0.05 * pow(s, 900.0);
+        c = mix(horizon, c, smoothstep(-0.005, 0.03, n.y));
+        // a grey day: the blue goes first, then everything dissolves into mist from the horizon up
         vec3 grey = mix(horizon, vec3(dot(horizon, vec3(0.3, 0.5, 0.2))) * 1.06, 0.75);
         c = mix(c, grey * (1.0 - 0.18 * e), clamp(murk * 1.5 - 0.5 * e * (1.0 - murk), 0.0, 1.0));
         c = mix(c, mix(shade, lit, 0.6), inside);
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        // finer steps than the screen has: no bands in the blue
+        gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
       }`,
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), mat);
@@ -91,7 +88,7 @@ export async function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer
         const el = 90 - ((y + 0.5) / ch) * 180, // elevation, deg
           az = ((x + 0.5) / cw) * 360, // 180 = +x, 270 = behind the seats, which is what lights the panel
           ahead = Math.max(0, Math.cos(((az - 270) * Math.PI) / 180)),
-          sunny = Math.max(0, Math.cos(((az - (sky.photo.value ? 0 : sunAz + 180)) * Math.PI) / 180));
+          sunny = Math.max(0, Math.cos(((az - (hour === 'day' ? 0 : sunAz + 180)) * Math.PI) / 180));
         const band = el > -12 && el <= 38,
           // after dark the front panel is lit from behind the seats
           lamp = band && mood.night > 0.9 && Math.sin((az * Math.PI) / 180) < -0.15,

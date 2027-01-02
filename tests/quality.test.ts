@@ -1,27 +1,40 @@
 import { describe, expect, it } from 'vitest';
-import { cloudAt } from '../src/world/clouds';
+import { cloudAt, puffsOf } from '../src/world/clouds';
 import { Governor, STEPS } from '../src/xr/quality';
 
 const run = (g: Governor, secs: number, fps: number) => {
   for (let i = 0; i < secs * fps; i++) g.frame(1 / fps);
 };
 describe('picture sharpness', () => {
-  it('stays sharp at full speed and gives back when the headset is too slow', () => {
+  /** a headset that manages full speed only up to a step */
+  const heavy = (g: Governor, secs: number, from: number) => {
+    for (let t = 0; t < secs;) {
+      const dt = g.step >= from ? 1 / 72 : 1 / 36;
+      g.frame(dt);
+      t += dt;
+    }
+  };
+  it('stays sharp at full speed and gives back when the picture is too heavy', () => {
     const g = new Governor();
     run(g, 30, 72);
     expect(g.step).toBe(0);
-    run(g, 4, 36);
-    expect(g.step).toBeGreaterThan(0);
-    run(g, 60, 36);
-    expect(g.step).toBe(STEPS.length - 1);
+    heavy(g, 30, 2);
+    expect(g.step).toBe(2);
   });
   it('does not go back at once to a step that was too heavy', () => {
     const g = new Governor();
-    run(g, 7, 36);
-    run(g, 3, 72); // finishes the measurement under way
-    const s = g.step;
-    run(g, 40, 72);
-    expect(g.step).toBe(s);
+    heavy(g, 60, 3);
+    expect(g.step).toBe(3);
+  });
+  it('goes back to a sharp picture when a smaller one is no faster', () => {
+    const g = new Governor();
+    run(g, 60, 36);
+    expect(g.step).toBe(1);
+    run(g, 60, 36);
+    expect(g.step).toBe(1);
+  });
+  it('never gives up much of the picture', () => {
+    for (const [size] of STEPS) expect(size).toBeGreaterThanOrEqual(0.85);
   });
   it('ignores a single long hitch', () => {
     const g = new Governor();
@@ -50,7 +63,7 @@ describe('clouds', () => {
     expect(cloudAt(3, 4, 'many', 9)).toEqual(cloudAt(3, 4, 'many', 9));
     for (let i = 0; i < 300; i++) {
       const c = cloudAt(i, 2, 'many', 5);
-      if (c) for (const p of c.puffs) expect(c.y + p[1] - p[3] * 1.75).toBeGreaterThan(500);
+      if (c) for (const p of puffsOf(c)) expect(p[1] - p[3]).toBeGreaterThan(500);
     }
   });
 });

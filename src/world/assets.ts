@@ -8,8 +8,8 @@ export const url = (p: string) => BASE + p;
 /** Standalone headsets get half-resolution ground textures to stay inside GPU memory. */
 export const LOW_MEMORY = typeof navigator !== 'undefined' && /OculusBrowser|Quest|Android/i.test(navigator.userAgent);
 
-/** Sharpness of slanted textures; every step costs a headset several samples per pixel. */
-const MAX_ANISO = 4;
+/** Sharpness of slanted textures; every step costs a headset several samples per pixel. The ground is seen at a slant all the time. */
+const limited = (a: number) => (LOW_MEMORY ? Math.min(a, a >= 16 ? 8 : 4) : a);
 
 /** Size of everything under public/, filled in by vite.config.ts. */
 declare const __ASSET_BYTES__: Record<string, number>;
@@ -108,7 +108,7 @@ export async function texture(path: string, o: TexOptions = {}): Promise<THREE.T
   t.flipY = false;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = LOW_MEMORY ? Math.min(aniso, MAX_ANISO) : aniso;
+  t.anisotropy = limited(aniso);
   t.needsUpdate = true;
   made.bag?.add(t);
   return t;
@@ -127,7 +127,7 @@ export async function compressed(path: string, o: { aniso?: number; count?: bool
   const data = await buffer(path, o.count ?? true);
   const t = await new Promise<THREE.Texture>((ok, fail) => ktx.parse(data, ok, fail));
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = LOW_MEMORY ? Math.min(o.aniso ?? 8, MAX_ANISO) : (o.aniso ?? 8);
+  t.anisotropy = limited(o.aniso ?? 8);
   made.bag?.add(t);
   return t;
 }

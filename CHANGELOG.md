@@ -3,6 +3,26 @@
 Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 
 ## [Unreleased]
+### Added
+- A tower that decides who uses the runway, for the player and everybody else. You are cleared only when the runway is really
+  free; otherwise you hold short, are told why, and are called when it is your turn. Crossing the runway needs its word too.
+- Other flights live a whole day: they stand at a gate, are pushed back, queue at the holding point behind you, take off once you
+  are away, come back to land, and park. One that finds the runway occupied goes around. None of them appears or vanishes in view.
+- Clouds made from real volumes, seen from the right side from wherever you look and lit from where the sun is at every hour. Near
+  and far they keep the same shape. A sky of air and thin ice clouds replaces the photograph with painted clouds.
+
+### Changed
+- No black screens: while scenery, runway or aircraft change, bright mist covers the windows and the cockpit stays around you.
+- Headset: larger picture, which gives back at most 15% when the headset is too slow, and nothing if that does not help. Sharper ground
+  at a slant, detailed aircraft at twice the distance, landing lights visible from miles away by day.
+- A little more haze over distant land.
+
+### Fixed
+- Flicker on runways, shores, ridges and the horizon: the cockpit and the world each have a depth range of their own, and paved
+  surfaces a fixed order. Markings, lamps, trees and houses fade to their average instead of sparkling far away.
+- Landing jets found no turn-off on shorter runways and disappeared.
+- The picture froze for seconds when Los Angeles was loaded, also in flight on the way there. Its houses are now built a few
+  milliseconds at a time.
 
 ## [0.18.0]
 ### Added

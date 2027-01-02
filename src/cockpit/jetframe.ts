@@ -514,7 +514,7 @@ export function buildJetframe() {
         blending: THREE.AdditiveBlending,
         uniforms: { k: { value: 0 }, t: { value: 0 } },
         vertexShader:
-          'varying vec2 u; varying float f; void main(){ u = uv; vec4 p = modelViewMatrix * vec4(position,1.); vec3 n = normalize(normalMatrix * normal); f = abs(dot(n, normalize(p.xyz))); gl_Position = projectionMatrix * p; }',
+          'varying vec2 u; varying float f; void main(){ u = uv; vec4 p = modelViewMatrix * vec4(position,1.); vec3 n = normalize(normalMatrix * normal); f = abs(dot(n, normalize(p.xyz))); gl_Position = projectionMatrix * p;\n#include <own_depth>\n}',
         fragmentShader: `varying vec2 u; varying float f; uniform float k, t; void main(){
           float z = 1.0 - u.y; z = 1.0 - z;
           float shock = 0.6 + 0.4 * pow(abs(sin(z * 19.0)), 3.0);

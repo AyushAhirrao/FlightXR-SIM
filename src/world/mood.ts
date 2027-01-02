@@ -39,7 +39,7 @@ const DAY: Mood = {
   horizon: [0.456, 0.546, 0.672],
   mid: [0.2, 0.36, 0.66],
   top: [0.08, 0.19, 0.46],
-  glow: [0, 0, 0],
+  glow: [0.3, 0.28, 0.24],
   lit: [0.88, 0.88, 0.87],
   shade: [0.33, 0.385, 0.48],
   ground: [0.24, 0.22, 0.17],
@@ -49,7 +49,7 @@ const DAY: Mood = {
     [0.17, 0.155, 0.135],
   ],
   night: 0,
-  haze: 0.000026,
+  haze: 0.000034,
   glint: 1,
 };
 export const MOODS: Record<TimeOfDay, Mood> = {
@@ -132,10 +132,7 @@ export const sky = {
   lit: color(),
   shade: color(),
   sun: { value: SUN_DIR },
-  photoSun: { value: PHOTO_SUN },
   sunCol: color(),
-  /** 1: the photograph as it is */
-  photo: { value: 1 },
   night: { value: 0 },
   glint: { value: 1 },
   /** how deep inside a cloud the aircraft is */
@@ -177,7 +174,6 @@ export function setMood(t: TimeOfDay) {
   put(sky.lit, m.lit);
   put(sky.shade, m.shade);
   put(sky.sunCol, m.light);
-  sky.photo.value = t === 'day' ? 1 : 0;
   sky.night.value = m.night;
   sky.glint.value = m.glint;
   return m;
