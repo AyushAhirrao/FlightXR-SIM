@@ -101,6 +101,7 @@ export function glassMaterial({ centre, radius, side = THREE.DoubleSide, shape }
         // from the view matrix: far from the origin, world positions are too coarse and the reflections would tremble
         vEye = -transpose(mat3(modelViewMatrix)) * modelViewMatrix[3].xyz;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <own_depth>
       }`,
     fragmentShader: /* glsl */ `
       varying vec3 vB, vN, vEye;

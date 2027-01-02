@@ -17,6 +17,21 @@ const ASPHALT = 0,
   SHOULDER = 4,
   ROAD = 5;
 
+/** Paved surfaces overlap and lie a centimetre or two apart, which cannot be told from a distance. Each kind has its place in the
+ * pile, and the shader brings it forward by that many steps of the depth buffer. */
+const LAYER: Record<number, number> = {
+  [SHOULDER]: 0,
+  [ROAD]: 1,
+  [CONCRETE]: 2,
+  [ASPHALT]: 3,
+  [RUNWAY]: 4,
+  [RUNWAY_CONCRETE]: 4,
+};
+/** kind, and its place in the pile behind the point */
+const stacked = (kind: number, over = 0) => kind + Math.min(5, LAYER[kind] + over) * 0.05;
+/** For everything that is laid on top of them, paint first. In steps of the depth buffer. */
+export const ON_TARMAC = -130;
+
 /** Collects triangles, split into squares so that what is out of sight is not drawn. */
 class Mesher {
   cells = new Map<string, { P: number[]; A: number[]; B: number[]; I: number[] }>();
@@ -85,7 +100,7 @@ function surfaceMaterial(map: THREE.Texture, normal: THREE.Texture, env: THREE.T
     roughness: 0.82,
     polygonOffset: true,
     polygonOffsetFactor: -2,
-    polygonOffsetUnits: -6,
+    polygonOffsetUnits: -30,
   });
   if (LEAN) surf.defines = { ...surf.defines, LEAN_GLOSS: '' }; // keeps the glare of a low sun
   surf.customProgramCacheKey = () => 'tarmac';
@@ -103,6 +118,11 @@ function surfaceMaterial(map: THREE.Texture, normal: THREE.Texture, env: THREE.T
         `#include <uv_vertex>
         vec2 gw = (modelMatrix * vec4(position, 1.0)).xz + uOrigin.xz; vG = mod(gw, 4096.0);
         vRoad = road; vWear = wear; vMapUv = vG / 4.0; vNormalMapUv = vG / 4.0;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        gl_Position.z -= floor(fract(road.w + 0.01) * 20.0 + 0.1) * 16.0 * 1.2e-7 * gl_Position.w;`,
       );
     s.fragmentShader = s.fragmentShader
       .replace(
@@ -130,12 +150,13 @@ function surfaceMaterial(map: THREE.Texture, normal: THREE.Texture, env: THREE.T
           if (conc) {
             // poured slabs, each a shade of its own, joints sealed with black
             vec2 cell = floor(vec2(ac, al) / 7.5 + 0.5);
-            c *= 0.9 + 0.2 * h2(cell);
+            float calm = 1.0 - smoothstep(1.5, 6.0, max(fx, fy));
+            c *= 1.0 + 0.2 * (h2(cell) - 0.5) * calm;
             c *= 1.0 - 0.62 * max(seam(ac + 3.75, 7.5, 0.016, fx), seam(al + 3.75, 7.5, 0.016, fy));
           } else {
             // lanes of the paving machine, and the cold joints between two days of work
             float lane = floor(ac / 7.5 + 0.5);
-            c *= 0.94 + 0.12 * h2(vec2(lane, floor(al / 210.0 + h2(vec2(lane, 3.0)))));
+            c *= 1.0 + 0.12 * (h2(vec2(lane, floor(al / 210.0 + h2(vec2(lane, 3.0))))) - 0.5) * (1.0 - smoothstep(1.5, 6.0, fx));
             c *= 1.0 - 0.45 * max(seam(ac + 3.75, 7.5, 0.022, fx), seam(al, 210.0, 0.03, fy));
           }
           // wheels: two dark tracks on taxiways, oil along the middle
@@ -196,7 +217,7 @@ function paintMaterial(map: THREE.Texture, env: THREE.Texture | null) {
     roughness: 0.7,
     polygonOffset: true,
     polygonOffsetFactor: -4,
-    polygonOffsetUnits: -14,
+    polygonOffsetUnits: ON_TARMAC,
   });
   paintM.customProgramCacheKey = () => 'groundpaint';
   paintM.onBeforeCompile = (s) => {
@@ -205,23 +226,25 @@ function paintMaterial(map: THREE.Texture, env: THREE.Texture | null) {
     s.vertexShader = s.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nattribute vec4 line; attribute vec3 ink; varying vec4 vLine; varying vec3 vInk; varying vec2 vG; uniform vec3 uOrigin;',
+        '#include <common>\nattribute vec4 line; attribute vec3 ink; varying vec4 vLine; flat varying float vPad; varying vec3 vInk; varying vec2 vG; uniform vec3 uOrigin;',
       )
       .replace(
         '#include <uv_vertex>',
-        '#include <uv_vertex>\nvec2 gw = (modelMatrix * vec4(position, 1.0)).xz + uOrigin.xz; vG = mod(gw, 4096.0); vMapUv = vG / 4.0; vLine = line; vInk = ink;',
+        '#include <uv_vertex>\nvec2 gw = (modelMatrix * vec4(position, 1.0)).xz + uOrigin.xz; vG = mod(gw, 4096.0); vMapUv = vG / 4.0; vLine = line; vPad = abs(line.x); vInk = ink;',
       );
     s.fragmentShader = s.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec4 vLine; varying vec3 vInk; varying vec2 vG; uniform sampler2D uNoise;',
+        '#include <common>\nvarying vec4 vLine; flat varying float vPad; varying vec3 vInk; varying vec2 vG; uniform sampler2D uNoise;',
       )
       .replace(
         '#include <map_fragment>',
         `{
           // vLine: across, along, half width, pattern (0 solid, above 0 dashes of that length, below 0 two lines side by side)
           float f = max(fwidth(vLine.x), 0.001), g = max(fwidth(vLine.y), 0.001), d = abs(vLine.x), w = vLine.z;
-          float a = clamp((w - d) / f + 0.5, 0.0, 1.0);
+          // the share of the pixel that is painted. Far away, where all of the strip is thinner than a pixel, its average: nothing
+          // comes and goes as the view moves
+          float a = mix(clamp((min(w, d + f * 0.5) - max(-w, d - f * 0.5)) / f, 0.0, 1.0), w / vPad, smoothstep(vPad, 2.5 * vPad, f));
           if (vLine.w < 0.0) a *= mix(clamp((d - w * 0.34) / f + 0.5, 0.0, 1.0), 0.66, smoothstep(0.1, 0.4, f / w));
           if (vLine.w > 0.0) { float q = abs(fract(vLine.y / (vLine.w * 2.0)) - 0.5) * vLine.w * 2.0; a *= mix(clamp((vLine.w * 0.5 - q) / g + 0.5, 0.0, 1.0), 0.5, smoothstep(0.3, 0.9, g / vLine.w)); }
           float worn = texture2D(map, vMapUv).r, old = texture2D(uNoise, vG / 61.0).b;
@@ -243,8 +266,18 @@ export class Ground {
   ) {}
 
   /** A strip of surface. `rub`: tyre rubber at a place along it. */
-  strip(p: Pt[], half: number, kind: number, rub: (along: number) => number = () => 0, tracks = 1, from = 0, up = 0) {
-    const e = sides(p, half);
+  strip(
+    p: Pt[],
+    half: number,
+    kind: number,
+    rub: (along: number) => number = () => 0,
+    tracks = 1,
+    from = 0,
+    up = 0,
+    over = 0,
+  ) {
+    const e = sides(p, half),
+      rank = stacked(kind, over);
     let along = from,
       c: ReturnType<Mesher['cell']> = null,
       last = -1;
@@ -254,7 +287,7 @@ export class Ground {
         put = (t: typeof n) => {
           const k = t.P.length / 3;
           t.P.push(a[0], this.lift(...a) + up, a[1], b[0], this.lift(...b) + up, b[1]);
-          t.A.push(-half, along, half, kind, half, along, half, kind);
+          t.A.push(-half, along, half, rank, half, along, half, rank);
           const r = rub(along);
           t.B.push(r, tracks, this.lamp(...a), r, tracks, this.lamp(...b));
           return k;
@@ -313,7 +346,7 @@ export class Ground {
           k = t.P.length / 3;
         for (const p of v2) {
           t.P.push(p.x, this.lift(p.x, p.y), p.y);
-          t.A.push(p.x * c + p.y * s, -p.x * s + p.y * c, 0, kind);
+          t.A.push(p.x * c + p.y * s, -p.x * s + p.y * c, 0, stacked(kind));
           t.B.push(0, 0, this.lamp(p.x, p.y));
         }
         for (const f of THREE.ShapeUtils.triangulateShape(v2, [])) t.I.push(k + f[0], k + f[2], k + f[1]);
@@ -323,8 +356,8 @@ export class Ground {
   paint(p: Pt[], width: number, colour: Ink, pattern = 0, shift = 0, up = 0) {
     if (p.length < 2) return;
     const half = width / 2,
-      // a little wider than the paint, for soft edges
-      pad = half + Math.min(0.5, 0.06 + half * 0.5),
+      // wider than the paint: room for soft edges, also where a pixel covers a metre
+      pad = half + Math.min(0.8, Math.max(0.4, half * 0.7)),
       e = sides(p, pad, shift),
       c = COLOURS[colour],
       t = this.ink.cell(...p[0]);
@@ -443,7 +476,7 @@ export function layGround(g: Ground, f: Field) {
   for (const a of f.aprons) g.area(a.ring, CONCRETE);
   const strips = f.strips.map((s) => ({ ...s, q: resample(s.p, 12) }));
   for (const s of strips)
-    g.strip(s.q, s.width / 2, s.concrete ? CONCRETE : ASPHALT, undefined, s.lane ? 0.5 : 1, 0, 0.03);
+    g.strip(s.q, s.width / 2, s.concrete ? CONCRETE : ASPHALT, undefined, s.lane ? 0.5 : 1, 0, 0.03, 1);
   for (const s of f.stands) {
     const stop = s.p[s.p.length - 1],
       back = ahead(stop, s.hdg, -14);
@@ -566,4 +599,35 @@ export function layRunway(g: Ground, r: Runway, concrete: boolean) {
     0,
     0.022,
   );
+}
+
+/** FAA precision markings, except the numbers. */
+export function markRunway(g: Ground, r: Runway) {
+  const h = r.len / 2,
+    hw = r.width / 2,
+    q = (x: number, v: number, w: number, l: number) =>
+      g.paint(resample([fromRunway(r, x, v + l / 2), fromRunway(r, x, v - l / 2)], 30), w, 'white', 0, 0, 0.09);
+  for (const s of [-1, 1]) q(s * (hw - 0.9), 0, 0.9, r.len);
+  for (let v = -h + 100; v < h - 100; v += 61) q(0, v, 0.9, 36.6);
+  for (const e of [-1, 1]) {
+    // e = +1 is the landing end
+    const at = (d: number) => e * (h - (e > 0 ? r.displaced : 0) - d),
+      bars = Math.floor((hw - 3) / 3.5);
+    for (let i = 0; i < bars; i++) for (const s of [-1, 1]) q(s * (2.7 + i * 3.5), at(6 + 22.9), 1.75, 45.7);
+    // the threshold itself, across
+    g.paint([fromRunway(r, -hw, at(1)), fromRunway(r, hw, at(1))], 1.5, 'white', 0, 0, 0.09);
+    for (const s of [-1, 1]) {
+      if (r.len < 1500) {
+        q(s * 6, at(160), 4, 30);
+        continue;
+      }
+      q(s * (hw - 11), at(311 + 22.9), 9.1, 45.7); // aiming point
+      for (const [d, n] of [
+        [152, 3],
+        [457, 2],
+        [610, 1],
+      ])
+        for (let k = 0; k < n; k++) q(s * (9.2 + 0.9 + k * 3.35), at(d + 11), 1.8, 22.9);
+    }
+  }
 }

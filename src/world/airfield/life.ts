@@ -1,5 +1,6 @@
 // What stands on the apron: aircraft of mixed types and airlines, jet bridges, service vehicles, floodlights. Chosen by a fixed
 // dice roll per airport, so an airport looks the same on every visit but no two stands look alike.
+import { ON_TARMAC } from './ground';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ahead, bearing, dist, type Field, inside, type Pt, type Stand } from '../../sim/field';
@@ -664,7 +665,7 @@ function shadowMaterial(t: PlaneType) {
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -5,
-          polygonOffsetUnits: -22,
+          polygonOffsetUnits: ON_TARMAC - 20,
         }),
       ),
     );

@@ -5,7 +5,7 @@ import { airportsIn, frame, fromRunway, type Runway, toRunway } from '../sim/pla
 import { Solids } from '../sim/solid';
 import { buffer, json, LOW_MEMORY, made, sceneryDir, texture } from './assets';
 import { wallMaterial } from './airfield/buildings';
-import { Ground, layRunway } from './airfield/ground';
+import { Ground, layRunway, markRunway, ON_TARMAC } from './airfield/ground';
 import { lightMaterial } from './airfield/lights';
 import { standing } from './shadows';
 import { worn } from './surface';
@@ -46,6 +46,8 @@ export async function buildBuildings(
   env: THREE.Texture | null = null,
   ground: number[][] = [],
   skip: (outline: THREE.Vector2[], x: number, z: number) => boolean = () => false,
+  /** hands back to the pictures for a moment; false when the region has been left and this work is no longer wanted */
+  rest: () => Promise<boolean> = async () => true,
 ) {
   const list = await json<number[][]>(sceneryDir() + file),
     main = file === 'buildings.json',
@@ -72,7 +74,7 @@ export async function buildBuildings(
     ),
   );
   const cells = new Map<string, { P: number[]; N: number[]; W: number[]; RP: number[]; RU: number[] }>();
-  list.forEach((b, bi) => {
+  const house = (b: number[], bi: number) => {
     const pts: THREE.Vector2[] = [];
     let cx = 0,
       cz = 0;
@@ -130,8 +132,22 @@ export async function buildBuildings(
           c.RU.push((pts[i].x + at.x - x0) / (x1 - x0), (pts[i].y + at.z - z0) / (z1 - z0));
         } else c.RU.push((pts[i].x + (cx < 0 ? 2048 : 0)) / 2048, pts[i].y / 4096 + 0.5);
       }
-  });
+  };
+  // thousands of houses: a few milliseconds at a time, so the picture never stands still
+  let since = performance.now();
+  const due = () => performance.now() - since > 5,
+    go = async () => {
+      const on = await rest();
+      since = performance.now();
+      return on;
+    };
+  if (!(await go())) return;
+  for (let i = 0; i < list.length; i++) {
+    house(list[i], i);
+    if (due() && !(await go())) return;
+  }
   for (const [key, c] of cells) {
+    if (due() && !(await go())) return;
     const w = new THREE.BufferGeometry();
     w.setAttribute('position', new THREE.Float32BufferAttribute(c.P, 3));
     w.setAttribute('normal', new THREE.Float32BufferAttribute(c.N, 3));
@@ -186,6 +202,14 @@ export async function buildTrees(
       new THREE.MeshStandardMaterial({
         map,
         alphaTest: 0.16,
+        // soft edges from the samples of each pixel; the opacity of the picture itself stays 1, or the sharp screens that lie
+        // behind it in a headset would show through
+        alphaToCoverage: true,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.ZeroFactor,
+        blendSrcAlpha: THREE.ZeroFactor,
+        blendDstAlpha: THREE.OneFactor,
         side: THREE.DoubleSide,
         roughness: 1,
         envMapIntensity: 0.6,
@@ -257,6 +281,7 @@ export async function buildRunways(scene: THREE.Object3D, list: Runway[], env: T
   const all = list.map((r) => {
     const ground = new Ground();
     layRunway(ground, r, CONCRETE_RUNWAYS.has(r.airport));
+    markRunway(ground, r);
     ground.build(scene, maps, env);
     // built along its own axis, then turned into place
     const g = new THREE.Group();
@@ -291,69 +316,26 @@ export function tarmac() {
   return scans;
 }
 
+/** Small fixtures shrink to nothing before they are smaller than a pixel: from there on the light points stand for them. */
+function onlyNear<T extends THREE.Material>(m: T): T {
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      transformed *= 1.0 - smoothstep(110.0, 190.0, distance((modelMatrix * instanceMatrix[3]).xyz, cameraPosition));`,
+    );
+  };
+  m.customProgramCacheKey = () => 'only-near';
+  return m;
+}
+
 function buildRunway(scene: THREE.Object3D, RWY: Runway) {
   const heightAt = (x: number, z: number) => groundAt(...fromRunway(RWY, x, z));
   const y = RWY.elev;
 
-  // painted markings: quads sharing one worn-paint texture
-  const paint = canvas(256, 256, (g) => {
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, 256, 256);
-    g.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 9000; i++) {
-      g.fillStyle = `rgba(0,0,0,${Math.random() * 0.16})`;
-      g.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random(), 1 + Math.random());
-    }
-  });
-  const quads: THREE.BufferGeometry[] = [];
-  const q = (x: number, z: number, w: number, l: number) => {
-    const g = new THREE.PlaneGeometry(w, l).rotateX(-Math.PI / 2).translate(x, 0, z);
-    const p = g.attributes.position,
-      u = g.attributes.uv;
-    for (let i = 0; i < 4; i++) u.setXY(i, p.getX(i) / 3, p.getZ(i) / 3);
-    quads.push(g);
-  };
   const H = RWY.len / 2,
     hw = RWY.width / 2;
-  for (const s of [-1, 1]) q(s * (hw - 0.9), 0, 0.9, RWY.len);
-  for (let z = -H + 100; z < H - 100; z += 61) q(0, z, 0.9, 36.6);
   const shift = (e: number) => (e > 0 ? RWY.displaced : 0);
-  for (const e of [-1, 1]) {
-    const at = (dist: number) => e * (H - shift(e) - dist); // e = +1 is the landing end
-    const bars = Math.floor((hw - 3) / 3.5);
-    for (let i = 0; i < bars; i++) for (const s of [-1, 1]) q(s * (2.7 + i * 3.5), at(6 + 22.9), 1.75, 45.7);
-    q(0, at(1), RWY.width, 1.5);
-    for (const s of [-1, 1]) {
-      if (RWY.len < 1500) {
-        q(s * 6, at(160), 4, 30);
-        continue;
-      }
-      q(s * (hw - 11), at(311 + 22.9), 9.1, 45.7); // aiming point
-      for (const [dist, bars] of [
-        [152, 3],
-        [457, 2],
-        [610, 1],
-      ])
-        for (let k = 0; k < bars; k++) q(s * (9.2 + 0.9 + k * 3.35), at(dist + 11), 1.8, 22.9);
-    }
-  }
-  const markMat = new THREE.MeshStandardMaterial({
-    map: paint,
-    transparent: true,
-    opacity: 0.86,
-    color: 0xe9e7e0,
-    roughness: 0.8,
-    envMapIntensity: 0.5,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -14,
-  });
-  const marks = new THREE.Mesh(mergeGeometries(quads), markMat);
-  marks.position.y = y + 0.09;
-  marks.receiveShadow = true;
-  marks.renderOrder = 1;
-  scene.add(marks);
   const decal = (
     t: THREE.Texture,
     w: number,
@@ -375,7 +357,7 @@ function buildRunway(scene: THREE.Object3D, RWY: Runway) {
         envMapIntensity: 0.4,
         polygonOffset: true,
         polygonOffsetFactor: -4,
-        polygonOffsetUnits: -16,
+        polygonOffsetUnits: ON_TARMAC,
       }),
     );
     p.position.set(x, y + 0.092, z);
@@ -421,12 +403,12 @@ function buildRunway(scene: THREE.Object3D, RWY: Runway) {
   const lamps = (list: [number, number][], color: number, boost: number) => {
     const a = new THREE.InstancedMesh(
         lens,
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(boost) }),
+        onlyNear(new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(boost) })),
         list.length,
       ),
       b = new THREE.InstancedMesh(
         stand,
-        new THREE.MeshStandardMaterial({ color: 0xd8a21a, roughness: 0.6 }),
+        onlyNear(new THREE.MeshStandardMaterial({ color: 0xd8a21a, roughness: 0.6 })),
         list.length,
       );
     const M = new THREE.Matrix4();

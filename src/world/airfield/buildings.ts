@@ -1,4 +1,5 @@
 // Terminals with glass fronts, hangars with metal walls and big doors, control towers, and the shadows all of them throw.
+import { ON_TARMAC } from './ground';
 import * as THREE from 'three';
 import { ahead, bearing, dist, type Field, type Pt } from '../../sim/field';
 import { LOW_MEMORY } from '../assets';
@@ -114,7 +115,7 @@ export function wallMaterial(env: THREE.Texture | null) {
       .replace(
         '#include <common>',
         `#include <common>
-        varying vec4 vWall; uniform float uNight; float pane = 0.0, lit = 0.0;
+        varying vec4 vWall; uniform float uNight; float pane = 0.0, lit = 0.0, wallFar = 0.0;
         float h3(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float bar(float v, float s, float w) { float f = max(fwidth(v), 0.001), d = abs(fract(v / s + 0.5) - 0.5) * s; return (1.0 - smoothstep(w, w + f, d)) * min(1.0, 2.0 * w / f); }`,
       )
@@ -169,14 +170,20 @@ export function wallMaterial(env: THREE.Texture | null) {
             c = mix(c, mix(vec3(0.03, 0.04, 0.05), vec3(0.20, 0.19, 0.17), step(0.68, r) * 0.8), win);
             pane = win * step(r, 0.68); lit = win * step(0.62, h3(cell * 1.7 + seed)) * (0.15 + 0.5 * r * r) * mix(0.35, 1.0, near);
           } else { c = vec3(0.60, 0.59, 0.57) * (1.0 - 0.2 * bar(v, 4.0, 0.05)); }
+          // from afar a house is a few pixels: its own average colour, and no single window that flashes in the sun
+          wallFar = smoothstep(0.7, 3.5, fwidth(u) + fwidth(v));
+          c = mix(c, mix(vec3(dot(c, vec3(0.3, 0.55, 0.15))), vec3(0.40, 0.385, 0.355), 0.7), wallFar * 0.8);
           diffuseColor.rgb = c;
         }`,
       )
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.07, pane);')
+      .replace(
+        '#include <roughnessmap_fragment>',
+        'float roughnessFactor = mix(roughness, 0.07, pane * (1.0 - wallFar));',
+      )
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.0;')
       .replace(
         '#include <lights_physical_fragment>',
-        '#include <lights_physical_fragment>\nmaterial.specularColor = mix(material.specularColor, vec3(0.16, 0.18, 0.2), pane); material.specularColorBlended = material.specularColor;',
+        '#include <lights_physical_fragment>\nmaterial.specularColor = mix(material.specularColor, vec3(0.16, 0.18, 0.2), pane * (1.0 - wallFar)); material.specularColorBlended = material.specularColor;',
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -421,7 +428,7 @@ export class Shade {
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -5,
-        polygonOffsetUnits: -20,
+        polygonOffsetUnits: ON_TARMAC - 20,
       }),
     );
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.mat);

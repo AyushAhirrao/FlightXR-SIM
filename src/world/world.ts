@@ -1,13 +1,14 @@
 // World assembly: photographic sky and lighting, real terrain around Santa Barbara (KSBA), airport and scenery.
 import * as THREE from 'three';
 import type { Flight } from '../sim/flight';
-import { inside } from '../sim/field';
+import { type Field, inside, type Pt } from '../sim/field';
 import { WIND } from '../sim/flight';
 import { type AirportId, airportsIn, APRONS, frame, toRunway, useAirport } from '../sim/places';
 import { compressed, initTextures, json, made, sceneryDir, texture } from './assets';
 import { type Block, box } from '../sim/solid';
 import { airfields, buildAirfield, fields as layouts, loadField } from './airfield';
 import { buildClouds } from './clouds';
+import { depthRanges } from './depth';
 import { Globe } from './globe';
 import { grade } from './grade';
 import { leanLighting, surface } from './lean';
@@ -116,32 +117,60 @@ const rooted = (x: number, z: number, y: number) => {
       return false;
   return true;
 };
+const CELL = 64,
+  cell = (v: number) => Math.floor(v / CELL);
+/** What an airport has built, by place: asked for every house of a whole city. */
+const builtBy = new WeakMap<Field, { stands: Map<string, Pt[]>; rings: { ring: Pt[]; box: number[] }[] }>();
+function built(f: Field) {
+  let b = builtBy.get(f);
+  if (b) return b;
+  b = { stands: new Map(), rings: [] };
+  for (const s of f.stands)
+    for (const a of s.p) {
+      const k = `${cell(a[0])}_${cell(a[1])}`,
+        l = b.stands.get(k);
+      if (l) l.push(a);
+      else b.stands.set(k, [a]);
+    }
+  for (const { ring } of [...f.terminals, ...f.hangars]) {
+    const x = ring.map((q) => q[0]),
+      z = ring.map((q) => q[1]);
+    b.rings.push({ ring, box: [Math.min(...x), Math.max(...x), Math.min(...z), Math.max(...z)] });
+  }
+  builtBy.set(f, b);
+  return b;
+}
 /** The outline of a terminal or hangar that the airport itself has built. */
 const own = (p: { x: number; y: number }[], x: number, z: number) => {
+  const q = p.map((c): Pt => [c.x + x, c.y + z]),
+    xs = q.map((c) => c[0]),
+    zs = q.map((c) => c[1]),
+    [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
   for (const { f } of airfields.values()) {
+    const { stands, rings } = built(f);
     // and anything standing where aircraft are parked
-    if (f.stands.some((s) => s.p.some((a) => p.some((q) => Math.hypot(a[0] - q.x - x, a[1] - q.y - z) < 17))))
-      return true;
+    for (let i = cell(x0 - 17); i <= cell(x1 + 17); i++)
+      for (let k = cell(z0 - 17); k <= cell(z1 + 17); k++)
+        if (stands.get(`${i}_${k}`)?.some((a) => q.some((c) => Math.hypot(a[0] - c[0], a[1] - c[1]) < 17))) return true;
     // and anything on a road: the corners may come close, no more
     if (
-      p.some((q, i) => {
-        const n = p[(i + 1) % p.length];
-        return [0, 0.5].some((k) => f.offRoad(q.x + (n.x - q.x) * k + x, q.y + (n.y - q.y) * k + z) < -1.2);
+      q.some((c, i) => {
+        const n = q[(i + 1) % q.length];
+        return [0, 0.5].some((k) => f.offRoad(c[0] + (n[0] - c[0]) * k, c[1] + (n[1] - c[1]) * k) < -1.2);
       })
     )
       return true;
-    for (const b of [f.terminals, f.hangars])
-      for (const { ring } of b) {
-        // the two maps were drawn from different photos: a corner counts when it is inside or close
-        const same = p.filter(
-          (q) => inside([q.x + x, q.y + z], ring) || ring.some((r) => Math.hypot(r[0] - q.x - x, r[1] - q.y - z) < 4),
-        ).length;
-        if (same > p.length * 0.45) return true;
-      }
+    for (const { ring, box: b } of rings) {
+      if (x1 < b[0] - 4 || x0 > b[1] + 4 || z1 < b[2] - 4 || z0 > b[3] + 4) continue;
+      // the two maps were drawn from different photos: a corner counts when it is inside or close
+      const same = q.filter(
+        (c) => inside(c, ring) || ring.some((r) => Math.hypot(r[0] - c[0], r[1] - c[1]) < 4),
+      ).length;
+      if (same > q.length * 0.45) return true;
+    }
   }
   return false;
 };
-
 /** Everything that belongs to one region and goes when the aircraft moves to another one. */
 async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?: () => Promise<void>) {
   const group = new THREE.Group(),
@@ -173,7 +202,7 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
     ext: Awaited<ReturnType<typeof loadExtension>> | null = null,
     loading: Promise<void> | null = null,
     rush = false;
-  const pause = () => new Promise<void>((r) => (rush ? r() : setTimeout(r, 30))),
+  const pause = () => new Promise<void>((r) => setTimeout(r, rush ? 0 : 30)),
     breathe = rest ?? (async () => {});
 
   try {
@@ -192,7 +221,10 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
     await breathe();
     await buildAirfield(group, airportsIn(frame.region)[0].airport, null, breathe);
     await breathe();
-    await buildBuildings(group, terrain.nearMaps, undefined, undefined, null, [], own);
+    await buildBuildings(group, terrain.nearMaps, undefined, undefined, null, [], own, async () => {
+      await breathe();
+      return alive();
+    });
     await breathe();
     const trees = await buildTrees(group, rooted),
       sock = buildWindsock(group, WIND);
@@ -222,7 +254,11 @@ async function loadLand(scene: THREE.Scene, renderer: THREE.WebGLRenderer, rest?
       const town = new THREE.Group();
       town.position.set(a.x, 0, a.z);
       if (dead) return;
-      await buildBuildings(town, photos, `ext/b_${a.id}.json`, a, scene.environment, a.patches, own);
+      await buildBuildings(town, photos, `ext/b_${a.id}.json`, a, scene.environment, a.patches, own, async () => {
+        await pause();
+        return alive();
+      });
+      if (dead) return;
       dress(town, scene.environment);
       if (!dead) group.add(town);
     };
@@ -284,6 +320,7 @@ export async function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRender
   const fog = (scene.fog = new THREE.FogExp2(0, mood.haze));
   fog.color.copy(sky.horizon.value);
   const sun = buildSun(scene, SUN_DIR);
+  depthRanges();
   leanLighting();
   grade();
   const [first, light] = await Promise.all([loadLand(scene, renderer), buildSky(scene, renderer)]),

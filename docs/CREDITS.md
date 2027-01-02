@@ -16,7 +16,7 @@
 | Cars, trucks, buses and airport vehicles | [Mint](https://mint.gg/free-3d-models), list in `tools/vehicles.json`; reduced and packed by `tools/bake_vehicles.mjs` | CC0 |
 | Hand models | [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles) | MIT |
 | Copilots | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) avatars Pilot_Female_01 and Pilot_Male_01, reduced; © 2020 Microsoft | MIT, see `public/crew/LICENSE` |
-| Clouds | cut out of the sky panorama above, `tools/bake_clouds.py` | CC0 |
+| Clouds | rendered by `tools/bake_clouds.mjs` | this project |
 | City lights | [NASA Black Marble](https://earthobservatory.nasa.gov/features/NightLights) (VIIRS), via NASA GIBS | Public domain |
 | Radio beacons | [OurAirports](https://ourairports.com/data/) | Public domain |
 | Aerodynamic tables | [JSBSim](https://github.com/JSBSim-Team/jsbsim) `c172p`, `prop_75in2f` | LGPL 2.1 |

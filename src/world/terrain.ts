@@ -473,7 +473,7 @@ export function patchMesh(
   const mat = terrainMaterial(map, water, 1, new THREE.Vector2(3.6 / (x1 - x0), 3.6 / (z1 - z0)));
   mat.polygonOffset = true;
   mat.polygonOffsetFactor = -1;
-  mat.polygonOffsetUnits = -2;
+  mat.polygonOffsetUnits = -12;
   const m = new THREE.Mesh(g, mat);
   m.receiveShadow = true;
   m.position.set(x0, 0, z0);

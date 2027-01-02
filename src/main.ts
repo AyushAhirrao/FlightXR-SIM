@@ -22,7 +22,7 @@ import { A320, Airliner } from './sim/a320';
 import { Jet } from './sim/f22';
 import { AutoFlight } from './sim/autoflight';
 import { Copilot, type Reach } from './sim/copilot';
-import { Flight, type Telemetry, WIND } from './sim/flight';
+import { Flight, KT, type Telemetry, WIND } from './sim/flight';
 import { GroundOps, WHEELS } from './sim/ground';
 import { type AirportId, AIRPORTS, frame, RWY, toLatLon, useAirport } from './sim/places';
 import { makePlan, PERF } from './sim/route';
@@ -44,6 +44,8 @@ import { Greens, Tug } from './world/airfield/guide';
 import { adopt } from './world/airfield/planes';
 import { Traffic } from './world/airfield/traffic';
 import { mirrors } from './world/probe';
+import { DepthRanges, ownDepth, worldNear } from './world/depth';
+import { Mist } from './world/mist';
 import { buildWorld, heightAt, isPaved } from './world/world';
 import { Panes } from './xr/panes';
 import { applyStep, Governor, prepareSession, STEPS } from './xr/quality';
@@ -71,7 +73,7 @@ renderer.toneMappingExposure = 1;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-// near plane 8 cm: any closer costs depth precision on the mountains
+// 8 cm for the cockpit; the world has a depth range of its own, see world/depth.ts
 const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.08, 90000);
 
 /** Text plane; `own`: placed by the caller instead of fixed to the view. */
@@ -401,6 +403,7 @@ async function boot() {
       if (root.visible) all.call(root, force);
     };
   }
+  const depth = new DepthRanges(renderer, scene, camera);
   let ticks = 0,
     plane = planes.c172,
     flight = plane.flight;
@@ -812,6 +815,7 @@ async function boot() {
       seatIn(self, eye, kind);
       self.look(S.view === 'chase', kind === 'f22');
       me = self;
+      ownDepth(self.root);
     }
     if (!c) return;
     const eye = plane.eye.clone();
@@ -821,6 +825,7 @@ async function boot() {
     seatIn(c, eye, kind);
     c.look(true);
     mate = c;
+    ownDepth(c.root);
   }
   const eyes = new THREE.Vector3(),
     eyesQ = new THREE.Quaternion(),
@@ -934,6 +939,8 @@ async function boot() {
       gangway();
     }
     ops.off();
+    // somewhere else now: the others take new places, and the runway is free
+    traffic.restart();
     nav.taxiing = false;
     greens.update(1, () => []);
     tug.update(0, { p: [0, 0], hdg: 0 });
@@ -984,7 +991,7 @@ async function boot() {
     ) {
       homeward = true;
       const a = airfields.get(RWY.airport),
-        ok = ops.arrive(a?.f ?? null, flight, kindNow(), (q) => !!a?.apron.stands.has(q));
+        ok = ops.arrive(a?.f ?? null, flight, kindNow(), (q) => !!a?.apron.stands.has(q) || traffic.has(q));
       if (ok) {
         ops.auto = crew.mode === 'fly';
         ops.touch = Math.round(landedAt);
@@ -1095,6 +1102,31 @@ async function boot() {
     if (ops.clear < 30 && was > 30) banner('Traffic ahead: wait', '#ffb95e', 3);
   }
 
+  const headingNow = () => {
+    look.set(0, 0, -1).applyQuaternion(flight.q);
+    return Math.atan2(look.x, -look.z);
+  };
+  // on the ground ops asks, in the air and on the runway this tells the tower what the player is doing
+  ops.tower = () => (traffic.tower.ask('me') ? '' : traffic.tower.why('me'));
+  function runwayUse(f: (typeof ops)['field'], d: number) {
+    const w = traffic.tower,
+      t = flight.tel;
+    if (!f) return;
+    const off = f.offMain(flight.pos.x, flight.pos.z);
+    if (flight.crashed) return w.leave('me');
+    if (flight.onGround) {
+      if (off < 6) {
+        if (w.holder !== 'me') w.take('me', nav.stage === 'landed' ? 'land' : 'go');
+      } else if (off > 40 && !ops.cleared && !ops.crossing) w.leave('me');
+      return;
+    }
+    // airborne: away, or coming in
+    const towards = (f.rwy.x - flight.pos.x) * flight.vel.x + (f.rwy.z - flight.pos.z) * flight.vel.z > 0;
+    if (/approach|landing/.test(nav.stage) && towards && d < 12000)
+      w.ask('me', true, Math.max(0, d - f.rwy.len / 2) / Math.max(20, t.gs / KT));
+    else if (t.agl > 60) w.leave('me');
+  }
+
   let homeward = false,
     tugged = false,
     landedAt = 0;
@@ -1129,22 +1161,9 @@ async function boot() {
   }
   const engaged = () => (plane.liner ? (flight as Airliner).ap.on : nav.on);
 
-  /** Black for a moment while the aircraft is moved. */
-  const veil = new THREE.Mesh(
-    new THREE.PlaneGeometry(4, 4),
-    new THREE.MeshBasicMaterial({
-      color: 0,
-      transparent: true,
-      opacity: 0,
-      depthTest: false,
-      fog: false,
-      toneMapped: false,
-    }),
-  );
-  veil.position.z = -0.4;
-  veil.renderOrder = 990;
-  veil.visible = false;
-  camera.add(veil);
+  /** Mist outside for a moment while the aircraft is moved; the cockpit stays. */
+  const mist = new Mist();
+  camera.add(mist.mesh);
   let dark = 0,
     after: (() => void) | null = null;
   function blink(fn: () => void) {
@@ -1247,7 +1266,7 @@ async function boot() {
     const far = setup.from !== 'ksba' || setup.to !== 'ksba',
       name = () => AIRPORTS[setup.from].name;
     cover(`Preparing ${name()}…`);
-    await wait(260);
+    await wait(360);
     if (frame.region === 'ksba' && far && !world.extended) {
       await world.extend(true);
       if (!world.extended) {
@@ -1275,6 +1294,7 @@ async function boot() {
     S.warm = 5;
     // a few pictures behind the dark screen: shaders and textures reach the graphics chip now
     await steady();
+    ownDepth(plane.model.root);
     if (!renderer.xr.isPresenting && !ui.hidden) return uncover();
     S.rate = 1;
     uncover();
@@ -1326,6 +1346,7 @@ async function boot() {
     input.use(plane);
     swapSides(swapped());
     world.fitShadows(...plane.shade);
+    ownDepth(plane.model.root);
     applyView();
     if (S.flying) banner(plane.name, '#cfe3ff', 2.5);
   }
@@ -1462,7 +1483,9 @@ async function boot() {
   let dbgT = 0,
     stats = '',
     frames = 0,
-    since = 0;
+    since = 0,
+    /** time spent in this program per picture, ms */
+    work = 0;
   let sticky = '';
   /** Navigation, and the autopilot or copilot on the controls. */
   function assist(dt: number) {
@@ -1494,6 +1517,7 @@ async function boot() {
     }
   }
   renderer.setAnimationLoop((now) => {
+    const began = performance.now();
     clock.update(now);
     const dt = THREE.MathUtils.clamp(clock.getDelta(), 0, 0.05),
       t = flight.tel,
@@ -1501,19 +1525,15 @@ async function boot() {
     S.time += dt;
     calm = clock.getDelta() < 0.03 ? calm + 1 : 0;
     if (dark > 0 || after) {
-      veil.visible = true;
-      const m = veil.material as THREE.MeshBasicMaterial;
-      m.opacity = Math.min(1, m.opacity + dt * 5);
-      if (m.opacity >= 1 && after) {
-        after();
+      mist.level += dt * 3.2;
+      if (mist.level >= 1 && after) {
+        // one more picture with the mist closed, then the change
+        const work = after;
         after = null;
         dark = 0;
+        work();
       }
-    } else if (veil.visible) {
-      const m = veil.material as THREE.MeshBasicMaterial;
-      m.opacity -= dt * 2.5;
-      if (m.opacity <= 0) veil.visible = false;
-    }
+    } else if (mist.level > 0) mist.level -= dt * 1.1;
     const auto = plane.liner && (flight as Airliner).ap.athr;
     // on the start page the aircraft waits on the runway
     const live = !S.frozen && (S.flying || ticks < 8);
@@ -1575,16 +1595,16 @@ async function boot() {
       traffic.use(a && d < 16000 ? a.f : null, () =>
         a.f.stands.filter((s) => !a.apron.stands.has(s) && s !== ops.stand),
       );
+      runwayUse(a?.f ?? null, d);
       traffic.update(dt, {
         x: flight.pos.x,
         z: flight.pos.z,
         up: t.agl,
         route: ops.route?.p ?? [],
-        first:
-          ops.phase === 'ready' ||
-          (ops.phase === 'off' && (flight.onGround || d < 9000)) ||
-          (ops.phase === 'taxi' && ops.left < 420) ||
-          (ops.phase === 'taxiIn' && ops.along < 160),
+        soon: ops.phase === 'push' || (ops.phase === 'taxi' && (ops.left < 900 || !ops.cleared)),
+        hdg: headingNow(),
+        parked: /gate|parked/.test(ops.phase),
+        rolls: /taxi|dock/.test(ops.phase) && t.gs > 1,
       });
     }
     // clouds are bumpy inside
@@ -1640,8 +1660,8 @@ async function boot() {
       frames++;
       if ((since += clock.getDelta()) > 2) {
         const b = renderer.xr.getBaseLayer() as XRProjectionLayer & XRWebGLLayer;
-        stats = `${Math.round(frames / since)} pictures a second  ·  ${Math.round((b?.textureWidth ?? b?.framebufferWidth ?? 0) * STEPS[governor.step][0])} px, step ${governor.step}  ·  sharp screens ${panes.count || panes.why}`;
-        frames = since = 0;
+        stats = `${Math.round(frames / since)} pictures a second  ·  ${Math.round((b?.textureWidth ?? b?.framebufferWidth ?? 0) * STEPS[governor.step][0])} px, step ${governor.step}  ·  ${(work / frames).toFixed(1)} ms work  ·  sharp screens ${panes.count || panes.why}`;
+        frames = since = work = 0;
       }
       if (S.recenterIn > 0 && --S.recenterIn === 0) {
         input.recenter();
@@ -1736,6 +1756,8 @@ async function boot() {
     if (ticks === 3) fly('a320');
     if (ticks === 5) fly(setup.kind);
     followSun(dt);
+    depth.split = S.view === 'cockpit';
+    depth.near = depth.split ? worldNear(t.agl, t.onGround) : plane.chaseSpan * 0.12;
     if (S.flying) world.probe.update(dt, flight.pos, t.agl, [plane.model.root]);
     if (xr) panes.update(plane.model.root, plane.ac.rig);
     renderer.render(scene, camera);
@@ -1748,7 +1770,7 @@ async function boot() {
       const hide = [
         ...(plane.jet && !plane.liner ? [jet.cabin.hud.mesh] : []),
         strip,
-        veil,
+        mist.mesh,
         efb.root,
         ...(mate ? [mate.root] : []),
         ...(me ? [me.root] : []),
@@ -1762,6 +1784,7 @@ async function boot() {
       );
       mirrorRoom(renderer, scene, plane.model.cabin.root, plane.eye, world.cabinEnv, hide);
     }
+    work += performance.now() - began;
     if (ticks < 8 && ++ticks === 8) {
       ready();
       if (hourNow() !== 'day') daylight();

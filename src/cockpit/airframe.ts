@@ -457,7 +457,7 @@ export function buildAirframe(linerMap: THREE.Texture, linerNormal: THREE.Textur
       side: THREE.DoubleSide,
       uniforms: { o: { value: 0 }, a: { value: 0 } },
       vertexShader:
-        'varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+        'varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);\n#include <own_depth>\n}',
       fragmentShader: `varying vec2 p; uniform float o, a; void main(){ float r = length(p), t = atan(p.y, p.x) - a;
         float s = pow(abs(cos(t)), 6.0); float tip = smoothstep(.88,.9,r) * (1.-smoothstep(.95,.965,r));
         gl_FragColor = vec4(mix(vec3(.05), vec3(.7), tip), o * (.35 + .9 * s) * (1. - .3 * r)); }`,

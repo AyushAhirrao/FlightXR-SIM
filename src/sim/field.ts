@@ -221,6 +221,36 @@ export class Field {
     const [u, v] = toRunway(this.rwy, x, z);
     return Math.min(m, Math.max(Math.abs(u) - this.rwy.width / 2, Math.abs(v) - this.rwy.len / 2));
   }
+  /** Distance outside the edge of the runway in use, m; negative on it. */
+  offMain(x: number, z: number) {
+    const [u, v] = toRunway(this.rwy, x, z);
+    return Math.max(Math.abs(u) - this.rwy.width / 2, Math.abs(v) - this.rwy.len / 2);
+  }
+  /** Points of a way where one waits for the tower: before every crossing of the runway, and before lining up on it. */
+  holdsOn(p: Pt[]): number[] {
+    const clear = this.rwy.width > 36 ? 52 : 26,
+      off = p.map((q) => this.offMain(...q)),
+      out: number[] = [];
+    for (let i = 0; i < p.length - 1; i++) {
+      if (off[i] < clear || off[i + 1] >= clear) continue;
+      // only if it really goes there, not just along it
+      let k = i + 1;
+      while (k < p.length && off[k] < clear && off[k] > 2) k++;
+      if (k < p.length && off[k] >= clear) continue;
+      // the painted lines, if they are close to that
+      let at = i,
+        best = 30;
+      for (const h of this.holds)
+        if (h.runway)
+          for (let q = Math.max(0, i - 20); q < Math.min(p.length, i + 12); q++)
+            if (dist(h.p, p[q]) < 8 && Math.abs(q - i) < best) {
+              best = Math.abs(q - i);
+              at = q;
+            }
+      out.push(at);
+    }
+    return out;
+  }
   paved(x: number, z: number) {
     if (x < this.box[0] || x > this.box[1] || z < this.box[2] || z > this.box[3]) return false;
     return (

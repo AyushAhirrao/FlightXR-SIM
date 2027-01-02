@@ -6,6 +6,7 @@ import { ahead, bearing, dist, type Field, lengthOf, type Pt, resample, type Rou
 import { clamp, type Flight, KT } from './flight';
 import { toRunway } from './places';
 import type { CraftId } from './route';
+import type { Why } from './tower';
 
 export type GroundPhase =
   /** not on the ground, or started on the runway */
@@ -40,6 +41,17 @@ export class GroundOps {
   bridge = 0;
   /** tug in front of the nose wheel: 0 away, 1 coupled */
   tug = 0;
+  /** Asks the tower for the runway: empty when it is ours, or what we wait for. */
+  tower: () => Why = () => '';
+  /** metres of the route behind each holding point still to come; the last is before lining up, unless it starts there */
+  private beyond: number[] = [];
+  private measured: Route | null = null;
+  /** the runway is ours for the take-off */
+  cleared = false;
+  /** or to cross it on the way */
+  crossing = false;
+  /** metres to the holding point while we have to stop there */
+  short = Infinity;
   /** nearest point of the route, metres along it and to its end, and distance beside it */
   at = 0;
   along = 0;
@@ -69,7 +81,9 @@ export class GroundOps {
     this.route = null;
     this.stand = null;
     this.tug = this.bridge = 0;
-    this.clear = Infinity;
+    this.clear = this.short = Infinity;
+    this.cleared = this.crossing = false;
+    this.measured = null;
     this.auto = false;
   }
 
@@ -288,13 +302,7 @@ export class GroundOps {
       const [u, v] = toRunway(this.field.rwy, f.pos.x, f.pos.z),
         on = Math.abs(u) < this.field.rwy.width / 2 && Math.abs(v) < this.field.rwy.len / 2 + 5,
         lined = Math.abs(turnTo(h, this.field.rwy.rot)) < 0.12;
-      if (this.left < 230 && this.once('lineup'))
-        this.queue.push({
-          text: `Runway ${this.field.rwy.id}: line up, cleared for take-off.`,
-          say: 'g.cleared',
-          colour: '#9f9',
-          secs: 5,
-        });
+      this.askTower(w.nose, f.pos.x, f.pos.z);
       const stopped = this.left < 4 && gs < 1.5 && Math.abs(turnTo(h, this.field.rwy.rot)) < 0.5;
       if (
         on &&
@@ -334,11 +342,71 @@ export class GroundOps {
     }
     if (this.auto) this.drive(dt, f, me, h);
   }
+  /** Nobody enters the runway without being told to. */
+  private askTower(nose: number, x: number, z: number) {
+    const r = this.route,
+      id = this.field.rwy.id;
+    if (this.measured !== r) {
+      this.measured = r;
+      const p = r.p,
+        rest = this.field.holdsOn(p).map((k) => lengthOf(p.slice(k)));
+      // a stand right beside the runway: the whole way is behind the line
+      if (!rest.length || this.field.offMain(...p[0]) < 2) rest.push(r.length);
+      this.beyond = rest;
+    }
+    if (this.cleared) return;
+    // measured from the main wheels: the nose stops a few metres before the line
+    const final = this.beyond.length === 1,
+      to = this.left - this.beyond[0] - nose - WHEELS[this.craft].main - 5;
+    if (this.crossing) {
+      // on the other side
+      if (this.left < this.beyond[0] - 60 && this.field.offMain(x, z) > 40) {
+        this.crossing = false;
+        this.beyond.shift();
+        for (const k of ['landing', 'departing', 'queue']) this.said.delete('hold-' + k);
+      }
+      return;
+    }
+    if (to > 150) return;
+    const why = this.tower();
+    if (!why) {
+      this.short = Infinity;
+      if (!final) {
+        this.crossing = true;
+        this.queue.push({ text: `Cross runway ${id}.`, say: 'static', colour: '#9f9', secs: 3 });
+        return;
+      }
+      this.cleared = true;
+      this.queue.push({
+        text: `Runway ${id}: line up, cleared for take-off.`,
+        say: 'g.cleared',
+        colour: '#9f9',
+        secs: 5,
+      });
+      return;
+    }
+    this.short = Math.max(0, to);
+    if (this.field.offMain(x, z) < 8) {
+      if (this.once('incursion'))
+        this.queue.push({ text: 'You are on the runway without clearance!', colour: '#ff7b6b', secs: 4 });
+    } else if (this.once('hold-' + why))
+      this.queue.push({
+        text: `Hold short of runway ${id}. ${
+          { landing: 'Traffic is landing.', departing: 'Traffic is departing.', queue: 'You are next in line.' }[why]
+        }`,
+        say: 'static',
+        colour: '#ffb95e',
+        secs: 5,
+      });
+  }
   /** nose wheel to the stop mark, m; negative when past it */
   stop = 99;
 
   /** metres of the way ahead that are free of other traffic */
   clear = Infinity;
+  private get room() {
+    return Math.min(this.clear, this.short);
+  }
 
   /** Follows the route with rudder pedals, thrust and brakes, as a pilot would. */
   private drive(dt: number, f: Flight, me: Pt, h: number) {
@@ -377,7 +445,7 @@ export class GroundOps {
         this.phase === 'dock' ? 2.2 : 9.5,
         Math.sqrt(0.75 / Math.max(0.004, sharp)),
         Math.sqrt(Math.max(0, end) * 0.55) + (end > 1 ? 0.25 : 0),
-        Math.sqrt(Math.max(0, this.clear) * 0.6),
+        Math.sqrt(Math.max(0, this.room) * 0.6),
       ),
       e = want - v;
     c.park = false;
@@ -385,7 +453,7 @@ export class GroundOps {
     this.thr = clamp(this.thr + e * dt * (bus ? 0.03 : 0.05), 0, bus ? 0.3 : 0.45);
     c.thr = e < -0.6 || end < 2 ? 0 : clamp(this.thr + e * (bus ? 0.035 : 0.07), 0, bus ? 0.32 : 0.5);
     if (e < -0.6) this.thr *= 1 - Math.min(1, dt * 3);
-    c.brakeL = c.brakeR = end < 0.6 || this.clear <= 0 ? 0.8 : e < -0.35 ? clamp(-e * 0.16, 0.05, 0.5) : 0;
+    c.brakeL = c.brakeR = end < 0.6 || this.room <= 0.5 ? 0.8 : e < -0.35 ? clamp(-e * 0.16, 0.05, 0.5) : 0;
   }
 
   // ---------- at the stand ----------

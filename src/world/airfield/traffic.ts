@@ -1,16 +1,19 @@
-// Other flights that move: one leaves, one arrives, over and over, with pauses. They keep off the runway while the player needs it
-// and stop for an aircraft in front of them.
+// Other flights that move. Each one lives a whole day: it stands at a gate, is pushed back, taxies, waits at the holding point until
+// the tower gives it the runway, leaves, and comes back from far out to land and park. They ask the same tower as the player, queue
+// behind them, and are never put into or taken out of the picture where the player could see it.
 import * as THREE from 'three';
 import { ahead, bearing, dist, type Field, type Pt, resample, type Stand } from '../../sim/field';
 import { fromRunway, toRunway } from '../../sim/places';
 import { aircraft, type Block, box, type Solid } from '../../sim/solid';
+import { Tower } from '../../sim/tower';
+import { LOW_MEMORY } from '../assets';
 import { SUN_DIR } from '../mood';
 import { heightAt } from '../terrain';
 import { Lamps } from './lights';
 import { flatShadow } from './life';
 import { AIRLINE_COUNT, Fleet, type Parked, PLANES, type PlaneType } from './planes';
 
-type Act = 'wait' | 'out' | 'line' | 'roll' | 'climb' | 'final' | 'land' | 'in' | 'stand';
+type Act = 'wait' | 'push' | 'out' | 'line' | 'roll' | 'climb' | 'final' | 'land' | 'in' | 'stand';
 interface Mover {
   act: Act;
   type: PlaneType;
@@ -29,6 +32,14 @@ interface Mover {
   rest: number;
   /** seconds face to face with the player */
   faced: number;
+  /** metres along the path to the holding points that are still to come; the last is before lining up */
+  holds: number[];
+  /** how hard it slows down after landing, m/s² */
+  brake: number;
+  /** has the runway only to cross it */
+  across: boolean;
+  /** way of the main wheels while being pushed back, and the taxi route after it */
+  back: Pt[];
 }
 export interface Player {
   x: number;
@@ -37,23 +48,45 @@ export interface Player {
   up: number;
   /** where it taxies, or will */
   route: Pt[];
-  /** needs the runway now or soon */
-  first: boolean;
+  /** wants to leave soon: no more arrivals are sent in */
+  soon: boolean;
+  /** which way it points */
+  hdg: number;
+  /** standing at a gate; and under way on its route */
+  parked: boolean;
+  rolls: boolean;
 }
-const STEP = 3;
-/** Do two ways come close, other than at the runway where both end or begin? */
-const meets = (f: Field, a: Pt[], b: Pt[]) => {
-  const thin = (p: Pt[]) => p.filter((q, i) => i % 6 === 0 && f.offRunway(...q) > 90),
+const STEP = 3,
+  /** out of sight, m */
+  AWAY = 1500;
+/** The rest of somebody's way, from where they are now. */
+const rest = (p: Pt[], at: Pt) => {
+  let best = Infinity,
+    k = 0;
+  p.forEach((q, i) => {
+    const l = dist(q, at);
+    if (l < best) [best, k] = [l, i];
+  });
+  return p.slice(k);
+};
+/** Would two aircraft meet nose to nose on these ways? One behind the other, or crossing, is no trouble. */
+const headOn = (f: Field, a: Pt[], b: Pt[]) => {
+  const thin = (p: Pt[]) =>
+      p.flatMap((q, i) =>
+        i % 6 === 0 && i + 3 < p.length && f.offRunway(...q) > 60 ? [{ q, w: bearing(q, p[i + 3]) }] : [],
+      ),
     other = thin(b);
-  return thin(a).some((p) => other.some((o) => dist(p, o) < 48));
+  return thin(a).some((p) => other.some((o) => dist(p.q, o.q) < 40 && Math.cos(p.w - o.w) < -0.5));
 };
 
 export class Traffic {
   private list: Mover[] = [];
-  private who: Player = { x: 0, z: 0, up: 0, route: [], first: false };
+  private who: Player = { x: 0, z: 0, up: 0, route: [], soon: false, hdg: 0, parked: true, rolls: false };
+  readonly tower = new Tower();
+  /** the player's way from here on */
+  private ahead: Pt[] = [];
   private field: Field | null = null;
   private group = new THREE.Group();
-  private runway: Mover | null = null;
 
   constructor(
     scene: THREE.Object3D,
@@ -68,7 +101,7 @@ export class Traffic {
     this.field = f;
     for (const m of this.list) this.drop(m);
     this.list = [];
-    this.runway = null;
+    this.tower.reset();
     if (!f) return;
     const kinds: PlaneType[] =
       f.rwy.len > 1900 && f.rwy.width > 40
@@ -77,10 +110,17 @@ export class Traffic {
           ? ['crj', 'ga']
           : ['ga', 'ga'];
     this.free = free;
-    [0, 1].forEach((i) => this.add(kinds[Math.floor(Math.random() * kinds.length)], i ? 'final' : 'out', 6 + i * 50));
+    // one that leaves soon, one on its way in, and where there is room one that leaves later
+    [0, 1, ...(f.stands.length > 12 && !LOW_MEMORY ? [2] : [])].forEach((i) =>
+      this.add(kinds[Math.floor(Math.random() * kinds.length)], i === 1, [25, 45, 150][i]),
+    );
+  }
+  /** The player starts somewhere else: everybody takes a new place. */
+  restart() {
+    this.use(null, this.free);
   }
   private free: () => Stand[] = () => [];
-  private add(type: PlaneType, next: 'out' | 'final', rest: number) {
+  private add(type: PlaneType, arrives: boolean, rest: number) {
     const body: Parked = { type, x: 0, y: -500, z: 0, hdg: 0, air: Math.floor(Math.random() * AIRLINE_COUNT) },
       im = new Fleet(this.group, [body], this.env);
     const l = new Lamps(),
@@ -98,7 +138,7 @@ export class Traffic {
     const shadow = flatShadow(type);
     shadow.visible = false;
     this.group.add(lamp, shadow);
-    this.list.push({
+    const m: Mover = {
       act: 'wait',
       type,
       im,
@@ -114,8 +154,49 @@ export class Traffic {
       stand: null,
       rest,
       faced: 0,
-      next,
-    } as Mover & { next: string });
+      holds: [],
+      across: false,
+      brake: 1.9,
+      back: [],
+    };
+    this.list.push(m);
+    if (!arrives) this.stationed(m);
+  }
+  private room = (m: Mover) => (s: Stand) =>
+    s.room > PLANES[m.type].span * 0.8 && !this.list.some((o) => o !== m && o.stand === s);
+  /** Put it on a stand, as if it had been there all the time. */
+  private stationed(m: Mover) {
+    const all = this.free().filter(this.room(m));
+    for (let k = 0; k < 6 && all.length; k++) {
+      const [s] = all.splice(Math.floor(Math.random() * all.length), 1);
+      if (!this.plan(m, s)) continue;
+      m.act = 'stand';
+      m.stand = s;
+      const stop = s.p[s.p.length - 1];
+      m.pos.set(stop[0], heightAt(...stop), stop[1]);
+      m.hdg = PLANES[m.type].len > 20 ? s.hdg : bearing(m.path[0], m.path[2]);
+      m.seen = true;
+      m.lamp.visible = false;
+      m.im.hide(0, false);
+      this.place(m);
+      return;
+    }
+  }
+  /** The way from a stand to the runway: pushed back if it is large. */
+  private plan(m: Mover, s: Stand) {
+    const f = this.field,
+      p = PLANES[m.type],
+      need = Math.min(1500, f.rwy.len * 0.7);
+    m.back = [];
+    let q = null;
+    if (p.len > 20) {
+      const b = f.pushback(s, need, p.len * 0.34);
+      if (b) [m.back, q] = [b.back, b.out];
+    } else q = f.leave(s, need);
+    if (!q || q.length > 6500) return false;
+    m.path = resample(q.p, STEP);
+    m.holds = this.lines(m);
+    return true;
   }
   private drop(m: Mover) {
     m.lamp.removeFromParent();
@@ -124,33 +205,36 @@ export class Traffic {
     m.lamp.geometry.dispose();
   }
 
-  private begin(m: Mover & { next?: string }, who: Player) {
+  /** Is somebody coming the other way on the same taxiways, or about to? */
+  private opposed(m: Mover, way: Pt[]) {
+    const f = this.field;
+    if (headOn(f, way, this.ahead)) return true;
+    return this.list.some((o) => {
+      if (o === m || !/push|out|in|final|land/.test(o.act) || !o.path.length) return false;
+      return headOn(f, way, /out|in/.test(o.act) ? o.path.slice(Math.floor(o.s / STEP)) : o.path);
+    });
+  }
+  private lines(m: Mover) {
+    return this.field.holdsOn(m.path).map((k) => Math.max(0, k * STEP - PLANES[m.type].nose - 4));
+  }
+  /** From far out towards the runway, if the tower has room for it. */
+  private arrive(m: Mover) {
     const f = this.field,
       r = f.rwy,
-      all = this.free().filter(
-        (s) => s.room > PLANES[m.type].span * 0.8 && dist(s.p[s.p.length - 1], [who.x, who.z]) > 130,
-      ),
+      speed = PLANES[m.type].len > 20 ? 70 : 34,
+      far = Math.min(9500, speed * 135),
+      all = this.free().filter(this.room(m)),
       s = all[Math.floor(Math.random() * all.length)];
     if (!s) return void (m.rest = 60);
-    if (m.next === 'final') {
-      if (who.first || this.runway) return void (m.rest = 12);
-      const way = f.toStand(r.tdzZ - 1100, s);
-      if (way && meets(f, way.p, who.route)) return void (m.rest = 15);
-      this.runway = m;
-      m.act = 'final';
-      m.stand = s;
-      m.s = 0;
-      m.v = PLANES[m.type].len > 20 ? 70 : 34;
-      m.next = 'out';
-    } else {
-      const q = f.toRunway(s.node, Math.min(1500, r.len * 0.7));
-      if (!q || q.length > 5200) return void (m.rest = 30);
-      if (meets(f, q.p, who.route)) return void (m.rest = 15);
-      m.path = q.p;
-      m.act = 'out';
-      m.s = m.v = 0;
-      m.next = 'final';
-    }
+    if (this.who.soon || !this.tower.room(far / speed)) return void (m.rest = 10);
+    const way = f.toStand(r.tdzZ - 1100, s);
+    if (!way || this.opposed(m, way.p)) return void (m.rest = 15);
+    m.act = 'final';
+    m.stand = s;
+    m.path = way.p;
+    m.s = 9500 - far;
+    m.v = speed;
+    m.pitch = 0.035;
     m.seen = m.lamp.visible = true;
     m.im.hide(0, false);
   }
@@ -160,15 +244,51 @@ export class Traffic {
     const f = this.field;
     if (!f || !(dt > 0)) return;
     this.who = who;
-    const r = f.rwy;
-    for (const m of this.list as (Mover & { next?: string })[]) {
+    this.ahead = who.up < 20 && who.route.length ? rest(who.route, [who.x, who.z]) : [];
+    this.tower.tick(dt);
+    const r = f.rwy,
+      near = (m: Mover) => Math.hypot(m.pos.x - who.x, m.pos.z - who.z, who.up);
+    for (const m of this.list) {
       const p = PLANES[m.type],
         big = p.len > 20;
       if (m.act === 'wait') {
-        if ((m.rest -= dt) <= 0) this.begin(m, who);
+        if ((m.rest -= dt) <= 0) this.arrive(m);
         continue;
       }
-      if (m.act === 'out' || m.act === 'in') {
+      if (m.act === 'push') {
+        // the main wheels follow the line, the nose points the other way
+        const total = (m.back.length - 1) * 1.5,
+          end = total - m.s,
+          stop =
+            near(m) < 70 ||
+            this.list.some((o) => o !== m && o.seen && dist([o.pos.x, o.pos.z], [m.pos.x, m.pos.z]) < 60),
+          want = stop ? 0 : Math.min(1.9, Math.sqrt(Math.max(0, end) * 0.4) + 0.05);
+        m.v += THREE.MathUtils.clamp(want - m.v, -0.6 * dt, 0.2 * dt);
+        m.s = Math.min(total, m.s + Math.max(0, m.v) * dt);
+        const i = Math.min(m.back.length - 2, Math.floor(m.s / 1.5)),
+          k = Math.min(1, m.s / 1.5 - i),
+          a = m.back[i],
+          b = m.back[i + 1],
+          g: Pt = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k],
+          w = bearing(m.back[Math.min(m.back.length - 1, i + 3)], m.back[Math.max(0, i - 2)]);
+        m.hdg += Math.atan2(Math.sin(w - m.hdg), Math.cos(w - m.hdg)) * Math.min(1, dt * 0.6);
+        const n = ahead(g, m.hdg, p.len * 0.34);
+        m.pos.set(n[0], heightAt(...n), n[1]);
+        if (end < 0.1 && (m.rest -= dt) <= 0) {
+          m.act = 'out';
+          // its nose is some way along the route already
+          let best = Infinity;
+          m.path.slice(0, 40).forEach((q, j) => {
+            const l = dist(q, n);
+            if (l < best) [best, m.s] = [l, j * STEP];
+          });
+          m.v = 0;
+          m.path = [n, ...m.path.slice(Math.floor(m.s / STEP) + 1)];
+          m.path = resample(m.path, STEP);
+          m.holds = this.lines(m);
+          m.s = 0;
+        }
+      } else if (m.act === 'out' || m.act === 'in') {
         // slower in bends, and never into somebody
         const i = Math.min(m.path.length - 2, Math.floor(m.s / STEP)),
           a = m.path[i],
@@ -178,24 +298,48 @@ export class Traffic {
           turn = bearing(b, c) - bearing(a, b),
           bend = dist(b, c) < 4 ? 0 : Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))),
           left = (m.path.length - 1) * STEP - m.s,
-          ahead = (q: Pt, reach: number) => dist(q, c) < reach || dist(q, d) < reach,
-          facing = who.up < 20 && ahead([who.x, who.z], 48),
+          e = m.path[Math.min(m.path.length - 1, i + 10)],
+          ahead = (q: Pt, reach: number) => dist(q, c) < reach || dist(q, d) < reach || dist(q, e) < reach,
+          facing = who.up < 20 && ahead([who.x, who.z], who.parked ? 26 : 48),
           blocked =
             facing ||
             this.list.some(
-              (o) => o !== m && o.seen && o.pos.y < heightAt(o.pos.x, o.pos.z) + 15 && ahead([o.pos.x, o.pos.z], 42),
+              (o) =>
+                o !== m &&
+                o.seen &&
+                o.pos.y < heightAt(o.pos.x, o.pos.z) + 15 &&
+                ahead([o.pos.x, o.pos.z], o.act === 'stand' ? 24 : 42),
             ),
-          // short of the runway until it is free
-          hold = m.act === 'out' && left < 190 && this.runway !== m && (who.first || !!this.runway || left < 150),
+          // the player goes first where two ways come together, unless this one is already there
+          // and among the others whoever has been on the list longer
+          way = [
+            (who.rolls ? this.ahead : []).slice(0, 36),
+            ...this.list
+              .slice(0, this.list.indexOf(m))
+              .filter((o) => (o.act === 'out' || o.act === 'in') && o.v > 0.2)
+              .map((o) => o.path.slice(Math.floor(o.s / STEP), Math.floor(o.s / STEP) + 30)),
+          ].flatMap((w) => w.filter((_, k) => k % 4 === 0)),
+          cuts = (from: number, to: number) => {
+            for (let k = Math.max(0, i + from); k < Math.min(m.path.length, i + to); k += 3)
+              if (way.some((q) => dist(q, m.path[k]) < 36)) return true;
+            return false;
+          },
+          yields = m.v > 0.2 || m.faced ? cuts(9, 24) && !cuts(-6, 7) : cuts(9, 24) && !cuts(0, 7),
+          // at the holding point until the tower gives it the runway
+          line = (m.holds[0] ?? Infinity) - m.s,
+          asks = line < 25 && !m.across,
+          wait = asks && !this.tower.ask(m),
+          end = this.tower.holder !== m ? Math.min(left, Math.max(0, line)) : left,
           want =
-            blocked || (hold && left < 165)
+            blocked || yields || (wait && line < 1)
               ? 0
-              : Math.min(big ? 9 : 7, Math.max(1.6, 9 - bend * 7), Math.sqrt(Math.max(0, left) * 0.6) + 0.4);
-        if (m.act === 'out' && left < 190 && !this.runway && !who.first) this.runway = m;
-        // two that wait for each other: this one gives up
-        m.faced = facing && m.v < 0.3 ? m.faced + dt : 0;
-        if (m.faced > 25) {
-          m.faced = 0;
+              : Math.min(big ? 9 : 7, Math.max(1.6, 9 - bend * 7), Math.sqrt(Math.max(0, end) * 0.6) + 0.4);
+        if (asks && !wait && (m.act === 'in' || m.holds.length > 1)) m.across = true;
+        // head-on with the player: this one gives up. Behind the player it simply waits for its turn
+        const towards = Math.cos(who.hdg - m.hdg) < -0.3;
+        m.faced = blocked && (towards || !facing) && m.v < 0.3 ? m.faced + dt : 0;
+        // the same for two that got stuck after all, when it is not seen
+        if (m.faced > (facing ? 40 : 120) && (facing || near(m) > 500)) {
           this.sleep(m, 30);
           continue;
         }
@@ -208,16 +352,22 @@ export class Traffic {
         m.hdg += Math.atan2(Math.sin(w - m.hdg), Math.cos(w - m.hdg)) * Math.min(1, dt * 2.5);
         m.pos.set(x, heightAt(x, z), z);
         m.pitch = 0;
+        if (m.act === 'out' && m.stand && dist(m.stand.p[m.stand.p.length - 1], [x, z]) > 120) m.stand = null;
         if (left < 1.5) {
           if (m.act === 'out') {
             m.act = 'line';
             m.rest = 5;
           } else {
             m.act = 'stand';
-            m.rest = 70;
+            m.rest = 90 + Math.random() * 120;
           }
         }
-        if (m.act === 'in' && this.runway === m && f.offRunway(x, z) > 40) this.runway = null;
+        // off the runway again, or on the other side of it
+        if (f.offMain(x, z) > 40 && (m.across ? m.s > m.holds[0] + 60 : m.act === 'in' && line > 25)) {
+          if (m.across) m.holds.shift();
+          m.across = false;
+          this.tower.leave(m);
+        }
       } else if (m.act === 'line') {
         m.v = 0;
         if ((m.rest -= dt) <= 0) {
@@ -235,17 +385,18 @@ export class Traffic {
         m.pos.z = z;
         m.pos.y = m.act === 'climb' ? m.pos.y + m.v * Math.max(0, m.pitch - 0.07) * dt : heightAt(x, z);
         m.hdg = r.rot;
-        if (m.act === 'climb' && m.pos.y > r.elev + 60 && this.runway === m) this.runway = null;
-        if (m.s < -r.len / 2 - 14000) this.sleep(m, 40);
+        if (m.act === 'climb' && m.pos.y > r.elev + 60) this.tower.leave(m);
+        if (m.s < -r.len / 2 - 14000) this.sleep(m, 40 + Math.random() * 60);
       } else if (m.act === 'final') {
         m.s += m.v * dt;
         const v = r.tdzZ + 9500 - m.s,
           h = Math.max(0, (v - r.tdzZ) * 0.0524),
           [x, z] = fromRunway(r, 0, v);
-        // the player turned in: go around by leaving the picture far away
-        if (who.first && h > 120) {
-          this.runway = null;
-          this.sleep(m, 50);
+        // not cleared in time, because somebody is still on the runway: full power and up again, over it
+        if (!this.tower.ask(m, true, Math.max(0, (v - r.tdzZ) / m.v)) && h < 75) {
+          this.tower.leave(m);
+          m.act = 'climb';
+          m.s = v;
           continue;
         }
         m.pos.set(x, Math.max(r.elev + h, heightAt(x, z)), z);
@@ -254,16 +405,18 @@ export class Traffic {
         if (h <= 0) {
           m.act = 'land';
           m.s = v;
-          const q = f.toStand(v - 25 - (m.v * m.v) / 3.2, m.stand);
+          // as hard as the runway needs, and the last turn-off if it must be
+          m.brake = THREE.MathUtils.clamp((m.v * m.v) / 2 / Math.max(300, v + r.len / 2 - 320), 1.9, 3.4);
+          const q = f.toStand(v - 25 - (m.v * m.v) / 2 / m.brake, m.stand) ?? f.toStand(r.tdzZ - 1100, m.stand);
           if (!q) {
-            this.runway = null;
-            this.sleep(m, 60);
+            this.tower.leave(m);
+            m.act = 'climb';
             continue;
           }
           m.path = resample([[x, z], ...q.p], STEP);
         }
       } else if (m.act === 'land') {
-        m.v = Math.max(9, m.v - (m.v > 20 ? 1.9 : 1) * dt);
+        m.v = Math.max(9, m.v - (m.v > 20 ? m.brake : 1) * dt);
         m.pitch = Math.max(0, m.pitch - dt * 0.04);
         m.s -= m.v * dt;
         const [x, z] = fromRunway(r, 0, m.s);
@@ -278,14 +431,32 @@ export class Traffic {
             if (l < bd) [bd, best] = [l, i];
           });
           m.s = best * STEP;
+          m.holds = this.lines(m).filter((l) => l > m.s);
+          m.across = false;
         }
-      } else if (m.act === 'stand' && (m.rest -= dt) <= 0) this.sleep(m, 5 + Math.random() * 40);
+      } else if (m.act === 'stand') {
+        m.v = 0;
+        m.lamp.visible = m.rest < 12;
+        // ready to go again, unless the player is right behind or comes this way
+        if ((m.rest -= dt) <= 0) {
+          if (near(m) < 90 || !this.plan(m, m.stand) || this.opposed(m, m.path)) {
+            m.rest = 15;
+            // nowhere to go from here: gone when nobody is looking
+            if (!m.path.length && near(m) > AWAY) this.sleep(m, 30);
+          } else {
+            m.act = m.back.length ? 'push' : 'out';
+            m.s = m.v = 0;
+            m.rest = 14; // tug away
+          }
+        }
+      }
       this.place(m);
     }
   }
   private sleep(m: Mover, secs: number) {
-    if (this.runway === m) this.runway = null;
+    this.tower.leave(m);
     m.act = 'wait';
+    m.stand = null;
     m.rest = secs;
     m.seen = m.lamp.visible = m.shadow.visible = false;
     m.im.hide(0);
@@ -331,9 +502,9 @@ export class Traffic {
         ];
       });
   }
-  /** On or near the runway right now. */
-  get busy() {
-    return !!this.runway;
+  /** Stands that are in use or spoken for. */
+  has(s: Stand) {
+    return this.list.some((m) => m.stand === s);
   }
   /** For tests. */
   get state() {
