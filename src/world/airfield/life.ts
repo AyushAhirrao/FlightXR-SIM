@@ -611,10 +611,10 @@ const pieces: Partial<Record<Part, THREE.BufferGeometry>> = {};
 
 // ---------- shadows of aircraft: the outline from above, soft ----------
 const shadowG = new Map<PlaneType, THREE.BufferGeometry>(),
-  shadowM = new Map<PlaneType, THREE.MeshBasicMaterial>();
+  shadowM = new Map<string, THREE.MeshBasicMaterial>();
 /** Shadow of one moving aircraft. */
 export function flatShadow(t: PlaneType) {
-  const m = new THREE.Mesh(shadowGeometry(t), shadowMaterial(t));
+  const m = new THREE.Mesh(shadowGeometry(t), shadowMaterial(t, true));
   m.renderOrder = 2;
   return m;
 }
@@ -627,8 +627,10 @@ function shadowGeometry(t: PlaneType) {
   }
   return shadowG.get(t);
 }
-function shadowMaterial(t: PlaneType) {
-  if (!shadowM.has(t)) {
+/** `moving`: also where things that stand have real shadows. */
+function shadowMaterial(t: PlaneType, moving = false) {
+  const key = `${t} ${moving}`;
+  if (!shadowM.has(key)) {
     const s = PLANES[t],
       N = 256,
       c = document.createElement('canvas'),
@@ -655,20 +657,18 @@ function shadowMaterial(t: PlaneType) {
     g.fill('nonzero');
     const map = new THREE.CanvasTexture(c);
     map.flipY = true;
-    shadowM.set(
-      t,
-      painted(
-        new THREE.MeshBasicMaterial({
-          color: 0x05070c,
-          alphaMap: map,
-          transparent: true,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -5,
-          polygonOffsetUnits: ON_TARMAC - 20,
-        }),
-      ),
-    );
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x05070c,
+      // as light as the real shadows next to it
+      opacity: moving ? 0.8 : 1,
+      alphaMap: map,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: ON_TARMAC - 20,
+    });
+    shadowM.set(key, moving ? mat : painted(mat));
   }
-  return shadowM.get(t);
+  return shadowM.get(key);
 }

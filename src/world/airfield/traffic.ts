@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { ahead, bearing, dist, type Field, type Pt, resample, type Stand } from '../../sim/field';
 import { fromRunway, toRunway } from '../../sim/places';
-import { aircraft, type Block, box, type Solid } from '../../sim/solid';
+import { aircraft, type Block, box, type Solid, type Wings } from '../../sim/solid';
 import { Tower } from '../../sim/tower';
 import { LOW_MEMORY } from '../assets';
 import { SUN_DIR } from '../mood';
@@ -83,6 +83,8 @@ export class Traffic {
   private list: Mover[] = [];
   private who: Player = { x: 0, z: 0, up: 0, route: [], soon: false, hdg: 0, parked: true, rolls: false };
   readonly tower = new Tower();
+  /** Is there room to push this aircraft back along these points? */
+  fits: (s: Stand, back: Pt[], out: Pt[], wheelbase: number, shape: Wings) => boolean = () => true;
   /** the player's way from here on */
   private ahead: Pt[] = [];
   private field: Field | null = null;
@@ -122,7 +124,7 @@ export class Traffic {
   private free: () => Stand[] = () => [];
   private add(type: PlaneType, arrives: boolean, rest: number) {
     const body: Parked = { type, x: 0, y: -500, z: 0, hdg: 0, air: Math.floor(Math.random() * AIRLINE_COUNT) },
-      im = new Fleet(this.group, [body], this.env);
+      im = new Fleet(this.group, [body], this.env, true);
     const l = new Lamps(),
       p = PLANES[type];
     l.add(0, p.up * 0.6, -1, 0xfff0d8, 5);
@@ -190,7 +192,8 @@ export class Traffic {
     m.back = [];
     let q = null;
     if (p.len > 20) {
-      const b = f.pushback(s, need, p.len * 0.34);
+      const wb = p.len * 0.34,
+        b = f.pushback(s, need, wb, (back, out) => this.fits(s, back, out, wb, p));
       if (b) [m.back, q] = [b.back, b.out];
     } else q = f.leave(s, need);
     if (!q || q.length > 6500) return false;
@@ -227,6 +230,8 @@ export class Traffic {
       s = all[Math.floor(Math.random() * all.length)];
     if (!s) return void (m.rest = 60);
     if (this.who.soon || !this.tower.room(far / speed)) return void (m.rest = 10);
+    // only to a place that can be left again
+    if (!this.plan(m, s)) return void (m.rest = 3);
     const way = f.toStand(r.tdzZ - 1100, s);
     if (!way || this.opposed(m, way.p)) return void (m.rest = 15);
     m.act = 'final';

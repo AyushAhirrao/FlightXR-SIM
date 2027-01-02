@@ -18,7 +18,9 @@ export function lightMaterial() {
         vec4 v = modelViewMatrix * vec4(position, 1.0); float d = -v.z;
         float px = 1500.0 * projectionMatrix[1][1] * 0.5 * (0.3 + 1.1 * night) * how.x / max(d, 1.0);
         // never smaller than three pixels, or it would come and go between them; what is added in size is taken from the light
-        float least = max(3.0, 1.5 + 2.6 * night * sqrt(how.x)), dim = mix(clamp(px / least, 0.25, 1.0), 1.0, night);
+        // small lamps cannot be seen in sunshine from afar: only those that are made for it keep a minimum
+        float least = max(3.0, 1.5 + 2.6 * night * sqrt(how.x)), k0 = clamp(px / least, 0.0, 1.0);
+        float dim = mix(max(k0 * k0, 0.25 * smoothstep(1.4, 3.0, how.x)), 1.0, night);
         gl_PointSize = clamp(px, least, 15.0);
         float k = how.y > 0.0 ? step(fract(time * 2.0 - how.y), 0.07) * 2.0 : 1.0;
         c = tint * k * dim * mix((0.22 + 0.1 * max(how.x - 1.5, 0.0)) * exp(-d / mix(2500.0, 9000.0, smoothstep(1.5, 5.0, how.x))), 1.25 * exp(-d / 14000.0) + 0.12, smoothstep(0.0, 1.0, night)) * smoothstep(28000.0, 20000.0, d) * (1.0 - inside * 0.85);

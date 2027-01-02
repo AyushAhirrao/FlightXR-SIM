@@ -34,7 +34,8 @@ import { Glow } from './world/glow';
 import { LEAN, surface } from './world/lean';
 import { city } from './world/scenery';
 import { Contact } from './sim/contact';
-import { type Pt, resample } from './sim/field';
+import { pushFits, TUG } from './sim/pushing';
+import { type Field, type Pt, resample } from './sim/field';
 import { along, type Block, box, type Solid, touch } from './sim/solid';
 import { hour, mood, sky, type TimeOfDay } from './world/mood';
 import { clockIn, hourAt } from './sim/daytime';
@@ -782,7 +783,7 @@ async function boot() {
     if (kind === 'a320') {
       c.idle.L.set(-0.16, -0.56, -0.3);
       c.idle.R.set(0.16, -0.56, -0.3);
-      c.sit(plane.model.cabin.root, eye, 0.24, new THREE.Vector3(0.12, -1.12, -0.76));
+      c.sit(plane.model.cabin.root, eye, 0.24, new THREE.Vector3(0.12, -1.12, -0.76), c.tall ? 0.055 : 0);
     } else if (kind === 'f22') {
       c.idle.L.set(-0.15, -0.54, -0.3);
       c.idle.R.set(0.15, -0.54, -0.3);
@@ -821,7 +822,8 @@ async function boot() {
     const eye = plane.eye.clone();
     eye.x *= -1;
     eye.y -= kind === 'a320' ? 0.03 : 0.02;
-    if (kind === 'a320') eye.z += 0.05;
+    // in the Cessna the seat is pulled forward to reach the throttle
+    eye.z += kind === 'a320' ? 0.05 : -0.08;
     seatIn(c, eye, kind);
     c.look(true);
     mate = c;
@@ -902,7 +904,7 @@ async function boot() {
         axis = new THREE.Vector3(Math.sin(input.showRoll * t), 1, Math.sin(input.showPitch * t)).normalize();
       v.set(s * LINER.stick.x, LINER.stick.y, LINER.stick.z)
         .add(DECK)
-        .addScaledVector(axis, 0.115);
+        .addScaledVector(axis, 0.119);
       out[s > 0 ? 'R' : 'L'] = { at: v, grip: 'post', axis };
       if (busy) out[s > 0 ? 'L' : 'R'] = { at: grip.thrustGrip(flight.ctl.thr, flight.ctl.rev), grip: 'over' };
       return out;
@@ -941,6 +943,7 @@ async function boot() {
     ops.off();
     // somewhere else now: the others take new places, and the runway is free
     traffic.restart();
+    world.redraw();
     nav.taxiing = false;
     greens.update(1, () => []);
     tug.update(0, { p: [0, 0], hdg: 0 });
@@ -991,7 +994,12 @@ async function boot() {
     ) {
       homeward = true;
       const a = airfields.get(RWY.airport),
-        ok = ops.arrive(a?.f ?? null, flight, kindNow(), (q) => !!a?.apron.stands.has(q) || traffic.has(q));
+        ok = ops.arrive(
+          a?.f ?? null,
+          flight,
+          kindNow(),
+          (q) => !!a?.apron.stands.has(q) || traffic.has(q) || (plane.liner && !ops.fits(q, [], [])),
+        );
       if (ok) {
         ops.auto = crew.mode === 'fly';
         ops.touch = Math.round(landedAt);
@@ -1015,11 +1023,32 @@ async function boot() {
       gangway();
       world.redraw();
     }
-    if (ops.phase === 'push' || tugged) {
+    if (ops.phase === 'push' || (ops.phase === 'gate' && plane.liner) || tugged) {
       tugged = ops.tug > 0.01;
-      tug.update(ops.tug, ops.tugAt(flight));
+      const at = ops.tugAt(flight);
+      if (ops.tug === 1) tugSide = 0;
+      else tugSide ||= wayOff(at);
+      tug.update(ops.tug, at, tugSide || 26);
     }
   }
+  /** Where the tug drives to when it is done: to the side that has room. */
+  let tugSide = 0;
+  const wayOff = (at: { p: Pt; hdg: number }) =>
+    [26, -26, 17, -17, 10, -10].find((side) =>
+      [0.3, 0.6, 1].every((e) => {
+        const t = Tug.at(e, at, side);
+        return !inTheWay([box(t.p, t.hdg, TUG.width, TUG.length, heightAt(...t.p) + 0.3, heightAt(...t.p) + 2.6)])
+          .length;
+      }),
+    ) ?? 10;
+  /** Only what never moves: others make room, houses do not. */
+  const walls = (f: Field) => (b: Block[]) =>
+    [...city.solid.hits(b), ...(airfields.get(f.id)?.solid.hits(b) ?? [])].filter((s) =>
+      /building|bridge|mast/.test(s.what),
+    );
+  ops.fits = (s, back, out) => pushFits(s, back, out, WHEELS.a320.nose + WHEELS.a320.main, walls(ops.field), heightAt);
+  traffic.fits = (s, back, out, wheelbase, shape) =>
+    pushFits(s, back, out, wheelbase, walls(airfields.get(RWY.airport).f), heightAt, shape);
   // ---------- nothing goes through anything ----------
   const contact = new Contact();
   /** What these blocks touch: buildings, bridges, parked and moving aircraft, vehicles. */
@@ -1792,6 +1821,8 @@ async function boot() {
     }
   });
   (window as any).__sim = {
+    city,
+    heightAt,
     airfields,
     S,
     input,

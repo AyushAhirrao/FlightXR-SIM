@@ -5,6 +5,7 @@ import type { Airliner } from './a320';
 import { ahead, bearing, dist, type Field, lengthOf, type Pt, resample, type Route, type Stand, turnTo } from './field';
 import { clamp, type Flight, KT } from './flight';
 import { toRunway } from './places';
+import { PUSH_STEP, pushPose } from './pushing';
 import type { CraftId } from './route';
 import type { Why } from './tower';
 
@@ -58,6 +59,8 @@ export class GroundOps {
   left = 0;
   xtk = 0;
   back: Pt[] = [];
+  /** is there room between the buildings to be pushed back like this? */
+  fits: (s: Stand, back: Pt[], out: Pt[]) => boolean = () => true;
   private s = 0;
   private v = 0;
   private t = 0;
@@ -93,20 +96,22 @@ export class GroundOps {
     this.craft = craft;
     this.field = field;
     const w = WHEELS[craft],
-      bus = craft === 'a320',
-      s = field?.standFor(w.span, bus, pick);
-    if (!s) return false;
-    // a way out must exist before the aircraft is put there
+      bus = craft === 'a320';
+    if (!field) return false;
+    // a way out must exist before the aircraft is put there, with room for all of it between the buildings
     const need = Math.min(w.need, field.rwy.len * 0.75);
-    if (bus) {
-      const b = field.pushback(s, need, w.nose + w.main);
-      if (!b) return false;
-      this.back = b.back;
-      this.route = b.out;
-    } else {
-      this.route = field.leave(s, need);
-      if (!this.route) return false;
+    let s: Stand = null;
+    for (const q of field.standsFor(w.span, bus, pick).slice(0, 24)) {
+      if (bus) {
+        const b = field.pushback(q, need, w.nose + w.main, (back, out) => this.fits(q, back, out));
+        if (!b) continue;
+        this.back = b.back;
+        this.route = b.out;
+      } else if (!(this.route = field.leave(q, need))) continue;
+      s = q;
+      break;
     }
+    if (!s) return false;
     this.stand = s;
     const stop = s.p[s.p.length - 1],
       // light aircraft stand tail to the wall, ready to roll
@@ -117,6 +122,8 @@ export class GroundOps {
     f.ctl.park = true;
     f.ctl.flaps = 0;
     this.bridge = bus && s.bridge ? 1 : 0;
+    // it waits at the nose, as at every real gate
+    this.tug = bus ? 1 : 0;
     this.phase = 'gate';
     this.s = this.v = this.t = this.at = this.along = this.time = this.touch = 0;
     this.left = this.route.length;
@@ -202,7 +209,7 @@ export class GroundOps {
   // ---------- pushback ----------
   private pushing(dt: number, f: Flight) {
     const w = WHEELS.a320,
-      total = (this.back.length - 1) * 1.5;
+      total = (this.back.length - 1) * PUSH_STEP;
     // bridge away and tug coupled before anything moves
     this.bridge = Math.max(0, this.bridge - dt / 7);
     if (this.bridge < 0.4 && this.s < total - 0.05) this.tug = Math.min(1, this.tug + dt / 4);
@@ -214,17 +221,7 @@ export class GroundOps {
       this.s = Math.min(total, this.s + Math.max(0.03, this.v) * dt);
       if (this.s > 9 && this.once('start')) f.start();
     } else this.v = 0;
-    const k = this.s / 1.5,
-      i = Math.min(this.back.length - 2, Math.floor(k)),
-      a = this.back[i],
-      b = this.back[i + 1],
-      u = Math.min(1, k - i),
-      gear: Pt = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u],
-      // nose opposite to the way the wheels roll; eased between the points
-      dir = (j: number) => bearing(this.back[Math.min(this.back.length - 1, j + 3)], this.back[Math.max(0, j - 2)]),
-      h0 = this.s > 0 ? dir(i) : this.stand.hdg,
-      hdg = h0 + turnTo(h0, dir(i + 1)) * u,
-      now = this.s < 6 ? this.stand.hdg + turnTo(this.stand.hdg, hdg) * (this.s / 6) : hdg,
+    const { gear, hdg: now } = pushPose(this.back, this.stand, this.s),
       cg = ahead(gear, now, w.main);
     f.hold(cg[0], cg[1], now, this.v);
     if (end <= 0.05 && this.s > 0) {

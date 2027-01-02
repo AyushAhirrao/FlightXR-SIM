@@ -938,42 +938,33 @@ export function buildLinerpit(M: CabinMaterials) {
   box(0.03, 0.012, 0.03, 0.004, M.black, -0.163, top + 0.005, PZ(560));
   target('sw:spoilArm', 'GROUND SPOILERS', new THREE.Vector3(-0.163, top + 0.014, PZ(560)), 0.026);
   // ---------- side sticks ----------
-  const bellows = M.plastic(0x596066, 0.8);
+  const rubber = M.plastic(0x24272a, 0.92);
   const sticks = [-1, 1].map((s) => {
     const g = new THREE.Group();
     g.position.set(s * LINER.stick.x, LINER.stick.y, LINER.stick.z);
     g.userData.dyn = true;
     pit.add(g);
-    // rubber bellows, then the grip
-    for (let i = 0; i < 6; i++) {
-      const b = mesh(new THREE.TorusGeometry(0.062 - i * 0.0072, 0.0072, 10, 30).rotateX(Math.PI / 2), bellows);
-      b.scale.z = 1.2;
-      b.position.set(g.position.x, LINER.stick.y - 0.024 + i * 0.0085, LINER.stick.z);
+    // a plate on the console and a soft boot with shallow folds
+    box(0.15, 0.006, 0.17, 0.003, M.black, g.position.x, LINER.stick.y - 0.028, LINER.stick.z);
+    const folds: THREE.Vector2[] = [];
+    for (let i = 0; i <= 48; i++) {
+      const k = i / 48;
+      folds.push(
+        new THREE.Vector2(0.06 - 0.043 * Math.pow(k, 0.75) + 0.0022 * Math.sin(k * 26) * (1 - k), -0.026 + 0.062 * k),
+      );
     }
-    const prof: [number, number][] = [
-      [0, 0.022],
-      [0.012, 0.022],
-      [0.013, 0.05],
-      [0.018, 0.058],
-      [0.0175, 0.08],
-      [0.02, 0.1],
-      [0.0185, 0.122],
-      [0.0225, 0.142],
-      [0.021, 0.158],
-      [0.012, 0.167],
-      [0, 0.168],
-    ];
-    const h = mesh(
-      new THREE.LatheGeometry(
-        prof.map(([r, y]) => new THREE.Vector2(r, y)),
-        26,
-      ),
-      M.blackMatt,
-      g,
-    );
-    h.scale.z = 1.25;
-    h.rotation.x = -0.1;
-    cyl(0.0065, 0.0065, 0.006, M.red, g).position.set(s * -0.009, 0.167, 0.0);
+    const boot = mesh(new THREE.LatheGeometry(folds, 32), rubber);
+    boot.scale.z = 1.15;
+    boot.position.copy(g.position);
+    mesh(sideStickGrip(s), M.blackMatt, g);
+    // take-over button on top, where the thumb lies, and the radio trigger in front
+    const cap = cyl(0.0095, 0.0105, 0.005, M.black, g);
+    cap.position.set(s * -0.004, 0.1735, -0.012);
+    cap.rotation.x = -0.35;
+    const red = cyl(0.007, 0.007, 0.007, M.red, g);
+    red.position.set(s * -0.004, 0.177, -0.0135);
+    red.rotation.x = -0.35;
+    box(0.013, 0.024, 0.009, 0.004, M.black, 0, 0.143, -0.0295, g).rotation.x = -0.15;
     return g;
   });
 
@@ -1733,3 +1724,60 @@ export function buildLinerpit(M: CabinMaterials) {
   }
 }
 export type Linerpit = ReturnType<typeof buildLinerpit>;
+
+/**
+ * Side stick grip: outlines stacked along a curved middle line, moulded for the outer hand. Wide foot for the heel of the hand, waist
+ * for the fingers, head leaning forward. `s`: which side it stands on.
+ */
+function sideStickGrip(s: number) {
+  // height, middle to the outside and to the back, half width and half depth
+  const rows = [
+      [0.018, 0, 0, 0.011, 0.011],
+      [0.04, 0, 0, 0.012, 0.012],
+      [0.043, 0.002, 0.003, 0.024, 0.03],
+      [0.05, 0.002, 0.003, 0.0255, 0.0315],
+      [0.06, 0.001, 0.002, 0.021, 0.027],
+      [0.078, 0, 0.0005, 0.0172, 0.0222],
+      [0.096, 0, 0, 0.0185, 0.0232],
+      [0.114, 0, -0.001, 0.0175, 0.022],
+      [0.13, 0, -0.003, 0.0185, 0.0232],
+      [0.146, -0.001, -0.0065, 0.0205, 0.0255],
+      [0.16, -0.002, -0.01, 0.02, 0.024],
+      [0.17, -0.003, -0.0125, 0.0155, 0.018],
+      [0.1745, -0.003, -0.0135, 0.008, 0.0095],
+      [0.1752, -0.003, -0.0135, 0, 0],
+    ],
+    curves = [0, 1, 2, 3, 4].map(
+      (k) =>
+        new THREE.CatmullRomCurve3(
+          rows.map((r, i) => new THREE.Vector3(i, r[k], 0)),
+          false,
+          'centripetal',
+        ),
+    ),
+    N = 60,
+    M = 28,
+    P: number[] = [],
+    I: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    const [y, x, z, a, b] = curves.map((c) => c.getPoint(i / N).y);
+    for (let j = 0; j <= M; j++) {
+      const t = (j / M) * Math.PI * 2,
+        c = Math.cos(t),
+        d = Math.sin(t),
+        // a little squarer than an ellipse
+        q = 1 / Math.pow(Math.abs(c) ** 2.5 + Math.abs(d) ** 2.5, 1 / 2.5);
+      P.push(s * x + Math.max(0, a) * c * q, y, z + Math.max(0, b) * d * q);
+      if (i && j) {
+        const k = i * (M + 1) + j;
+        I.push(k - M - 2, k - 1, k, k - M - 2, k, k - M - 1);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((P.length / 3) * 2).fill(0), 2));
+  g.setIndex(I);
+  g.computeVertexNormals();
+  return g;
+}

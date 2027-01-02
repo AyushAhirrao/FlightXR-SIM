@@ -552,9 +552,32 @@ export class Field {
     }
     // small fields: ends of the taxilanes, and places beside the apron
     if (this.stands.length < 6) this.smallStands();
+    if (this.rwy.width > 36) for (const s of this.stands) this.giveRoom(s);
     for (const s of this.stands)
       for (const o of this.stands)
         if (o !== s) s.room = Math.min(s.room, dist(o.p[o.p.length - 1], s.p[s.p.length - 1]));
+  }
+  /** The maps do not agree to the metre: if the wall is too close for the tug in front of the nose, stop a little earlier. */
+  private giveRoom(s: Stand) {
+    const ROOM = 13,
+      stop = s.p[s.p.length - 1],
+      walls = [...this.terminals, ...this.hangars].filter((w) =>
+        w.ring.some((q, i) => {
+          const [n] = near(stop, q, w.ring[(i + 1) % w.ring.length]);
+          return dist(n, stop) < ROOM + 3;
+        }),
+      );
+    if (!walls.length) return;
+    let free = 0;
+    for (; free < ROOM; free += 0.5)
+      if (
+        [-2, 0, 2].some((u) =>
+          walls.some((w) => inside(ahead(ahead(stop, s.hdg, free), s.hdg + Math.PI / 2, u), w.ring)),
+        )
+      )
+        break;
+    const back = Math.min(ROOM - free, 10, dist(stop, s.p[s.p.length - 2]) - 6);
+    if (back > 0.4) s.p = [...s.p.slice(0, -1), ahead(stop, s.hdg, -back)];
   }
   /** In the middle of a taxiway that goes on past this place. */
   private blocks(p: Pt) {
@@ -801,24 +824,37 @@ export class Field {
 
   /**
    * Pushed back from a stand: the path of the main wheels, moving tail first, and the taxi route that follows from there.
-   * The tail is swung away from where the route goes.
+   * The tail is swung away from where the route goes. `fits`: whether there is room for it; other ways are tried until it does.
    */
-  pushback(s: Stand, need: number, wheelbase: number): { back: Pt[]; out: Route } | null {
+  pushback(
+    s: Stand,
+    need: number,
+    wheelbase: number,
+    fits: (back: Pt[], out: Pt[]) => boolean = () => true,
+  ): { back: Pt[]; out: Route } | null {
     const join = this.nodes[s.node],
       plan = this.toRunway(s.node, need);
     if (!plan) return null;
     const stop = s.p[s.p.length - 1],
-      way = bearing(join, plan.p[Math.min(plan.p.length - 1, 5)]),
-      gear = ahead(stop, s.hdg, -wheelbase),
-      inLine = Math.abs(turnTo(s.hdg, way)) < 0.35;
-    // straight out, then tail away from the route: ends on the lane, nose towards the route
-    const lane = ahead(join, way, -wheelbase * 2.4),
-      raw: Pt[] = inLine ? [gear, ahead(gear, s.hdg, -12)] : [gear, join, lane],
-      back = smoothLine(raw, Math.min(13, dist(gear, join) * 0.3), 1.5),
-      end = back[back.length - 1],
-      out = this.toRunway(s.node, need, way) ?? plan;
-    const q = smoothLine([end, ...out.p.filter((p, i) => i > 3 || dist(p, end) > wheelbase * 2)]);
-    return { back, out: { p: q, via: out.via, length: lengthOf(q) } };
+      first = bearing(join, plan.p[Math.min(plan.p.length - 1, 5)]),
+      gear = ahead(stop, s.hdg, -wheelbase);
+    for (const way of [first, first + Math.PI]) {
+      const inLine = Math.abs(turnTo(s.hdg, way)) < 0.35,
+        out = this.toRunway(s.node, need, way) ?? (way === first ? plan : null);
+      // the other way round only if the route can really begin there
+      if (!out || (way !== first && Math.abs(turnTo(way, bearing(join, out.p[Math.min(out.p.length - 1, 5)]))) > 0.6))
+        continue;
+      for (const long of [2.4, 1.9, 3]) {
+        // straight out, then tail away from the route: ends on the lane, nose towards the route
+        const lane = ahead(join, way, -wheelbase * long),
+          raw: Pt[] = inLine ? [gear, ahead(gear, s.hdg, -5 * long)] : [gear, join, lane],
+          back = smoothLine(raw, Math.min(13, dist(gear, join) * 0.3), 1.5),
+          end = back[back.length - 1],
+          q = smoothLine([end, ...out.p.filter((p, i) => i > 3 || dist(p, end) > wheelbase * 2)]);
+        if (fits(back, q)) return { back, out: { p: q, via: out.via, length: lengthOf(q) } };
+      }
+    }
+    return null;
   }
   /** Straight out of a stand under own power, for aircraft that can turn on the spot. */
   leave(s: Stand, need: number): Route | null {
@@ -830,16 +866,21 @@ export class Field {
   }
 
   /** Stand for an aircraft of this span, near the runway; `pick` 0..1 chooses among the good ones. */
-  standFor(span: number, bridge: boolean, pick: number, taken: (s: Stand) => boolean = () => false): Stand | null {
+  standFor(span: number, bridge: boolean, pick: number, taken?: (s: Stand) => boolean): Stand | null {
+    return this.standsFor(span, bridge, pick, taken)[0] ?? null;
+  }
+  /** All of the good ones, the chosen one first. */
+  standsFor(span: number, bridge: boolean, pick: number, taken: (s: Stand) => boolean = () => false): Stand[] {
     const way = (s: Stand) => dist(s.p[0], s.p[s.p.length - 1]),
       fit = this.stands.filter((s) => !taken(s) && s.room > span * 0.72 && (span < 20 || way(s) > span * 0.9)),
       like = fit.filter((s) => !!s.bridge === bridge),
       list = like.length ? like : fit.length ? fit : this.stands.filter((s) => !taken(s));
-    if (!list.length) return null;
+    if (!list.length) return [];
     const c: Pt = [this.rwy.x, this.rwy.z],
       order = [...list]
         .sort((a, b) => dist(a.p[0], c) - dist(b.p[0], c))
         .slice(0, Math.max(3, Math.ceil(list.length * 0.5)));
-    return order[Math.min(order.length - 1, Math.floor(pick * order.length))];
+    const k = Math.min(order.length - 1, Math.floor(pick * order.length));
+    return [...order.slice(k), ...order.slice(0, k)];
   }
 }

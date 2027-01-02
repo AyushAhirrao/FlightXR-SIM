@@ -420,6 +420,20 @@ try {
   await wait(500);
   assert.ok((await jet()).thr > 0.55, 'left thumbstick adds power');
   await page.evaluate(() => window.xr.controllers.left.updateAxes('thumbstick', 0, 0));
+  await wait(400);
+  // steering with a thumb that is not quite level leaves the throttle alone
+  const before = (await jet()).thr;
+  for (const [x, y] of [
+    [0.8, -0.5],
+    [-0.8, 0.5],
+  ]) {
+    await page.evaluate(([x, y]) => window.xr.controllers.left.updateAxes('thumbstick', x, y), [x, y]);
+    await wait(500);
+    const r = await page.evaluate(() => [window.__sim.flight.ctl.thr, window.__sim.flight.ctl.rud]);
+    assert.equal(r[0], before, 'steering does not change the throttle');
+    assert.ok(r[1] * x > 0.3, `thumbstick steers: ${r}`);
+  }
+  await page.evaluate(() => window.xr.controllers.left.updateAxes('thumbstick', 0, 0));
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.', '-left.') });
   await press('left', 'squeeze', 0);
   await wait(400);

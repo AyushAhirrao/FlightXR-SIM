@@ -10,7 +10,7 @@
 | Mixture (red) | Push = rich. Pulling stops at a lock; hold the trigger to pull past it, which stops the engine. |
 | Flap lever (white) | Move down / up through UP, 10°, 20°, FULL. |
 | Trim wheel | Hold it and move your hand down for nose up, up for nose down. |
-| Left thumbstick | X = rudder and nosewheel. Y = fine throttle. Click = checklist on the tablet. |
+| Left thumbstick | X = rudder and nosewheel. Y = throttle, finer with a light push. Only one at a time: steering never moves the throttle. Click = checklist on the tablet. |
 | Right thumbstick | Flick = move the ring to another switch. Press = work it. On a knob: press, turn with the stick, press again. |
 | Trim | Take the trim wheel, or turn it like a knob. |
 | Either trigger | Wheel brakes (both wheels). |
@@ -27,6 +27,11 @@ After a crash: A, or START AGAIN on the tablet.
 pushing the red knob back in is enough, because the airflow keeps the propeller turning.
 
 On the ground the nose holds its heading while you leave the rudder alone.
+
+**Taxi speed:** no aircraft here has a speed hold for the ground, as in reality. Set a little power to get moving, then pull it
+back and correct rarely. Too fast: power to idle first, then a short press of the brakes; never brake against power.
+Cessna about 1000 rpm. A320: a little thrust to start, then idle; it slowly gains speed, so brake now and then. F-22: idle is
+more than enough, brake to about 10 knots, let it build up to 20, brake again. 20 knots at most on straight taxiways, 10 in turns.
 
 ## Desktop
 

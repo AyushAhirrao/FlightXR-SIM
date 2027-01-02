@@ -17,18 +17,15 @@ const ASPHALT = 0,
   SHOULDER = 4,
   ROAD = 5;
 
-/** Paved surfaces overlap and lie a centimetre or two apart, which cannot be told from a distance. Each kind has its place in the
- * pile, and the shader brings it forward by that many steps of the depth buffer. */
-const LAYER: Record<number, number> = {
-  [SHOULDER]: 0,
-  [ROAD]: 1,
-  [CONCRETE]: 2,
-  [ASPHALT]: 3,
-  [RUNWAY]: 4,
-  [RUNWAY_CONCRETE]: 4,
-};
-/** kind, and its place in the pile behind the point */
-const stacked = (kind: number, over = 0) => kind + Math.min(5, LAYER[kind] + over) * 0.05;
+/** Paved surfaces overlap and lie a centimetre or two apart, which cannot be told from a distance. Each has its place in the pile,
+ * and the shader brings it forward by that many steps of the depth buffer. The order must be the same as that of their heights
+ * (`UP`), and no two that overlap may share a place: or one is on top from near, the other from far, and they swap as one moves. */
+const LAYER = { apron: 0, shoulder: 1, road: 2, strip: 3, runway: 8, main: 9 },
+  /** places for taxiways, which cross each other */
+  STRIPS = 5,
+  UP = { shoulder: 0.012, strip: 0.03, runway: 0.045, main: 0.055 };
+/** kind, and its place in the pile (0-9) behind the point */
+const stacked = (kind: number, layer: number) => kind + layer * 0.05;
 /** For everything that is laid on top of them, paint first. In steps of the depth buffer. */
 export const ON_TARMAC = -130;
 
@@ -122,7 +119,7 @@ function surfaceMaterial(map: THREE.Texture, normal: THREE.Texture, env: THREE.T
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
-        gl_Position.z -= floor(fract(road.w + 0.01) * 20.0 + 0.1) * 16.0 * 1.2e-7 * gl_Position.w;`,
+        gl_Position.z -= floor(fract(road.w + 0.01) * 20.0 + 0.1) * 9.0 * 1.2e-7 * gl_Position.w;`,
       );
     s.fragmentShader = s.fragmentShader
       .replace(
@@ -270,14 +267,14 @@ export class Ground {
     p: Pt[],
     half: number,
     kind: number,
+    layer: number,
     rub: (along: number) => number = () => 0,
     tracks = 1,
     from = 0,
     up = 0,
-    over = 0,
   ) {
     const e = sides(p, half),
-      rank = stacked(kind, over);
+      rank = stacked(kind, layer);
     let along = from,
       c: ReturnType<Mesher['cell']> = null,
       last = -1;
@@ -302,7 +299,7 @@ export class Ground {
     });
   }
   /** A paved area of any outline, cut along the terrain's own squares so that it lies on the ground everywhere. */
-  area(ring: Pt[], kind: number, grid = 32) {
+  area(ring: Pt[], kind: number, layer: number, grid = 32) {
     const x0 = Math.min(...ring.map((p) => p[0])),
       x1 = Math.max(...ring.map((p) => p[0])),
       z0 = Math.min(...ring.map((p) => p[1])),
@@ -346,7 +343,7 @@ export class Ground {
           k = t.P.length / 3;
         for (const p of v2) {
           t.P.push(p.x, this.lift(p.x, p.y), p.y);
-          t.A.push(p.x * c + p.y * s, -p.x * s + p.y * c, 0, stacked(kind));
+          t.A.push(p.x * c + p.y * s, -p.x * s + p.y * c, 0, stacked(kind, layer));
           t.B.push(0, 0, this.lamp(p.x, p.y));
         }
         for (const f of THREE.ShapeUtils.triangulateShape(v2, [])) t.I.push(k + f[0], k + f[2], k + f[1]);
@@ -454,7 +451,7 @@ function layRoads(g: Ground, f: Field) {
       add(tar, a, free && !apron);
       add(runs, a, free && (!apron || q.kind === 0) && !crossed(a, way, q));
     });
-    for (const run of tar) if (run.length > 1) g.strip(straight(run), half, ROAD, undefined, 0, 0, up);
+    for (const run of tar) if (run.length > 1) g.strip(straight(run), half, ROAD, LAYER.road, undefined, 0, 0, up);
     for (const all of runs) {
       if (all.length < 2) continue;
       const run = straight(all),
@@ -469,14 +466,55 @@ function layRoads(g: Ground, f: Field) {
     }
   }
 }
+/** A place from 0 to STRIPS - 1 for each taxiway, different for any two that overlap: the wide ones on top. */
+function piled(strips: { q: Pt[]; width: number; lane: boolean }[]): number[] {
+  const CELL = 30,
+    near = new Map<string, Set<number>>(),
+    out: number[] = strips.map(() => -1),
+    squares = strips.map((s) => {
+      const k = new Set<string>();
+      for (const p of s.q)
+        for (const u of [-1, 0, 1])
+          for (const v of [-1, 0, 1])
+            k.add(`${Math.floor((p[0] + (u * s.width) / 2) / CELL)}_${Math.floor((p[1] + (v * s.width) / 2) / CELL)}`);
+      return k;
+    });
+  squares.forEach((k, i) =>
+    k.forEach((c) => {
+      if (!near.has(c)) near.set(c, new Set());
+      near.get(c).add(i);
+    }),
+  );
+  const order = strips.map((_, i) => i).sort((a, b) => strips[b].width - strips[a].width || a - b);
+  for (const i of order) {
+    const used = new Array(STRIPS).fill(0);
+    for (const c of squares[i]) for (const o of near.get(c)) if (out[o] >= 0) used[out[o]]++;
+    // the highest that is free, or the one shared with the fewest
+    let best = STRIPS - 1;
+    for (let k = STRIPS - 1; k >= 0; k--) if (used[k] < used[best]) best = k;
+    out[i] = best;
+  }
+  return out;
+}
 /** Everything flat at an airport except the markings of its main runway. */
 export function layGround(g: Ground, f: Field) {
   layRoads(g, f);
   // aprons first, then taxiways over them, then runways
-  for (const a of f.aprons) g.area(a.ring, CONCRETE);
-  const strips = f.strips.map((s) => ({ ...s, q: resample(s.p, 12) }));
-  for (const s of strips)
-    g.strip(s.q, s.width / 2, s.concrete ? CONCRETE : ASPHALT, undefined, s.lane ? 0.5 : 1, 0, 0.03, 1);
+  for (const a of f.aprons) g.area(a.ring, CONCRETE, LAYER.apron);
+  const strips = f.strips.map((s) => ({ ...s, q: resample(s.p, 12) })),
+    place = piled(strips);
+  strips.forEach((s, i) =>
+    g.strip(
+      s.q,
+      s.width / 2,
+      s.concrete ? CONCRETE : ASPHALT,
+      LAYER.strip + place[i],
+      undefined,
+      s.lane ? 0.5 : 1,
+      0,
+      UP.strip + place[i] * 0.002,
+    ),
+  );
   for (const s of f.stands) {
     const stop = s.p[s.p.length - 1],
       back = ahead(stop, s.hdg, -14);
@@ -563,7 +601,7 @@ export function layGround(g: Ground, f: Field) {
       hw = r.width / 2,
       way = bearing(r.a, r.b),
       cross = Math.abs(toRunway(f.rwy, ...r.a)[0]) > 30;
-    g.strip(q, hw, r.concrete ? RUNWAY_CONCRETE : RUNWAY, rubber(l, 0), 0, 0, 0.05);
+    g.strip(q, hw, r.concrete ? RUNWAY_CONCRETE : RUNWAY, LAYER.runway, rubber(l, 0), 0, 0, UP.runway);
     if (!cross) continue;
     for (const s of [-1, 1]) g.paint(q, 0.9, 'white', 0, s * (hw - 0.9), 0.085);
     g.paint(resample([ahead(r.a, way, 70), ahead(r.b, way, -70)], 20), 0.9, 'white', 30, 0, 0.085);
@@ -589,15 +627,16 @@ export function layRunway(g: Ground, r: Runway, concrete: boolean) {
     line = (a: number, b: number) => resample([on(a), on(b)], 15),
     side = r.width > 36 ? 7.5 : 3;
   // blast pads and shoulders first, slightly lower
-  g.strip(line(h + 60, -h - 60), r.width / 2 + side, SHOULDER, undefined, 0, 0, 0.012);
+  g.strip(line(h + 60, -h - 60), r.width / 2 + side, SHOULDER, LAYER.shoulder, undefined, 0, 0, UP.shoulder);
   g.strip(
     line(h + 2, -h - 2),
     r.width / 2 + 0.75,
     concrete ? RUNWAY_CONCRETE : RUNWAY,
+    LAYER.main,
     rubber(r.len, r.displaced),
     0,
     0,
-    0.022,
+    UP.main,
   );
 }
 

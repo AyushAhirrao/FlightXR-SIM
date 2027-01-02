@@ -300,6 +300,10 @@ export class AutoFlight {
       c.thr = 0;
       c.rev = t.gs > 70 ? Math.min(1, c.rev + dt) : Math.max(0, c.rev - dt);
       if (t.gs < 75) c.brakeL = c.brakeR = 0.45;
+      // along the centre line, gently
+      const [u] = toRunway(RWY, f.pos.x, f.pos.z),
+        slide = f.vel.x * Math.cos(RWY.rot) + f.vel.z * Math.sin(RWY.rot);
+      c.rud = t.gs > 8 ? clamp(-u * 0.012 - slide * 0.09, -0.25, 0.25) : 0;
       if (t.gs < 2) {
         f.sys.sw.park = 1;
         c.rev = 0;

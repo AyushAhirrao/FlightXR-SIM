@@ -64,6 +64,8 @@ export interface Undercarriage {
   maxSink: number;
   /** largest angle of the nose wheel, rad; 0.5 if left out */
   steer?: number;
+  /** rolling resistance on tarmac, share of the weight; 0.02 if left out */
+  roll?: number;
 }
 const C172_GEAR: Undercarriage = {
   gear: GEAR,
@@ -578,7 +580,7 @@ export class Flight {
         vlat = T.vc.dot(T.l),
         paved = this.isPaved(T.pw.x, T.pw.z);
       const brake = g.brake ? (c.park ? 1 : g.brake === 'L' ? c.brakeL : c.brakeR) : 0;
-      const mu = (paved ? 0.02 : 0.06) + brake * 0.5 + (g.skid ? 0.3 : 0);
+      const mu = (paved ? (U.roll ?? 0.02) : 0.06) + brake * 0.5 + (g.skid ? 0.3 : 0);
       let Fx = -Nf * mu * clamp(vlong / 0.3, -1, 1),
         Fy = -Nf * (paved ? 0.8 : 0.55) * clamp(vlat / (0.4 + 0.05 * Math.abs(vlong)), -1, 1);
       const tot = Math.hypot(Fx, Fy),

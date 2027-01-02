@@ -25,9 +25,9 @@ const GRIPS: Record<
   { f: number[]; p: number[]; at: [number, number]; bend: number; index: number; thumb: number }
 > = {
   // a fist around something upright
-  post: { f: [-0.12, -0.05, -1], p: [-1, 0, 0.1], at: [0.082, 0.03], bend: 1.12, index: 1.0, thumb: 0.55 },
+  post: { f: [-0.12, -0.05, -1], p: [-1, 0, 0.1], at: [0.087, 0.037], bend: 0.86, index: 0.74, thumb: -0.12 },
   // a hand laid over a lever or knob from behind, fingers curled round it
-  over: { f: [0, -0.22, -1], p: [0, -1, 0.2], at: [0.098, 0.03], bend: 0.85, index: 0.8, thumb: 0.4 },
+  over: { f: [0, -0.22, -1], p: [0, -1, 0.2], at: [0.1, 0.036], bend: 0.66, index: 0.6, thumb: 0.3 },
   // thumb and first finger on something small
   pinch: { f: [-0.1, -0.12, -1], p: [-0.35, -1, 0.1], at: [0.135, 0.034], bend: 0.75, index: 0.55, thumb: 0.35 },
   point: { f: [-0.1, 0.02, -1], p: [-0.3, -1, 0], at: [0.178, 0.004], bend: 1.15, index: 0.05, thumb: 0.5 },
@@ -73,17 +73,23 @@ export class CrewMember {
   /** parts of the head, left out when looking through its eyes */
   private face: THREE.Object3D[] = [];
   private suit = { value: 0 };
+  /** her cap stays off in the cockpit */
+  private bareHead = false;
+  /** the taller of the two: his hips would sink into a deep cushion */
+  tall = false;
   /** where each hand rests, relative to the eye */
   idle: Record<Side, THREE.Vector3> = { L: v3(), R: v3() };
 
   static async load(look: CrewLook, env: THREE.Texture) {
-    const c = new CrewMember(),
-      [glb, body, head, normal] = await Promise.all([
-        buffer(`crew/${look}.glb`, false),
-        texture(`crew/${look}_body_color.webp`),
-        texture(`crew/${look}_head_color.webp`),
-        texture(`crew/${look}_body_normal.webp`, { srgb: false }),
-      ]);
+    const c = new CrewMember();
+    c.bareHead = look === 'f';
+    c.tall = look === 'm';
+    const [glb, body, head, normal] = await Promise.all([
+      buffer(`crew/${look}.glb`, false),
+      texture(`crew/${look}_body_color.webp`),
+      texture(`crew/${look}_head_color.webp`),
+      texture(`crew/${look}_body_normal.webp`, { srgb: false }),
+    ]);
     // the model keeps the usual texture direction of its format: first row at the bottom
     const g = await new GLTFLoader().parseAsync(glb, ''),
       std = (map: THREE.Texture, roughness: number, normalMap: THREE.Texture | null = null) =>
@@ -185,7 +191,7 @@ export class CrewMember {
   }
   /** Seen from inside there is no head; `suit`: flight suit instead of the airline uniform. */
   look(head: boolean, suit = false) {
-    for (const o of this.face) o.visible = head && !(o.name.startsWith('hat') && suit);
+    for (const o of this.face) o.visible = head && !(o.name.startsWith('hat') && (suit || this.bareHead));
     this.suit.value = suit ? 1 : 0;
   }
 
@@ -224,8 +230,11 @@ export class CrewMember {
     this.aim(low, end, v3().copy(S).addScaledVector(d, len).sub(M));
   }
 
-  /** Sit down with the eyes at `eye` (aircraft frame). `lean`: seat back angle; `feet`: where the feet go, from the eye. */
-  sit(cabin: THREE.Object3D, eye: THREE.Vector3, lean: number, feet: THREE.Vector3) {
+  /**
+   * Sit down with the eyes at `eye` (aircraft frame). `lean`: seat back angle; `feet`: where the feet go, from the eye; `rise`: how
+   * much higher the body sits than that, m.
+   */
+  sit(cabin: THREE.Object3D, eye: THREE.Vector3, lean: number, feet: THREE.Vector3, rise = 0) {
     // posed on its own, in the cabin's axes
     this.root.removeFromParent();
     this.root.position.set(0, 0, 0);
@@ -244,6 +253,7 @@ export class CrewMember {
     turn('Neck', -lean * 0.75);
     turn('Head', -lean * 0.45);
     this.mid('LEye', 'REye', this.eyeOffset);
+    this.eyeOffset.y -= rise;
     this.root.position.copy(eye).sub(this.eyeOffset);
     this.root.updateMatrixWorld(true);
     for (const s of [1, -1]) {
@@ -332,12 +342,30 @@ export class CrewMember {
     out.c = [g.bend, g.index, g.thumb];
   }
 
+  /** Distance from the shoulder to a wrist position, in lengths of the arm. */
+  private short(s: Side, to: THREE.Vector3) {
+    const at = (n: string) => v3().setFromMatrixPosition(this.bones[`${s}_${n}`].matrixWorld),
+      S = at('UpperArm'),
+      M = at('Forearm');
+    return S.distanceTo(to) / ((S.distanceTo(M) + M.distanceTo(at('Hand'))) * 0.985);
+  }
   private arm(s: Side, exact = false) {
     const out = s === 'R' ? 1 : -1,
       h = this.hands[s];
     // the wrist back where it belongs, before the arm is measured
-    this.bones[`${s}_Hand`].position.copy(this.place[s]);
-    this.bones[`${s}_Hand`].updateMatrixWorld(true);
+    const upper = this.bones[`${s}_UpperArm`],
+      wrist = this.bones[`${s}_Hand`];
+    wrist.position.copy(this.place[s]);
+    upper.scale.setScalar(1);
+    wrist.scale.setScalar(1);
+    upper.updateMatrixWorld(true);
+    // nobody has arms of exactly the right length: a little longer as a whole, never stretched at the wrist
+    const k = THREE.MathUtils.clamp(this.short(s, h.p), 1, exact ? 1.4 : 1.25);
+    if (k > 1) {
+      upper.scale.setScalar(k);
+      wrist.scale.setScalar(1 / k);
+      upper.updateMatrixWorld(true);
+    }
     this.limb(`${s}_UpperArm`, `${s}_Forearm`, `${s}_Hand`, h.p, v3().set(out * 0.55, -1, 0.25));
     const fore = this.bones[`${s}_Forearm`],
       hand = this.bones[`${s}_Hand`];
@@ -393,7 +421,7 @@ export class CrewMember {
     return lean * 0.85 * Math.max(0, -this.spine.way.z) * (s === 'L' ? -1 : 1);
   }
   /** Find how far to lean so that the arm reaches a wrist position; gets there in a few frames. */
-  private stretch(s: Side, to: THREE.Vector3) {
+  private stretch(s: Side, to: THREE.Vector3, most = 0.6) {
     const at = (n: string) => v3().setFromMatrixPosition(this.bones[`${s}_${n}`].matrixWorld),
       w = this.spine;
     // towards the control, but never backwards
@@ -411,7 +439,7 @@ export class CrewMember {
       E1 = at('Forearm'),
       arm = S.distanceTo(E1) + E1.distanceTo(at('Hand')),
       need = S.distanceTo(to) - arm * 0.97;
-    w.want = THREE.MathUtils.clamp(w.want + need * 1.2, 0, 0.88);
+    w.want = THREE.MathUtils.clamp(w.want + need * 1.2, 0, most);
   }
 
   update(dt: number, hold: Partial<Record<Side, Hold>> = {}) {
@@ -452,10 +480,19 @@ export class CrewMember {
       if (r.t > 2 * go + r.hold) this.reach = null;
     }
     if (!busy) {
-      const s = (['L', 'R'] as const).filter((q) => hold[q]).pop();
+      // lean for the hand that has the longer way: the other one reaches its control anyway
+      this.bow(0, 0);
+      const s = (['L', 'R'] as const)
+        .filter((q) => hold[q])
+        .map((q) => {
+          this.goal(q, hold[q], B1);
+          return { q, far: A.setFromMatrixPosition(this.bones[`${q}_UpperArm`].matrixWorld).distanceTo(B1.p) };
+        })
+        .sort((a, b) => b.far - a.far)[0]?.q;
       if (s) {
         this.goal(s, hold[s], A1);
-        this.stretch(s, A1.p);
+        // kept up for minutes: the back stays nearly straight
+        this.stretch(s, A1.p, 0.24);
         lean = this.spine.want;
         side = s;
       }
@@ -546,8 +583,10 @@ export class CrewMember {
     this.root.position.copy(this.eye).sub(this.eyeOffset);
     this.root.position.y += THREE.MathUtils.clamp(d.y + flat * flat * 0.7, -0.3, 0.12);
     this.root.updateMatrixWorld(true);
-    this.bow(w.lean, 0);
+    // what the arms cannot reach, the shoulders help with a little, as long as the head stays where it is
+    this.bow(w.lean + w.want, 0);
     const G: Wrist = { p: v3(), q: new THREE.Quaternion(), c: [0, 0, 0] };
+    let far = 0;
     for (const s of ['L', 'R'] as const) {
       const to = hands[s] ?? this.lap(s),
         h = this.hands[s],
@@ -571,8 +610,10 @@ export class CrewMember {
       h.p.lerpVectors(b.p, G.p, e);
       h.q.slerpQuaternions(b.q, G.q, e);
       h.c = h.c.map((c, i) => c + (G.c[i] - c) * soft);
+      far = Math.max(far, this.short(s, h.p));
       this.arm(s, true);
     }
+    w.want = THREE.MathUtils.clamp(w.want + (far - 1) * dt * 4, 0, 0.16);
     cabin.add(this.root);
   }
   dispose() {
