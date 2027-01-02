@@ -57,6 +57,8 @@ const UNDER: Undercarriage = {
   maxStroke: 0.85,
   maxSink: 5.2,
   steer: 1.05,
+  // large tyres at high pressure: idle thrust alone gets it rolling, slowly
+  roll: 0.013,
 };
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * clamp(k, 0, 1);

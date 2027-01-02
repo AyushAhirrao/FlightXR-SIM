@@ -596,6 +596,8 @@ export class Fleet {
     private to: THREE.Object3D,
     readonly list: Parked[],
     private env: THREE.Texture | null,
+    /** under way: no part in the stored shadows of things that stand, or their shadow would stay behind */
+    private moving = false,
   ) {
     const Q = new THREE.Quaternion(),
       U = new THREE.Vector3(0, 1, 0);
@@ -634,7 +636,8 @@ export class Fleet {
         const im = new THREE.InstancedMesh(g, planeMaterial(this.env, kind), n);
         im.frustumCulled = false;
         im.count = 0;
-        this.to.add(standing(im));
+        im.receiveShadow = true;
+        this.to.add(this.moving ? im : standing(im));
         this.sets.push({ kind, lod, im });
       });
     }

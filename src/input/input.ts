@@ -28,6 +28,7 @@ import {
 import { A320 } from '../sim/a320';
 import { F22 } from '../sim/f22';
 import type { Flight } from '../sim/flight';
+import { Thumb } from './thumb';
 
 type Side = 'left' | 'right';
 const SIDES: Side[] = ['left', 'right'];
@@ -107,6 +108,12 @@ class HandState {
   twist = 0;
   /** finger bend: fist, thumb, index */
   curl = [0.2, 0.1, 0.2];
+  /** rudder and power on the thumbstick */
+  readonly thumb = new Thumb();
+  /** place of a hand on the throttle when its thumb began to steer; null once it has really moved */
+  rest: number | null = null;
+  /** the reference of the lever at that moment */
+  restRef = 0;
   constructor(readonly side: Side) {}
 }
 
@@ -370,6 +377,7 @@ export class Input {
       s = h.start;
     s.pos.copy(h.pos);
     s.quat.copy(h.quat);
+    h.rest = h.restRef = h.pos.z;
     s.ang = Math.atan2(h.pos.y - YOKE.cy, h.pos.x - YOKE.cx);
     Object.assign(s, {
       roll: this.yokeRoll,
@@ -427,6 +435,8 @@ export class Input {
       const axis = new THREE.Vector3(0, 1, 0);
       if (this.o.jet) axis.applyEuler(_e.set(this.yokePitch * JET.stickTilt, 0, -this.yokeRoll * JET.stickTilt, 'XYZ'));
       else axis.applyAxisAngle(_s.set(0, 0, 1), -this.yokeRoll * YOKE.rollMax);
+      // high on the side stick of the airliner, with the thumb next to its button
+      if (this.o.liner) at.addScaledVector(axis, 0.024);
       return { at, grip: 'post', axis };
     }
     return { at, grip: !this.o.jet && id !== 'throttle' ? 'pinch' : 'over' };
@@ -475,6 +485,7 @@ export class Input {
         h.knob = h.poke = this.aims[side] = null;
         h.gripDown = false;
         h.sure = false;
+        h.thumb.clear();
         continue;
       }
       const b = h.gp.buttons,
@@ -518,6 +529,8 @@ export class Input {
         lower = edge(4),
         upper = edge(5),
         stickClick = edge(3);
+      if (knob) h.thumb.clear();
+      else h.thumb.read(ax[2] ?? 0, ax[3] ?? 0, dt);
       if (lower && f.crashed) this.o.onAction('rwy');
       else if (side === 'right') {
         if (lower) {
@@ -532,8 +545,8 @@ export class Input {
           /* the left thumbstick has throttle and rudder */
         } else if (this.o.jet) {
           // no trim in the jet: both thumbsticks work throttle and rudder, whichever hand flies
-          push -= sy;
-          thumbRud += sx;
+          push += h.thumb.power;
+          thumbRud += h.thumb.yaw;
         } else if (sy && h.held !== 'trim') this.setTrim(h, c.trim - sy * 0.25 * dt);
       } else {
         if (lower) {
@@ -542,9 +555,10 @@ export class Input {
         }
         if (upper) this.o.onAction('center');
         if (stickClick) this.o.onAction('guide');
-        thumbRud += sx;
-        push -= sy;
+        thumbRud += h.thumb.yaw;
+        push += h.thumb.power;
       }
+      if (h.held === 'throttle') this.steadyLever(h);
       if (h.held) this.hold(h, dt, trig > 0.5);
       if (!h.knob) this.pokeTest(h, targets);
       this.poseHand(h, mesh, grip, trig, dt);
@@ -871,6 +885,18 @@ export class Input {
     else if (centre(p, this.yokePitch) || centre(r, this.yokeRoll)) this.pulse(h, 0.14, 12);
     this.yokePitch = p;
     this.yokeRoll = r;
+  }
+
+  /** A thumb that steers shakes the hand it belongs to: the lever in that hand stays until the hand really moves it. */
+  private steadyLever(h: HandState) {
+    if (!h.thumb.yaw) {
+      h.rest = h.pos.z;
+      h.restRef = h.start.pos.z;
+    } else if (h.rest !== null) {
+      const by = h.pos.z - h.rest;
+      if (Math.abs(by) > 0.02) h.rest = null;
+      else h.start.pos.z = h.restRef + by;
+    }
   }
 
   /** Throttle with a step at military power: push on through it for afterburner. */

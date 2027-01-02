@@ -18,6 +18,17 @@ Format: [Keep a Changelog](https://keepachangelog.com), versions follow SemVer.
 - A little more haze over distant land.
 
 ### Fixed
+- Steering with the thumbstick moved the throttle as well. The stick now does one thing at a time, a light push changes power
+  finely, and a hand on the throttle does not shake it while its thumb steers.
+- Runway and taxiways at Los Angeles and elsewhere took turns on top of each other. Every paved surface has its own place now, also
+  where taxiways cross. Small airfield lamps no longer sparkle on the horizon by day.
+- Pushback through buildings: a stand is used only if aircraft, wings and tug have room all the way. The tug waits at the nose and
+  leaves to the side that is free.
+- The shadow of an aircraft that was hit, or had moved on, stayed on the ground.
+- Pilots: fingers and thumb lie around stick and yoke, arms reach every control without a stretched wrist, the lady's cap is off in
+  the cockpit, and the A320 has a side stick of the real shape.
+- The A320 copilot did not steer after touchdown and could end at the edge of the runway.
+- The A320 stood still at idle; now it rolls slowly on idle thrust, like the real one.
 - Flicker on runways, shores, ridges and the horizon: the cockpit and the world each have a depth range of their own, and paved
   surfaces a fixed order. Markings, lamps, trees and houses fade to their average instead of sparkling far away.
 - Landing jets found no turn-off on shorter runways and disappeared.

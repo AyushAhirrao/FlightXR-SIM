@@ -2,6 +2,7 @@
 import { ON_TARMAC } from './ground';
 import * as THREE from 'three';
 import type { Pt } from '../../sim/field';
+import { TUG } from '../../sim/pushing';
 import { heightAt } from '../terrain';
 import { kitReady, single } from './kit';
 import { kitMaterial, towBar } from './vehicles';
@@ -83,20 +84,26 @@ export class Tug {
     this.mesh.visible = false;
     scene.add(this.mesh);
   }
+  /** Place while it drives off: `e` from 0, at the nose wheel, to 1; `side`: how far to the right, m. */
+  static at(e: number, at: { p: Pt; hdg: number }, side: number): { p: Pt; hdg: number } {
+    // the bar reaches from the middle of the tug to the nose wheel
+    const a = TUG.ahead + e * 9,
+      u = e * side,
+      c = Math.cos(at.hdg),
+      s = Math.sin(at.hdg);
+    return { p: [at.p[0] + s * a + c * u, at.p[1] - c * a + s * u], hdg: at.hdg + e * 1.4 * Math.sign(side) };
+  }
   /** `k`: 1 coupled, 0 gone. */
-  update(k: number, at: { p: Pt; hdg: number }) {
+  update(k: number, at: { p: Pt; hdg: number }, side = 26) {
     this.mesh.visible = k > 0.01;
     if (!this.mesh.visible) return;
     if (this.mesh.children.length < 2 && kitReady()) this.mesh.add(single('tug'));
     const e = 1 - k * k * (3 - 2 * k),
-      // the bar reaches 7.4 m from the middle of the tug to the nose wheel
-      ahead = 7.4 + e * 9,
-      side = e * 26,
-      c = Math.cos(at.hdg),
-      s = Math.sin(at.hdg),
-      x = at.p[0] + s * ahead + c * side,
-      z = at.p[1] - c * ahead + s * side;
+      {
+        p: [x, z],
+        hdg,
+      } = Tug.at(e, at, side);
     this.mesh.position.set(x, heightAt(x, z) + 0.01, z);
-    this.mesh.rotation.y = -at.hdg + Math.PI - e * 1.4;
+    this.mesh.rotation.y = -hdg + Math.PI;
   }
 }
